@@ -15,6 +15,14 @@ export interface PromotionAlertEntry {
   reason: 'FIRST_DROP' | 'LOWER_PRICE';
 }
 
+export interface PromotionCheckIssueEntry {
+  watch: PromotionWatchDto;
+  status: 'BLOCKED' | 'ERROR';
+  errorMessage: string | null;
+}
+
+const TELEGRAM_SAFE_CHUNK_LIMIT = 3_800;
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -42,34 +50,97 @@ function formatBrasiliaTimestamp(date: Date = new Date()): string {
   });
 }
 
+function formatIssueLineBlock(issue: PromotionCheckIssueEntry): string[] {
+  const details = issue.errorMessage ? ` — ${issue.errorMessage}` : '';
+  return [
+    `• ${issue.watch.name} [${formatStoreLabel(issue.watch.store)}]: ${issue.status}${details}`,
+    `  ${issue.watch.url}`,
+  ];
+}
+
+function chunkTelegramMessage(text: string, maxLength: number = TELEGRAM_SAFE_CHUNK_LIMIT): string[] {
+  if (text.length <= maxLength) return [text];
+
+  const lines = text.split('\n');
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const rawLine of lines) {
+    let line = rawLine;
+    while (line.length > maxLength) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      chunks.push(line.slice(0, maxLength));
+      line = line.slice(maxLength);
+    }
+
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length > maxLength) {
+      if (current) chunks.push(current);
+      current = line;
+    } else {
+      current = candidate;
+    }
+  }
+
+  if (current || chunks.length === 0) {
+    chunks.push(current);
+  }
+
+  if (chunks.length === 1) return chunks;
+  return chunks.map((chunk, idx) => `(${String(idx + 1)}/${String(chunks.length)})\n${chunk}`);
+}
+
 export function buildPromotionAlertText(
   alerts: PromotionAlertEntry[],
-  blockedCount = 0,
+  issues: PromotionCheckIssueEntry[] = [],
   now: Date = new Date(),
 ): string {
   const checkedAt = formatBrasiliaTimestamp(now);
-  const lines = [
-    `Finance Manager — promotion price alert (${checkedAt} Brasília time)`,
-    ...alerts.flatMap(({ watch, reason }) => {
-      const priceText = watch.currentPrice !== null ? formatCurrency(watch.currentPrice) : 'N/A';
-      const badge = reason === 'LOWER_PRICE' ? 'New lower price!' : 'Target price reached!';
-      return [
-        '',
-        `${watch.name} [${formatStoreLabel(watch.store)}]`,
-        `${badge} Now ${priceText} (target ${formatCurrency(watch.targetPrice)})`,
-        watch.url,
-      ];
-    }),
-  ];
+  const lines: string[] = [];
 
-  if (blockedCount > 0) {
+  if (alerts.length > 0) {
+    lines.push(
+      `Finance Manager — promotion price alert (${checkedAt} Brasília time)`,
+      ...alerts.flatMap(({ watch, reason }) => {
+        const priceText = watch.currentPrice !== null ? formatCurrency(watch.currentPrice) : 'N/A';
+        const badge = reason === 'LOWER_PRICE' ? 'New lower price!' : 'Target price reached!';
+        return [
+          '',
+          `${watch.name} [${formatStoreLabel(watch.store)}]`,
+          `${badge} Now ${priceText} (target ${formatCurrency(watch.targetPrice)})`,
+          watch.url,
+        ];
+      }),
+    );
+  } else {
+    lines.push(`⚠️ Finance Manager — promotion check errors (${checkedAt} Brasília time)`);
+  }
+
+  if (issues.length > 0) {
     lines.push(
       '',
-      `Note: ${String(blockedCount)} active item(s) could not be checked due to store access restrictions.`,
+      alerts.length > 0
+        ? `⚠️ Check errors / blocked (${String(issues.length)}):`
+        : `Check errors / blocked (${String(issues.length)}):`,
+      ...issues.flatMap((issue) => formatIssueLineBlock(issue)),
     );
   }
 
   return lines.join('\n');
+}
+
+export function buildPromotionJobFailureText(error: unknown, now: Date = new Date()): string {
+  const checkedAt = formatBrasiliaTimestamp(now);
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const safeMessage = rawMessage.trim().slice(0, 500) || 'Unexpected error';
+  return [
+    `⚠️ Finance Manager — promotion check job failed (${checkedAt} Brasília time)`,
+    '',
+    `Error: ${safeMessage}`,
+  ].join('\n');
 }
 
 export function buildPromotionStdoutSummary(
@@ -116,9 +187,8 @@ export function buildPromotionStdoutSummary(
   return lines.join('\n');
 }
 
-async function sendPromotionAlertTelegram(
-  alerts: PromotionAlertEntry[],
-  blockedCount: number,
+async function sendTelegramText(
+  text: string,
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
@@ -131,34 +201,47 @@ async function sendPromotionAlertTelegram(
     throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be configured');
   }
 
-  const text = buildPromotionAlertText(alerts, blockedCount);
+  const chunks = chunkTelegramMessage(text);
+  for (const chunk of chunks) {
+    let response: Response;
+    try {
+      response = await fetchFn(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: chunk,
+          disable_web_page_preview: true,
+        }),
+      });
+    } catch {
+      // Never include fetch errors here: they can contain the token-bearing request URL.
+      throw new Error('Telegram request failed before receiving a response');
+    }
 
-  let response: Response;
-  try {
-    response = await fetchFn(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: text.slice(0, 3900),
-        disable_web_page_preview: true,
-      }),
-    });
-  } catch {
-    // Never include fetch errors here: they can contain the token-bearing request URL.
-    throw new Error('Telegram request failed before receiving a response');
+    if (!response.ok) {
+      throw new Error(`Telegram message failed (HTTP ${String(response.status)})`);
+    }
   }
+}
 
-  if (!response.ok) {
-    throw new Error(`Telegram message failed (HTTP ${String(response.status)})`);
-  }
-  console.log(`[promotion-alerts] Telegram accepted the message for ${String(alerts.length)} item(s).`);
+async function sendPromotionAlertTelegram(
+  alerts: PromotionAlertEntry[],
+  issues: PromotionCheckIssueEntry[],
+  env: NodeJS.ProcessEnv = process.env,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  const text = buildPromotionAlertText(alerts, issues);
+  await sendTelegramText(text, env, fetchFn);
+  console.log(
+    `[promotion-alerts] Telegram accepted the message (${String(alerts.length)} alert(s), ${String(issues.length)} issue(s)).`,
+  );
 }
 
 async function sendPromotionAlertEmail(
   alerts: PromotionAlertEntry[],
+  issues: PromotionCheckIssueEntry[],
   telegramError: unknown,
-  blockedCount: number,
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
@@ -184,26 +267,75 @@ async function sendPromotionAlertEmail(
     })
     .join('');
 
+  const issueRows = issues
+    .map(
+      ({ watch, status, errorMessage }) => `<tr>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">
+          <a href="${escapeHtml(watch.url)}" style="color:#2563eb;text-decoration:none;font-weight:bold">${escapeHtml(watch.name)}</a>
+          <div style="color:#6b7280;font-size:12px">${escapeHtml(formatStoreLabel(watch.store))}</div>
+        </td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb;color:#b45309;font-weight:bold">${escapeHtml(status)}</td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">${escapeHtml(errorMessage ?? 'Check failed')}</td>
+      </tr>`,
+    )
+    .join('');
+
   const checkedAt = formatBrasiliaTimestamp();
   const telegramErrorMessage =
     telegramError instanceof Error ? telegramError.message : String(telegramError);
-  const blockedNote =
-    blockedCount > 0
-      ? `<p style="color:#b45309;font-size:13px">${String(blockedCount)} active item(s) could not be checked due to store access restrictions.</p>`
+
+  const heading =
+    alerts.length > 0 && issues.length > 0
+      ? 'Finance Manager — promotion price alert &amp; check errors'
+      : alerts.length > 0
+        ? 'Finance Manager — promotion price alert'
+        : 'Finance Manager — promotion check errors';
+
+  const subject =
+    alerts.length > 0 && issues.length > 0
+      ? '[Finance Manager] Promotion price alert & check errors (Telegram delivery failed)'
+      : alerts.length > 0
+        ? '[Finance Manager] Promotion price alert (Telegram delivery failed)'
+        : '[Finance Manager] Promotion check errors (Telegram delivery failed)';
+
+  const intro =
+    alerts.length > 0
+      ? `Checked ${escapeHtml(checkedAt)} (Brasília time). These tracked products reached your target price:`
+      : `Checked ${escapeHtml(checkedAt)} (Brasília time). One or more active promotion checks failed or were blocked:`;
+
+  const alertsSection =
+    alerts.length > 0
+      ? `<table style="border-collapse:collapse;width:100%;text-align:left">
+          <thead><tr style="background:#f3f4f6">
+            <th style="padding:10px">Product</th><th style="padding:10px">Price now</th><th style="padding:10px">Target</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>`
+      : '';
+
+  const issuesSection =
+    issues.length > 0
+      ? `${alerts.length > 0 ? '<h3 style="margin-top:20px;color:#b45309">Check errors / blocked</h3>' : ''}
+        <table style="border-collapse:collapse;width:100%;text-align:left">
+          <thead><tr style="background:#fef3c7">
+            <th style="padding:10px">Product</th><th style="padding:10px">Status</th><th style="padding:10px">Details</th>
+          </tr></thead>
+          <tbody>${issueRows}</tbody>
+        </table>`
+      : '';
+
+  const cooldownNote =
+    alerts.length > 0
+      ? '<p style="color:#6b7280;font-size:12px">You will only be alerted again for an item if its price drops further or rebounds above target first.</p>'
       : '';
 
   const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#222">
-    <h2>Finance Manager — promotion price alert</h2>
-    <p>Checked ${escapeHtml(checkedAt)} (Brasília time). These tracked products reached your target price:</p>
-    <p>Telegram could not deliver this alert, so it is being sent by email instead. Error: ${escapeHtml(telegramErrorMessage)}</p>
-    <table style="border-collapse:collapse;width:100%;text-align:left">
-      <thead><tr style="background:#f3f4f6">
-        <th style="padding:10px">Product</th><th style="padding:10px">Price now</th><th style="padding:10px">Target</th>
-      </tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
-    ${blockedNote}
-    <p style="color:#6b7280;font-size:12px">You will only be alerted again for an item if its price drops further or rebounds above target first.</p>
+    <h2>${heading}</h2>
+    <p>${intro}</p>
+    <p>Telegram could not deliver this notification, so it is being sent by email instead. Error: ${escapeHtml(telegramErrorMessage)}</p>
+    ${alertsSection}
+    ${issuesSection}
+    ${cooldownNote}
   </body></html>`;
 
   const response = await fetchFn('https://api.resend.com/emails', {
@@ -215,7 +347,7 @@ async function sendPromotionAlertEmail(
     body: JSON.stringify({
       from: `Finance Manager <${sender}>`,
       to: [recipient],
-      subject: '[Finance Manager] Promotion price alert (Telegram delivery failed)',
+      subject,
       html,
     }),
   });
@@ -240,6 +372,7 @@ export interface PromotionAlertsJobSummary {
   checkedCount: number;
   alertedCount: number;
   blockedCount: number;
+  errorCount: number;
   delivery: 'none' | 'stdout' | 'telegram' | 'email-fallback';
   stdoutText?: string;
 }
@@ -275,13 +408,26 @@ export async function runPromotionPriceAlertsJob(
         checkedCount: 0,
         alertedCount: watches.filter((watch) => watch.isTargetReached).length,
         blockedCount: watches.filter((watch) => watch.status === 'ACTIVE' && watch.lastFetchStatus === 'BLOCKED').length,
+        errorCount: watches.filter((watch) => watch.status === 'ACTIVE' && watch.lastFetchStatus === 'ERROR').length,
         delivery: 'stdout',
         stdoutText,
       };
     }
 
     const results: PromotionCheckResult[] = await service.checkAllActiveWatches();
-    const blockedCount = results.filter((entry) => entry.check.status === 'BLOCKED').length;
+    const issues: PromotionCheckIssueEntry[] = results
+      .filter(
+        (entry): entry is PromotionCheckResult & {
+          check: { status: 'BLOCKED' | 'ERROR' };
+        } => entry.check.status === 'BLOCKED' || entry.check.status === 'ERROR',
+      )
+      .map((entry) => ({
+        watch: entry.watch,
+        status: entry.check.status,
+        errorMessage: entry.check.errorMessage,
+      }));
+    const blockedCount = issues.filter((issue) => issue.status === 'BLOCKED').length;
+    const errorCount = issues.filter((issue) => issue.status === 'ERROR').length;
     const alerts: PromotionAlertEntry[] = results
       .filter(
         (entry): entry is PromotionCheckResult & {
@@ -297,34 +443,37 @@ export async function runPromotionPriceAlertsJob(
       }));
 
     log(
-      `[promotion-alerts] Checked ${String(results.length)} active watch(es); ${String(alerts.length)} alert(s) triggered; ${String(blockedCount)} blocked.`,
+      `[promotion-alerts] Checked ${String(results.length)} active watch(es); ${String(alerts.length)} alert(s) triggered; ${String(blockedCount)} blocked; ${String(errorCount)} error(s).`,
     );
 
-    if (alerts.length === 0) {
-      log('[promotion-alerts] No new promotion alerts triggered; no notification sent.');
+    if (alerts.length === 0 && issues.length === 0) {
+      log('[promotion-alerts] No new promotion alerts or check errors; no notification sent.');
       return {
         checkedCount: results.length,
         alertedCount: 0,
-        blockedCount,
+        blockedCount: 0,
+        errorCount: 0,
         delivery: 'none',
       };
     }
 
     const delivery = await deliverTargetPriceAlerts(
-      () => sendPromotionAlertTelegram(alerts, blockedCount, env, fetchFn),
+      () => sendPromotionAlertTelegram(alerts, issues, env, fetchFn),
       async (telegramError) => {
         emailState.fallbackAttempted = true;
-        await sendPromotionAlertEmail(alerts, telegramError, blockedCount, env, fetchFn);
+        await sendPromotionAlertEmail(alerts, issues, telegramError, env, fetchFn);
       },
     );
 
-    await service.recordAlertsDelivered(
-      alerts.flatMap((entry) =>
-        entry.watch.currentPrice !== null
-          ? [{ watchId: entry.watch.id, price: entry.watch.currentPrice }]
-          : [],
-      ),
-    );
+    if (alerts.length > 0) {
+      await service.recordAlertsDelivered(
+        alerts.flatMap((entry) =>
+          entry.watch.currentPrice !== null
+            ? [{ watchId: entry.watch.id, price: entry.watch.currentPrice }]
+            : [],
+        ),
+      );
+    }
 
     if (delivery === 'email-fallback') {
       console.log('[promotion-alerts] Telegram failed; Resend accepted the email fallback.');
@@ -334,6 +483,7 @@ export async function runPromotionPriceAlertsJob(
       checkedCount: results.length,
       alertedCount: alerts.length,
       blockedCount,
+      errorCount,
       delivery,
     };
   } catch (error: unknown) {
@@ -341,11 +491,22 @@ export async function runPromotionPriceAlertsJob(
     console.error(`[promotion-alerts] Failed at ${new Date().toISOString()}: ${message}`);
     if (!emailState.fallbackAttempted && !printOnly) {
       try {
-        await sendErrorEmail('promotion price alerts', error);
-        console.log('[promotion-alerts] Failure email accepted by Resend.');
-      } catch (emailError: unknown) {
-        const emailMessage = emailError instanceof Error ? emailError.message : String(emailError);
-        console.error(`[promotion-alerts] Could not send failure email: ${emailMessage}`);
+        await sendTelegramText(buildPromotionJobFailureText(error), env, fetchFn);
+        console.log('[promotion-alerts] Failure alert accepted by Telegram.');
+      } catch (telegramError: unknown) {
+        const telegramMessage =
+          telegramError instanceof Error ? telegramError.message : String(telegramError);
+        console.error(
+          `[promotion-alerts] Could not send failure alert to Telegram: ${telegramMessage}`,
+        );
+        try {
+          await sendErrorEmail('promotion price alerts', error);
+          console.log('[promotion-alerts] Failure email accepted by Resend.');
+        } catch (emailError: unknown) {
+          const emailMessage =
+            emailError instanceof Error ? emailError.message : String(emailError);
+          console.error(`[promotion-alerts] Could not send failure email: ${emailMessage}`);
+        }
       }
     }
     throw error;
