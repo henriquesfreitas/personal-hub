@@ -111,7 +111,7 @@ server {
 
     # RSS feed endpoints (/news/feed and /news/feed/:source) — scoped so the
     # client SPA's /news page (location /) still reaches the client container.
-    location ~ ^/news/feed(?:/[a-z0-9-]+)?$ {
+    location ~ ^/news/feed(/|$) {
         set \$backend_server server:3000;
         proxy_pass http://\$backend_server;
         proxy_set_header Host \$host;

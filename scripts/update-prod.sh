@@ -152,6 +152,10 @@ case "$MODE" in
       esac
     done <<< "$CHANGED_FILES"
 
+    if [[ -f nginx/conf.d/default.conf ]] && grep -Eq 'location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{' nginx/conf.d/default.conf; then
+      needs_nginx_reload=1
+    fi
+
     plan_items=()
     if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
       plan_items+=("build server & client")
@@ -240,9 +244,9 @@ case "$MODE" in
 
     if [[ "$needs_nginx_reload" -eq 1 ]]; then
       report_step nginx
-      if [[ -f nginx/conf.d/default.conf ]] && grep -q 'location = /news/feed {' nginx/conf.d/default.conf; then
+      if [[ -f nginx/conf.d/default.conf ]] && grep -Eq 'location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{' nginx/conf.d/default.conf; then
         echo "→ Updating Nginx /news/feed location for multi-source RSS routes..."
-        sed -i 's|location = /news/feed {|location ~ ^/news/feed(?:/[a-z0-9-]+)?$ {|g' nginx/conf.d/default.conf
+        sed -i -E 's#location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{#location ~ ^/news/feed(/|$) {#g' nginx/conf.d/default.conf
       fi
       echo "→ Testing and reloading Nginx..."
       "${COMPOSE[@]}" exec -T nginx nginx -t
