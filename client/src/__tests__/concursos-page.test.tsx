@@ -150,12 +150,14 @@ const sampleRunsResponse: ConcursoRunsResponse = {
   ],
 };
 
+let activeQueryClient: QueryClient | null = null;
+
 function renderPage(): void {
-  const queryClient = new QueryClient({
+  activeQueryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={activeQueryClient}>
       <ConcursosPage />
     </QueryClientProvider>,
   );
@@ -181,6 +183,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  activeQueryClient?.clear();
+  activeQueryClient = null;
   vi.restoreAllMocks();
 });
 
@@ -214,7 +218,9 @@ describe('ConcursosPage', () => {
   it('allows toggling favorite status and switching language to Portuguese', async () => {
     renderPage();
 
-    const favoriteBtn = await screen.findByRole('button', { name: 'Favorite' });
+    // Wait for the card via a lightweight text query before running the heavier ByRole lookup.
+    await screen.findByText('Prefeitura de Tubarão - SC — Analista de TI');
+    const favoriteBtn = screen.getByRole('button', { name: 'Favorite' });
     fireEvent.click(favoriteBtn);
 
     await waitFor(() => {
