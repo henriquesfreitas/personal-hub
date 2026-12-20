@@ -7,9 +7,11 @@ MODE="${1:-}"
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/update-prod.sh <pull|restart|test|frontend|backend|both|both-migrate>
+Usage: bash scripts/update-prod.sh <auto|pull|restart|test|frontend|backend|both|both-migrate>
 
 Modes:
+  auto         Pull master, inspect changed files since the last deployed commit,
+               and run only the required builds, migrations, reloads, or updates.
   pull          Pull master only; do not build or restart containers.
   restart       Restart all production Compose services without pulling or building.
   test          Build and run the isolated production test suite; do not deploy.
@@ -22,7 +24,7 @@ USAGE
 }
 
 case "$MODE" in
-  pull|restart|test|frontend|backend|both|both-migrate) ;;
+  auto|pull|restart|test|frontend|backend|both|both-migrate) ;;
   *)
     usage >&2
     exit 2
@@ -61,6 +63,15 @@ if [[ "$CURRENT_BRANCH" != "master" ]]; then
   exit 1
 fi
 
+BASE_SHA=""
+if [[ "$MODE" == "auto" ]]; then
+  if [[ -n "${AUTO_DEPLOY_FROM_SHA:-}" ]] && git cat-file -e "${AUTO_DEPLOY_FROM_SHA}^{commit}" 2>/dev/null; then
+    BASE_SHA="$(git rev-parse "${AUTO_DEPLOY_FROM_SHA}^{commit}")"
+  else
+    BASE_SHA="$(git rev-parse HEAD)"
+  fi
+fi
+
 report_step pull
 echo "→ Pulling latest changes from origin/master..."
 git pull --ff-only origin master
@@ -71,6 +82,177 @@ if [[ "$MODE" == "pull" ]]; then
 fi
 
 case "$MODE" in
+  auto)
+    NEW_SHA="$(git rev-parse HEAD)"
+    printf 'BOT_TARGET_SHA:%s\n' "$NEW_SHA"
+
+    if [[ "$BASE_SHA" == "$NEW_SHA" ]]; then
+      printf 'BOT_PLAN:none\n'
+      printf 'BOT_NEEDS_TESTS:0\n'
+      printf 'BOT_RESTART_BOT:0\n'
+      printf 'BOT_DEPLOYED_SHA:%s\n' "$NEW_SHA"
+      echo "✓ Already up to date at $NEW_SHA. No changes to deploy."
+      exit 0
+    fi
+
+    CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "$NEW_SHA")"
+
+    needs_client=0
+    needs_server=0
+    needs_migrate=0
+    needs_compose_up=0
+    needs_nginx_reload=0
+    needs_cron=0
+    needs_bot_restart=0
+    needs_tests=0
+
+    while IFS= read -r changed_file; do
+      if [[ -z "$changed_file" ]]; then
+        continue
+      fi
+      case "$changed_file" in
+        server/prisma/migrations/*)
+          needs_migrate=1
+          needs_server=1
+          needs_tests=1
+          ;;
+        server/src/__tests__/*|server/*.test.*|server/*.spec.*|server/vitest.config.ts)
+          needs_tests=1
+          ;;
+        server/eslint.config.mjs|server/.prettierrc)
+          ;;
+        server/*)
+          needs_server=1
+          needs_tests=1
+          ;;
+        client/e2e/*|client/playwright*.config.ts|client/eslint.config.mjs|client/.prettierrc)
+          ;;
+        client/src/__tests__/*|client/*.test.*|client/*.spec.*|client/vitest.config.ts)
+          needs_tests=1
+          ;;
+        client/*)
+          needs_client=1
+          needs_tests=1
+          ;;
+        Dockerfile.test|package.json|.dockerignore)
+          needs_tests=1
+          ;;
+        docker-compose.prod.yml)
+          needs_compose_up=1
+          ;;
+        nginx/*)
+          needs_nginx_reload=1
+          ;;
+        scripts/install-prod-test-schedule.sh)
+          needs_cron=1
+          ;;
+        scripts/telegram-update-bot.py)
+          needs_bot_restart=1
+          ;;
+      esac
+    done <<< "$CHANGED_FILES"
+
+    plan_items=()
+    if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
+      plan_items+=("build server & client")
+    elif [[ "$needs_server" -eq 1 ]]; then
+      plan_items+=("build server")
+    elif [[ "$needs_client" -eq 1 ]]; then
+      plan_items+=("build client")
+    fi
+    if [[ "$needs_migrate" -eq 1 ]]; then
+      plan_items+=("apply Prisma migrations")
+    fi
+    if [[ "$needs_compose_up" -eq 1 ]]; then
+      plan_items+=("update Compose services")
+    elif [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
+      plan_items+=("restart server & client")
+    elif [[ "$needs_server" -eq 1 ]]; then
+      plan_items+=("restart server")
+    elif [[ "$needs_client" -eq 1 ]]; then
+      plan_items+=("restart client")
+    fi
+    if [[ "$needs_nginx_reload" -eq 1 ]]; then
+      plan_items+=("reload Nginx")
+    fi
+    if [[ "$needs_cron" -eq 1 ]]; then
+      plan_items+=("update cron schedules")
+    fi
+    if [[ "$needs_tests" -eq 1 ]]; then
+      plan_items+=("run tests after deploy")
+    fi
+    if [[ "$needs_bot_restart" -eq 1 ]]; then
+      plan_items+=("restart Telegram bot")
+    fi
+
+    if ((${#plan_items[@]} == 0)); then
+      printf 'BOT_PLAN:none\n'
+    else
+      plan_summary=""
+      for item in "${plan_items[@]}"; do
+        if [[ -n "$plan_summary" ]]; then
+          plan_summary+=", "
+        fi
+        plan_summary+="$item"
+      done
+      printf 'BOT_PLAN:%s\n' "$plan_summary"
+    fi
+    printf 'BOT_NEEDS_TESTS:%d\n' "$needs_tests"
+    printf 'BOT_RESTART_BOT:%d\n' "$needs_bot_restart"
+
+    if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
+      report_step build_both
+      echo "→ Building the server and client images..."
+      "${COMPOSE[@]}" build server client
+    elif [[ "$needs_server" -eq 1 ]]; then
+      report_step build_server
+      echo "→ Building the server image..."
+      "${COMPOSE[@]}" build server
+    elif [[ "$needs_client" -eq 1 ]]; then
+      report_step build_client
+      echo "→ Building the client image..."
+      "${COMPOSE[@]}" build client
+    fi
+
+    if [[ "$needs_migrate" -eq 1 ]]; then
+      report_step migrate
+      echo "→ Applying database migrations..."
+      "${COMPOSE[@]}" run --rm --no-deps server npx prisma migrate deploy
+    fi
+
+    if [[ "$needs_compose_up" -eq 1 ]]; then
+      report_step start
+      echo "→ Updating production Compose services..."
+      "${COMPOSE[@]}" up -d
+    elif [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
+      report_step start
+      echo "→ Starting the server and client..."
+      "${COMPOSE[@]}" up -d --no-deps server client
+    elif [[ "$needs_server" -eq 1 ]]; then
+      report_step start
+      echo "→ Starting the server..."
+      "${COMPOSE[@]}" up -d --no-deps server
+    elif [[ "$needs_client" -eq 1 ]]; then
+      report_step start
+      echo "→ Starting the client..."
+      "${COMPOSE[@]}" up -d --no-deps client
+    fi
+
+    if [[ "$needs_nginx_reload" -eq 1 ]]; then
+      report_step nginx
+      echo "→ Testing and reloading Nginx..."
+      "${COMPOSE[@]}" exec -T nginx nginx -t
+      "${COMPOSE[@]}" exec -T nginx nginx -s reload
+    fi
+
+    if [[ "$needs_cron" -eq 1 ]]; then
+      report_step cron
+      echo "→ Updating production cron schedules..."
+      /bin/bash "$SCRIPT_DIR/install-prod-test-schedule.sh"
+    fi
+
+    printf 'BOT_DEPLOYED_SHA:%s\n' "$NEW_SHA"
+    ;;
   frontend)
     report_step build
     echo "→ Building the client image..."
@@ -107,6 +289,7 @@ case "$MODE" in
     report_step start
     echo "→ Starting the server and client..."
     "${COMPOSE[@]}" up -d --no-deps server client
+    printf 'BOT_DEPLOYED_SHA:%s\n' "$(git rev-parse HEAD)"
     ;;
 esac
 

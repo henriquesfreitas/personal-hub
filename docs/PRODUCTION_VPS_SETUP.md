@@ -159,6 +159,8 @@ RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx    # send-only key from resend.com
 TELEGRAM_BOT_TOKEN=                       # optional; create with @BotFather
 TELEGRAM_CHAT_ID=                         # optional; both Telegram values are required together
 TELEGRAM_ALLOWED_USER_ID=                 # numeric Telegram account ID allowed to run production updates
+AUTO_DEPLOY_ENABLED=true                  # optional; polls origin/master in the Telegram bot service (default: true)
+AUTO_DEPLOY_POLL_SECONDS=60               # optional; seconds between git fetches, minimum 10 (default: 60)
 GEMINI_API_KEY=                           # optional; enables Gemini AI verification for IT concursos
 GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model for concurso verification
 GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite # fallback model used only when daily quota (PerDay) is reached
@@ -210,6 +212,7 @@ The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your
 For routine updates on the VPS, run `bash scripts/update-prod.sh` with one of these modes. Pull and deployment modes require the `master` branch and pull `origin/master` with fast-forward only. Local uncommitted changes are allowed; the script continues only if the pull succeeds. Docker builds use the resulting working tree, including any remaining local changes. Restart and test modes skip Git; restart restarts all production Compose services, including Postgres, while test builds and runs the isolated test profile without changing live services:
 
 ```bash
+bash scripts/update-prod.sh auto          # pull master and rebuild/migrate/reload only what changed
 bash scripts/update-prod.sh pull          # pull master only; do not change containers
 bash scripts/update-prod.sh restart      # restart all production Compose services
 bash scripts/update-prod.sh test         # build and run isolated production tests
@@ -219,7 +222,9 @@ bash scripts/update-prod.sh both          # rebuild and start server and client
 bash scripts/update-prod.sh both-migrate  # build both, migrate the database, then start both
 ```
 
-The migration mode applies Prisma migrations after building the new images and before replacing the running server and client. Use it when deploying database schema or data migrations. `scripts/deploy.sh` remains the full deployment setup script.
+The `auto` mode pulls `origin/master` and inspects `git diff --name-only` from the last deployed commit (or pre-pull `HEAD` when run standalone). It rebuilds `client` and/or `server` only when their non-test source files changed, runs `npx prisma migrate deploy` only when `server/prisma/migrations/` changed, runs `docker compose up -d` when `docker-compose.prod.yml` changed, tests and reloads Nginx when `nginx/` changed, refreshes cron jobs when `scripts/install-prod-test-schedule.sh` changed, and flags the Telegram bot for restart when `scripts/telegram-update-bot.py` changed.
+
+The migration mode applies Prisma migrations after building the new images and before replacing the running server and client. Use it when deploying database schema or data migrations manually. `scripts/deploy.sh` remains the full deployment setup script.
 
 ### Telegram production updates
 
@@ -247,6 +252,8 @@ Send one of these commands in the private chat:
 /help
 /show price
 /show concursos
+/show promos
+/update auto
 /update pull
 /update restart
 /update telegram
@@ -257,7 +264,18 @@ Send one of these commands in the private chat:
 /update both-migrate
 ```
 
-`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. `/show concursos` prints the currently active (open and upcoming) IT concursos and the latest search run status without triggering a new scrape. Unlike the scheduled alert, it sends the report to this chat only; it does not email, and it does not depend on the Monday/Thursday schedule. If no target is reached, it says so. Like the other commands, it works only from the authorized private chat and is refused while another operation is running. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
+### Automatic deployment on push (`origin/master`)
+
+By default (`AUTO_DEPLOY_ENABLED=true`), the Telegram bot service also polls `origin/master` every `AUTO_DEPLOY_POLL_SECONDS` seconds (default `60`, minimum `10`) using `git fetch --quiet origin master`. When new commits appear:
+
+- It starts `scripts/update-prod.sh auto` using the last successfully deployed commit SHA stored in `auto-deploy-state.json` under the service state directory (initialized to current `HEAD` on first boot so existing code is not rebuilt unexpectedly).
+- It streams the detected commits, deployment plan, build/migration/start steps, and final status to the private Telegram chat.
+- After deployment finishes, if application or test files changed, it runs the isolated production test suite (`scripts/test-prod.sh`) and reports pass/fail to Telegram without delaying the live rollout.
+- If you push again while a build or post-deploy test is running, the bot finishes the active run and immediately triggers another smart deploy for the new commits (skipping tests for an already-superseded commit so tests run on the latest code).
+- If a deploy fails, the failed commit SHA is recorded as attempted so the poller will not loop on the same broken commit; pushing a new fix commit automatically retries using the diff from the last successfully deployed commit, or you can retry manually with `/update auto`.
+- Set `AUTO_DEPLOY_ENABLED=false` in `.env` and restart the bot service to pause automatic polling while keeping `/update auto` available manually.
+
+`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. `/show concursos` prints the currently active (open and upcoming) IT concursos and the latest search run status without triggering a new scrape. `/show promos` prints the current promotion watches and alerts. Unlike the scheduled alerts, `/show` commands send reports to this chat only; they do not email, and do not depend on the cron schedule. Like the other commands, they work only from the authorized private chat and are refused while another operation is running. `/update auto` runs the same smart change-detection deployment and post-deploy tests on demand. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
 
 To run the same tests manually on the VPS, use:
 

@@ -22,8 +22,12 @@ from typing import Any
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SERVICE_NAME = "finance-manager-telegram-update-bot"
-ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USER_ID")
-MODES = {"frontend", "backend", "both", "both-migrate", "test"}
+REQUIRED_ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USER_ID")
+OPTIONAL_ENV_KEYS = ("AUTO_DEPLOY_ENABLED", "AUTO_DEPLOY_POLL_SECONDS")
+ENV_KEYS = REQUIRED_ENV_KEYS + OPTIONAL_ENV_KEYS
+DEFAULT_AUTO_DEPLOY_POLL_SECONDS = 60
+MIN_AUTO_DEPLOY_POLL_SECONDS = 10
+MODES = {"auto", "frontend", "backend", "both", "both-migrate", "test"}
 MODE_SERVICES = {
     "frontend": "client",
     "backend": "server",
@@ -32,16 +36,36 @@ MODE_SERVICES = {
 }
 STEP_LABELS = {
     "pull": "Pulling latest code from origin/master",
+    "build_client": "Building client image",
+    "build_server": "Building server image",
+    "build_both": "Building server and client images",
     "migrate": "Applying Prisma database migrations",
     "start": "Starting the updated services",
+    "nginx": "Testing and reloading Nginx",
+    "cron": "Updating production cron schedules",
     "test_build": "Building the isolated production test image",
     "test_run": "Running the production test suite",
+}
+VALID_STEPS = {
+    "pull",
+    "build",
+    "build_client",
+    "build_server",
+    "build_both",
+    "migrate",
+    "start",
+    "nginx",
+    "cron",
+    "restart",
+    "test_build",
+    "test_run",
 }
 HELP_TEXT = (
     "Available commands:\n"
     "/show price\n"
     "/show concursos\n"
     "/show promos\n"
+    "/update auto\n"
     "/update pull\n"
     "/update restart\n"
     "/update telegram\n"
@@ -53,6 +77,21 @@ HELP_TEXT = (
     "/help"
 )
 LOG = logging.getLogger("telegram_update_bot")
+
+
+def _is_git_sha(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}", value))
+
+
+def _parse_bool(value: str, *, default: bool, key_name: str) -> bool:
+    normalized = value.strip().lower()
+    if not normalized:
+        return default
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{key_name} must be a boolean value (true/false)")
 
 
 class TelegramApiError(RuntimeError):
@@ -92,12 +131,18 @@ class BotConfig:
     project_dir: Path
     update_script: Path
     offset_path: Path
+    auto_deploy_enabled: bool = True
+    auto_deploy_poll_seconds: int = DEFAULT_AUTO_DEPLOY_POLL_SECONDS
+
+    @property
+    def deploy_state_path(self) -> Path:
+        return self.offset_path.parent / "auto-deploy-state.json"
 
     @classmethod
     def load(cls, project_dir: Path = PROJECT_DIR) -> "BotConfig":
         file_values = _read_dotenv(project_dir / ".env")
         values = {key: os.environ.get(key, file_values.get(key, "")).strip() for key in ENV_KEYS}
-        missing = [key for key, value in values.items() if not value]
+        missing = [key for key in REQUIRED_ENV_KEYS if not values[key]]
         if missing:
             raise ValueError(f"Missing required setting(s): {', '.join(missing)}")
         try:
@@ -105,6 +150,22 @@ class BotConfig:
             allowed_user_id = int(values["TELEGRAM_ALLOWED_USER_ID"])
         except ValueError as error:
             raise ValueError("TELEGRAM_CHAT_ID and TELEGRAM_ALLOWED_USER_ID must be numeric IDs") from error
+
+        auto_deploy_enabled = _parse_bool(
+            values["AUTO_DEPLOY_ENABLED"],
+            default=True,
+            key_name="AUTO_DEPLOY_ENABLED",
+        )
+        raw_poll_seconds = values["AUTO_DEPLOY_POLL_SECONDS"]
+        if not raw_poll_seconds:
+            auto_deploy_poll_seconds = DEFAULT_AUTO_DEPLOY_POLL_SECONDS
+        else:
+            try:
+                auto_deploy_poll_seconds = int(raw_poll_seconds)
+            except ValueError as error:
+                raise ValueError("AUTO_DEPLOY_POLL_SECONDS must be a positive integer") from error
+            if auto_deploy_poll_seconds < MIN_AUTO_DEPLOY_POLL_SECONDS:
+                raise ValueError(f"AUTO_DEPLOY_POLL_SECONDS must be at least {MIN_AUTO_DEPLOY_POLL_SECONDS}")
 
         state_directory = Path(
             os.environ.get("STATE_DIRECTORY")
@@ -118,7 +179,69 @@ class BotConfig:
             project_dir=project_dir,
             update_script=project_dir / "scripts" / "update-prod.sh",
             offset_path=state_directory / "update-offset",
+            auto_deploy_enabled=auto_deploy_enabled,
+            auto_deploy_poll_seconds=auto_deploy_poll_seconds,
         )
+
+
+class GitMonitor:
+    def __init__(self, project_dir: Path) -> None:
+        self.project_dir = project_dir
+
+    def _run_git(self, *args: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.project_dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+        )
+
+    def current_branch(self) -> str | None:
+        result = self._run_git("branch", "--show-current", timeout=10)
+        if result.returncode != 0:
+            return None
+        branch = result.stdout.strip()
+        return branch or None
+
+    def current_head(self) -> str | None:
+        result = self._run_git("rev-parse", "HEAD", timeout=10)
+        if result.returncode != 0:
+            return None
+        sha = result.stdout.strip()
+        return sha if _is_git_sha(sha) else None
+
+    def fetch_remote_master(self) -> str | None:
+        branch = self.current_branch()
+        if branch != "master":
+            LOG.warning("Skipping auto-deploy poll: expected branch 'master', found %r", branch)
+            return None
+        fetch = self._run_git("fetch", "--quiet", "origin", "master", timeout=30)
+        if fetch.returncode != 0:
+            LOG.warning(
+                "git fetch origin master failed (exit code %s): %s",
+                fetch.returncode,
+                fetch.stderr.strip()[:300],
+            )
+            return None
+        resolved = self._run_git("rev-parse", "FETCH_HEAD", timeout=10)
+        if resolved.returncode != 0:
+            return None
+        sha = resolved.stdout.strip()
+        return sha if _is_git_sha(sha) else None
+
+    def commit_summaries(self, base_sha: str | None, target_sha: str | None, limit: int = 5) -> list[str]:
+        if not target_sha:
+            return []
+        rev_range = f"{base_sha}..{target_sha}" if base_sha else target_sha
+        result = self._run_git("log", f"--max-count={limit}", "--format=%h %s", rev_range, timeout=10)
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 class TelegramApi:
@@ -175,6 +298,8 @@ class TelegramUpdateBot:
         price_command_prefix: list[str] | None = None,
         concursos_command_prefix: list[str] | None = None,
         promos_command_prefix: list[str] | None = None,
+        git_monitor: Any = None,
+        restart_command_prefix: list[str] | None = None,
     ) -> None:
         self.config = config
         self.api = api
@@ -194,9 +319,20 @@ class TelegramUpdateBot:
             str(config.project_dir / "scripts" / "check-promotions.sh"),
             "--stdout",
         ]
+        self.git_monitor = git_monitor if git_monitor is not None else GitMonitor(config.project_dir)
+        self.restart_command_prefix = restart_command_prefix or [
+            "sudo",
+            "-n",
+            "/usr/bin/systemctl",
+            "--no-block",
+            "restart",
+            SERVICE_NAME,
+        ]
         self.bot_username: str | None = None
         self._state_lock = threading.Lock()
         self._busy = False
+        self._stop_event = threading.Event()
+        self._poll_wakeup = threading.Event()
 
     def notify(self, text: str) -> None:
         try:
@@ -267,10 +403,15 @@ class TelegramUpdateBot:
             self.notify(HELP_TEXT)
             return
         if len(parts) != 2 or (parts[1] not in MODES and parts[1] not in {"pull", "restart", "telegram"}):
-            self.notify(f"Usage: /update <pull|restart|telegram|test|frontend|backend|both|both-migrate>\n\n{HELP_TEXT}")
+            self.notify(
+                f"Usage: /update <auto|pull|restart|telegram|test|frontend|backend|both|both-migrate>\n\n{HELP_TEXT}"
+            )
             return
         if parts[1] == "telegram":
             self.start_telegram_restart()
+            return
+        if parts[1] == "auto":
+            self.start_auto_deploy(manual=True)
             return
         self.start_update(parts[1])
 
@@ -285,14 +426,14 @@ class TelegramUpdateBot:
         self.notify("⏳ Telegram bot restart requested. I’ll report the service status after restarting.")
         threading.Thread(target=self._restart_telegram_service, daemon=True).start()
 
-    def _restart_telegram_service(self) -> None:
+    def _restart_telegram_service(self, *, release_busy_on_failure: bool = True) -> bool:
         marker = self._restart_request_path
         restart_requested = False
         try:
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("requested\n", encoding="ascii")
             subprocess.run(
-                ["sudo", "-n", "/usr/bin/systemctl", "--no-block", "restart", SERVICE_NAME],
+                list(self.restart_command_prefix),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -305,9 +446,11 @@ class TelegramUpdateBot:
             detail = self._redact(str(error), self.config.token)[:800]
             self.notify(f"❌ Telegram bot restart request failed.\n{detail}")
         finally:
-            if not restart_requested:
+            if not restart_requested and release_busy_on_failure:
                 with self._state_lock:
                     self._busy = False
+                self._poll_wakeup.set()
+        return restart_requested
 
     def start_price_report(self) -> None:
         with self._state_lock:
@@ -350,6 +493,7 @@ class TelegramUpdateBot:
         finally:
             with self._state_lock:
                 self._busy = False
+            self._poll_wakeup.set()
 
     def start_concursos_report(self) -> None:
         with self._state_lock:
@@ -392,6 +536,7 @@ class TelegramUpdateBot:
         finally:
             with self._state_lock:
                 self._busy = False
+            self._poll_wakeup.set()
 
     def start_promos_report(self) -> None:
         with self._state_lock:
@@ -434,6 +579,7 @@ class TelegramUpdateBot:
         finally:
             with self._state_lock:
                 self._busy = False
+            self._poll_wakeup.set()
 
     def _step_label(self, mode: str, step: str) -> str:
         if mode == "pull":
@@ -479,6 +625,7 @@ class TelegramUpdateBot:
         current_step = "preflight"
         output_tail: deque[str] = deque(maxlen=16)
         exit_code: int | None = None
+        deployed_sha: str | None = None
         try:
             child_environment = os.environ.copy()
             child_environment["GIT_TERMINAL_PROMPT"] = "0"
@@ -498,9 +645,13 @@ class TelegramUpdateBot:
                     if not line:
                         continue
                     LOG.info("update[%s] %s", mode, line)
-                    if line.startswith("BOT_STEP:"):
+                    if line.startswith("BOT_DEPLOYED_SHA:"):
+                        candidate_sha = line.partition(":")[2].strip()
+                        if _is_git_sha(candidate_sha):
+                            deployed_sha = candidate_sha
+                    elif line.startswith("BOT_STEP:"):
                         candidate = line.partition(":")[2]
-                        if candidate in {"pull", "build", "migrate", "start", "restart", "test_build", "test_run"}:
+                        if candidate in VALID_STEPS:
                             current_step = candidate
                             operation = "Git pull" if mode == "pull" else f"Update {mode}"
                             if mode == "restart":
@@ -512,6 +663,8 @@ class TelegramUpdateBot:
                         output_tail.append(line)
             exit_code = process.wait()
             if exit_code == 0:
+                if deployed_sha:
+                    self._record_deploy_state(last_deployed_sha=deployed_sha, last_attempted_sha=deployed_sha)
                 if mode == "pull":
                     self.notify("✅ Git pull finished successfully. No containers were built or restarted.")
                 elif mode == "restart":
@@ -546,6 +699,322 @@ class TelegramUpdateBot:
         finally:
             with self._state_lock:
                 self._busy = False
+            self._poll_wakeup.set()
+
+    def _load_deploy_state(self) -> dict[str, str | None]:
+        path = self.config.deploy_state_path
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"last_deployed_sha": None, "last_attempted_sha": None}
+        except (OSError, ValueError):
+            LOG.warning("Auto-deploy state file is unreadable; reinitializing from HEAD")
+            return {"last_deployed_sha": None, "last_attempted_sha": None}
+        if not isinstance(raw, dict):
+            return {"last_deployed_sha": None, "last_attempted_sha": None}
+        last_deployed = raw.get("last_deployed_sha")
+        last_attempted = raw.get("last_attempted_sha")
+        return {
+            "last_deployed_sha": last_deployed if _is_git_sha(last_deployed) else None,
+            "last_attempted_sha": last_attempted if _is_git_sha(last_attempted) else None,
+        }
+
+    def _save_deploy_state(self, state: dict[str, str | None]) -> None:
+        path = self.config.deploy_state_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, prefix=".auto-deploy-state-", delete=False
+            ) as temporary:
+                json.dump(state, temporary)
+                temporary.write("\n")
+                temporary.flush()
+                os.fsync(temporary.fileno())
+                temporary_name = temporary.name
+            os.chmod(temporary_name, 0o600)
+            os.replace(temporary_name, path)
+        finally:
+            if temporary_name and os.path.exists(temporary_name):
+                os.unlink(temporary_name)
+
+    def _record_deploy_state(
+        self,
+        *,
+        last_deployed_sha: str | None = None,
+        last_attempted_sha: str | None = None,
+    ) -> None:
+        state = self._load_deploy_state()
+        if last_deployed_sha and _is_git_sha(last_deployed_sha):
+            state["last_deployed_sha"] = last_deployed_sha
+        if last_attempted_sha and _is_git_sha(last_attempted_sha):
+            state["last_attempted_sha"] = last_attempted_sha
+        self._save_deploy_state(state)
+
+    def initialize_deploy_state(self) -> dict[str, str | None]:
+        state = self._load_deploy_state()
+        if state["last_deployed_sha"] is not None:
+            return state
+        head = self.git_monitor.current_head()
+        if head:
+            state = {"last_deployed_sha": head, "last_attempted_sha": head}
+            self._save_deploy_state(state)
+        return state
+
+    def start_auto_deploy(
+        self,
+        *,
+        manual: bool,
+        base_sha: str | None = None,
+        expected_target_sha: str | None = None,
+    ) -> bool:
+        with self._state_lock:
+            already_running = self._busy
+            if not already_running:
+                self._busy = True
+        if already_running:
+            if manual:
+                self.notify("A production update is already running. Please wait for it to finish.")
+            return False
+
+        if manual:
+            state = self._load_deploy_state()
+            if base_sha is None:
+                base_sha = state["last_deployed_sha"]
+            self.notify("⏳ Smart auto-deploy accepted. Checking origin/master and changed files.")
+        else:
+            range_label = (
+                f"{base_sha[:7]}..{expected_target_sha[:7]}"
+                if base_sha and expected_target_sha
+                else (expected_target_sha[:7] if expected_target_sha else "origin/master")
+            )
+            commits = self.git_monitor.commit_summaries(base_sha, expected_target_sha, limit=5)
+            commit_block = ""
+            if commits:
+                sanitized_commits = [self._redact(item, self.config.token) for item in commits]
+                commit_block = "\n" + "\n".join(f"• {item}" for item in sanitized_commits)
+            self.notify(
+                f"🚀 Auto-deploy: New commit(s) detected on origin/master ({range_label}).{commit_block}\n"
+                "Starting smart deployment."
+            )
+
+        worker = threading.Thread(
+            target=self._run_auto_deploy,
+            args=(base_sha, expected_target_sha, manual),
+            daemon=True,
+        )
+        worker.start()
+        return True
+
+    def _run_post_deploy_tests(self, short_sha: str) -> None:
+        current_step = "test_build"
+        output_tail: deque[str] = deque(maxlen=16)
+        label_suffix = f" ({short_sha})" if short_sha else ""
+        try:
+            child_environment = os.environ.copy()
+            child_environment["GIT_TERMINAL_PROMPT"] = "0"
+            process = subprocess.Popen(
+                [*self.command_prefix, "test"],
+                cwd=self.config.project_dir,
+                env=child_environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert process.stdout is not None
+            with process.stdout:
+                for raw_line in process.stdout:
+                    line = self._redact(raw_line.rstrip(), self.config.token)
+                    if not line:
+                        continue
+                    LOG.info("post-deploy-tests %s", line)
+                    if line.startswith("BOT_STEP:"):
+                        candidate = line.partition(":")[2]
+                        if candidate in {"test_build", "test_run"}:
+                            current_step = candidate
+                            self.notify(f"🔄 Post-deploy tests: {self._step_label('test', current_step)}.")
+                    else:
+                        output_tail.append(line)
+            exit_code = process.wait()
+            if exit_code == 0:
+                self.notify(f"✅ Post-deploy tests passed{label_suffix}.")
+            else:
+                tail = "\n".join(output_tail)
+                if len(tail) > 1800:
+                    tail = "…\n" + tail[-1800:]
+                details = f"\n\nLast output:\n{tail}" if tail else ""
+                self.notify(
+                    f"❌ Post-deploy tests failed during {self._step_label('test', current_step)} "
+                    f"(exit code {exit_code}).{details}"
+                )
+        except Exception as error:
+            LOG.exception("Post-deploy tests worker failed")
+            detail = self._redact(str(error), self.config.token)[:800]
+            self.notify(
+                f"❌ Post-deploy tests failed during {self._step_label('test', current_step)}.\n{detail}"
+            )
+
+    def _run_auto_deploy(
+        self,
+        base_sha: str | None,
+        expected_target_sha: str | None,
+        manual: bool,
+    ) -> None:
+        current_step = "preflight"
+        output_tail: deque[str] = deque(maxlen=16)
+        target_sha: str | None = expected_target_sha
+        deployed_sha: str | None = None
+        plan: str | None = None
+        needs_tests = False
+        needs_bot_restart = False
+        restarting_bot = False
+        try:
+            child_environment = os.environ.copy()
+            child_environment["GIT_TERMINAL_PROMPT"] = "0"
+            if base_sha:
+                child_environment["AUTO_DEPLOY_FROM_SHA"] = base_sha
+            process = subprocess.Popen(
+                [*self.command_prefix, "auto"],
+                cwd=self.config.project_dir,
+                env=child_environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert process.stdout is not None
+            with process.stdout:
+                for raw_line in process.stdout:
+                    line = self._redact(raw_line.rstrip(), self.config.token)
+                    if not line:
+                        continue
+                    LOG.info("update[auto] %s", line)
+                    if line.startswith("BOT_TARGET_SHA:"):
+                        candidate_sha = line.partition(":")[2].strip()
+                        if _is_git_sha(candidate_sha):
+                            target_sha = candidate_sha
+                    elif line.startswith("BOT_DEPLOYED_SHA:"):
+                        candidate_sha = line.partition(":")[2].strip()
+                        if _is_git_sha(candidate_sha):
+                            deployed_sha = candidate_sha
+                    elif line.startswith("BOT_PLAN:"):
+                        plan = line.partition(":")[2].strip()
+                        if plan and plan != "none":
+                            self.notify(f"📋 Auto-deploy plan: {plan}.")
+                    elif line.startswith("BOT_NEEDS_TESTS:"):
+                        needs_tests = line.partition(":")[2].strip() == "1"
+                    elif line.startswith("BOT_RESTART_BOT:"):
+                        needs_bot_restart = line.partition(":")[2].strip() == "1"
+                    elif line.startswith("BOT_STEP:"):
+                        candidate = line.partition(":")[2]
+                        if candidate in VALID_STEPS:
+                            current_step = candidate
+                            self.notify(f"🔄 Auto-deploy: {self._step_label('auto', current_step)}.")
+                    else:
+                        output_tail.append(line)
+            exit_code = process.wait()
+            if exit_code != 0:
+                if target_sha:
+                    # Record the attempted commit without advancing last_deployed_sha so
+                    # the poller won't retry the same broken commit in a loop, while a
+                    # subsequent fix commit still diffs from the last successful deploy.
+                    self._record_deploy_state(last_attempted_sha=target_sha)
+                tail = "\n".join(output_tail)
+                if len(tail) > 1800:
+                    tail = "…\n" + tail[-1800:]
+                details = f"\n\nLast output:\n{tail}" if tail else ""
+                self.notify(
+                    f"❌ Auto-deploy failed during {self._step_label('auto', current_step)} "
+                    f"(exit code {exit_code}).{details}"
+                )
+                return
+
+            final_sha = deployed_sha or target_sha
+            if final_sha:
+                self._record_deploy_state(last_deployed_sha=final_sha, last_attempted_sha=final_sha)
+            short_sha = final_sha[:7] if final_sha else ""
+            label_suffix = f" ({short_sha})" if short_sha else ""
+
+            has_newer_push = False
+            if self.config.auto_deploy_enabled and final_sha:
+                newer_sha = self.git_monitor.fetch_remote_master()
+                has_newer_push = bool(newer_sha and newer_sha != final_sha)
+
+            if plan == "none":
+                if manual:
+                    self.notify(
+                        f"✅ Auto-deploy{label_suffix}: Already up to date — no rebuild, migration, or tests needed."
+                    )
+                else:
+                    self.notify(
+                        f"✅ Auto-deploy: Pulled {short_sha or 'latest'} — no container rebuild, migration, or tests needed."
+                    )
+            elif needs_tests and not has_newer_push:
+                self.notify(
+                    f"✅ Auto-deploy finished successfully{label_suffix}. Running post-deploy tests next."
+                )
+            elif needs_tests and has_newer_push:
+                self.notify(
+                    f"✅ Auto-deploy finished successfully{label_suffix}. "
+                    "Newer commit(s) arrived during deploy — deploying latest changes before running tests."
+                )
+            elif has_newer_push:
+                self.notify(
+                    f"✅ Auto-deploy finished successfully{label_suffix}. "
+                    "Newer commit(s) arrived during deploy — starting next deploy shortly."
+                )
+            else:
+                self.notify(f"✅ Auto-deploy finished successfully{label_suffix}.")
+
+            if needs_tests and not has_newer_push:
+                self._run_post_deploy_tests(short_sha)
+
+            if needs_bot_restart:
+                self.notify("⏳ Auto-deploy updated the Telegram bot. Restarting the bot service now.")
+                restarting_bot = self._restart_telegram_service(release_busy_on_failure=False)
+        except Exception as error:
+            LOG.exception("Auto-deploy worker failed")
+            if target_sha:
+                self._record_deploy_state(last_attempted_sha=target_sha)
+            detail = self._redact(str(error), self.config.token)[:800]
+            self.notify(
+                f"❌ Auto-deploy failed during {self._step_label('auto', current_step)}.\n{detail}"
+            )
+        finally:
+            if not restarting_bot:
+                with self._state_lock:
+                    self._busy = False
+                self._poll_wakeup.set()
+
+    def poll_git_once(self) -> bool:
+        with self._state_lock:
+            if self._busy:
+                return False
+        state = self.initialize_deploy_state()
+        remote_sha = self.git_monitor.fetch_remote_master()
+        if not remote_sha:
+            return False
+        if remote_sha == state["last_deployed_sha"] or remote_sha == state["last_attempted_sha"]:
+            return False
+        return self.start_auto_deploy(
+            manual=False,
+            base_sha=state["last_deployed_sha"],
+            expected_target_sha=remote_sha,
+        )
+
+    def _poll_git_loop(self) -> None:
+        LOG.info(
+            "Auto-deploy poller started (checking origin/master every %ss)",
+            self.config.auto_deploy_poll_seconds,
+        )
+        while not self._stop_event.is_set():
+            try:
+                self.poll_git_once()
+            except Exception:
+                LOG.exception("Auto-deploy git poll failed; will retry on next cycle")
+            self._poll_wakeup.wait(timeout=self.config.auto_deploy_poll_seconds)
+            self._poll_wakeup.clear()
 
     def _load_offset(self) -> int | None:
         try:
@@ -616,19 +1085,27 @@ class TelegramUpdateBot:
                 time.sleep(5)
         LOG.info("Telegram update bot is polling for authorized commands")
 
-        while True:
-            try:
-                updates = self.api.get_updates(offset=offset, timeout=50)
-                for update in updates:
-                    update_id = update.get("update_id")
-                    if not self._is_integer(update_id):
-                        continue
-                    offset = update_id + 1
-                    self._save_offset(offset)
-                    self.handle_message(update.get("message"))
-            except TelegramApiError:
-                LOG.exception("Telegram polling failed; retrying shortly")
-                time.sleep(5)
+        if self.config.auto_deploy_enabled:
+            self.initialize_deploy_state()
+            threading.Thread(target=self._poll_git_loop, daemon=True).start()
+
+        try:
+            while True:
+                try:
+                    updates = self.api.get_updates(offset=offset, timeout=50)
+                    for update in updates:
+                        update_id = update.get("update_id")
+                        if not self._is_integer(update_id):
+                            continue
+                        offset = update_id + 1
+                        self._save_offset(offset)
+                        self.handle_message(update.get("message"))
+                except TelegramApiError:
+                    LOG.exception("Telegram polling failed; retrying shortly")
+                    time.sleep(5)
+        finally:
+            self._stop_event.set()
+            self._poll_wakeup.set()
 
     def _report_pending_telegram_restart(self) -> None:
         marker = self._restart_request_path

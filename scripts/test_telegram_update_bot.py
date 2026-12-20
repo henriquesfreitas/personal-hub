@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -20,6 +23,7 @@ TelegramUpdateBot = BOT_MODULE.TelegramUpdateBot
 
 
 FAKE_UPDATE_PROCESS = """
+import os
 import sys
 import time
 
@@ -30,6 +34,50 @@ elif mode == "pull":
     steps = ["pull"]
 elif mode == "restart":
     steps = ["restart"]
+elif mode == "auto":
+    scenario = os.environ.get("TEST_AUTO_SCENARIO", "client")
+    target_sha = os.environ.get("TEST_AUTO_TARGET_SHA", "b" * 40)
+    from_sha = os.environ.get("AUTO_DEPLOY_FROM_SHA", "")
+    record_file = os.environ.get("TEST_RECORD_FILE")
+    if record_file:
+        with open(record_file, "a", encoding="utf-8") as handle:
+            handle.write(f"auto:from={from_sha}:target={target_sha}\\n")
+    print("BOT_STEP:pull", flush=True)
+    time.sleep(0.05)
+    if failure == "pull":
+        print("synthetic failure during pull", flush=True)
+        raise SystemExit(7)
+    print(f"BOT_TARGET_SHA:{target_sha}", flush=True)
+    if scenario == "none":
+        print("BOT_PLAN:none", flush=True)
+        print("BOT_NEEDS_TESTS:0", flush=True)
+        print("BOT_RESTART_BOT:0", flush=True)
+        print(f"BOT_DEPLOYED_SHA:{target_sha}", flush=True)
+        raise SystemExit(0)
+    if scenario == "bot_restart":
+        print("BOT_PLAN:build server, restart server, run tests after deploy, restart Telegram bot", flush=True)
+        print("BOT_NEEDS_TESTS:1", flush=True)
+        print("BOT_RESTART_BOT:1", flush=True)
+        steps = ["build_server", "start"]
+    elif scenario == "migrate":
+        print("BOT_PLAN:build server, apply Prisma migrations, restart server, run tests after deploy", flush=True)
+        print("BOT_NEEDS_TESTS:1", flush=True)
+        print("BOT_RESTART_BOT:0", flush=True)
+        steps = ["build_server", "migrate", "start"]
+    else:
+        print("BOT_PLAN:build client, restart client, run tests after deploy", flush=True)
+        print("BOT_NEEDS_TESTS:1", flush=True)
+        print("BOT_RESTART_BOT:0", flush=True)
+        steps = ["build_client", "start"]
+    for step in steps:
+        print(f"BOT_STEP:{step}", flush=True)
+        time.sleep(0.05)
+        if failure == step:
+            print(f"synthetic failure during {step}", flush=True)
+            raise SystemExit(7)
+    print(f"BOT_DEPLOYED_SHA:{target_sha}", flush=True)
+    print("synthetic auto update complete", flush=True)
+    raise SystemExit(0)
 else:
     steps = ["pull", "build"] + (["migrate"] if mode == "both-migrate" else []) + ["start"]
 for step in steps:
@@ -115,11 +163,38 @@ class FakeTelegramApi:
         return updates
 
 
+class FakeGitMonitor:
+    def __init__(self, head_sha: str, remote_sha: str | None = None) -> None:
+        self.head_sha = head_sha
+        self.remote_sha = remote_sha if remote_sha is not None else head_sha
+        self.fetch_sequence: list[str | None] = []
+        self.summaries: list[str] = ["bbbbbbb feat: update ui"]
+
+    def current_head(self) -> str | None:
+        return self.head_sha
+
+    def fetch_remote_master(self) -> str | None:
+        if self.fetch_sequence:
+            return self.fetch_sequence.pop(0)
+        return self.remote_sha
+
+    def commit_summaries(self, base_sha: str | None, target_sha: str | None, limit: int = 5) -> list[str]:
+        return list(self.summaries[:limit])
+
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+SHA_C = "c" * 40
+
+
 class TelegramUpdateBotTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(__file__).resolve().parent
-        self.offset_path = self.root / f".telegram-test-offset-{uuid.uuid4().hex}"
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.state_dir = Path(self.temp_dir.name)
+        self.offset_path = self.state_dir / "update-offset"
         self.api = FakeTelegramApi()
+        self.git_monitor = FakeGitMonitor(head_sha=SHA_A, remote_sha=SHA_A)
         self.config = BotConfig(
             token="test-token-secret",
             chat_id=123456,
@@ -131,7 +206,11 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.bot = self.make_bot()
 
     def tearDown(self) -> None:
-        self.offset_path.unlink(missing_ok=True)
+        self.bot._stop_event.set()
+        self.bot._poll_wakeup.set()
+        for key in ("TEST_AUTO_SCENARIO", "TEST_AUTO_TARGET_SHA", "TEST_RECORD_FILE"):
+            os.environ.pop(key, None)
+        self.temp_dir.cleanup()
 
     def make_bot(
         self,
@@ -139,6 +218,8 @@ class TelegramUpdateBotTests(unittest.TestCase):
         price_mode: str = "ok",
         concursos_mode: str = "ok",
         promos_mode: str = "ok",
+        git_monitor: FakeGitMonitor | None = None,
+        restart_command_prefix: list[str] | None = None,
     ) -> TelegramUpdateBot:
         return TelegramUpdateBot(
             self.config,
@@ -171,6 +252,9 @@ class TelegramUpdateBotTests(unittest.TestCase):
                 FAKE_PROMOS_PROCESS,
                 promos_mode,
             ],
+            git_monitor=git_monitor if git_monitor is not None else self.git_monitor,
+            restart_command_prefix=restart_command_prefix
+            or [sys.executable, "-c", "import sys; sys.exit(0)"],
         )
 
     def message(self, text: str, *, sender: int = 123456, chat: int = 123456, chat_type: str = "private") -> dict[str, Any]:
@@ -398,6 +482,189 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.api.webhook_url = "https://example.invalid/telegram-hook"
         with self.assertRaisesRegex(RuntimeError, "webhook configured"):
             self.bot.verify_polling_available()
+
+    def test_bot_config_loads_auto_deploy_defaults_and_overrides(self) -> None:
+        env_dir = self.state_dir / "config-test"
+        env_dir.mkdir()
+        env_file = env_dir / ".env"
+        env_file.write_text(
+            "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n",
+            encoding="utf-8",
+        )
+        loaded = BotConfig.load(env_dir)
+        self.assertTrue(loaded.auto_deploy_enabled)
+        self.assertEqual(loaded.auto_deploy_poll_seconds, 60)
+
+        env_file.write_text(
+            "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
+            "AUTO_DEPLOY_ENABLED=false\nAUTO_DEPLOY_POLL_SECONDS=30\n",
+            encoding="utf-8",
+        )
+        loaded = BotConfig.load(env_dir)
+        self.assertFalse(loaded.auto_deploy_enabled)
+        self.assertEqual(loaded.auto_deploy_poll_seconds, 30)
+
+        env_file.write_text(
+            "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
+            "AUTO_DEPLOY_POLL_SECONDS=5\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "at least 10"):
+            BotConfig.load(env_dir)
+
+    def test_auto_deploy_poll_builds_and_runs_tests_after_deploy(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        started = self.bot.poll_git_once()
+        self.assertTrue(started)
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("New commit(s) detected on origin/master" in m for m in messages))
+        self.assertTrue(any("Auto-deploy plan: build client" in m for m in messages))
+        self.assertTrue(any("Auto-deploy: Building client image." in m for m in messages))
+        deploy_done_idx = next(i for i, m in enumerate(messages) if "Auto-deploy finished successfully" in m)
+        test_build_idx = next(i for i, m in enumerate(messages) if "Post-deploy tests: Building" in m)
+        test_pass_idx = next(i for i, m in enumerate(messages) if "Post-deploy tests passed" in m)
+        self.assertLess(deploy_done_idx, test_build_idx)
+        self.assertLess(test_build_idx, test_pass_idx)
+
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
+        self.assertEqual(state["last_attempted_sha"], SHA_B)
+
+        # Polling again with the same remote commit does not redeploy.
+        self.assertFalse(self.bot.poll_git_once())
+
+    def test_auto_deploy_skips_rebuild_and_tests_for_noop_plan(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "none"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("no container rebuild, migration, or tests needed" in m for m in messages))
+        self.assertFalse(any("Post-deploy tests" in m for m in messages))
+
+    def test_failed_auto_deploy_is_not_retried_until_new_commit_arrives(self) -> None:
+        record_file = self.state_dir / "record.txt"
+        os.environ["TEST_RECORD_FILE"] = str(record_file)
+        os.environ["TEST_AUTO_SCENARIO"] = "migrate"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.bot = self.make_bot(failure="build_server")
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Auto-deploy failed during Building server image" in m for m in messages))
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_A)
+        self.assertEqual(state["last_attempted_sha"], SHA_B)
+
+        # Same broken commit is skipped on the next poll cycle.
+        self.assertFalse(self.bot.poll_git_once())
+
+        # New fix commit diffs from last_deployed_sha (SHA_A), preserving SHA_B's migration.
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_C
+        self.git_monitor.remote_sha = SHA_C
+        self.bot = self.make_bot(failure="none")
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        recorded = record_file.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(recorded[-1], f"auto:from={SHA_A}:target={SHA_C}")
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_C)
+        self.assertEqual(state["last_attempted_sha"], SHA_C)
+
+    def test_push_during_deploy_defers_tests_and_triggers_follow_up_deploy(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        # First fetch sees SHA_B; post-deploy fetch sees SHA_C arrived during build;
+        # follow-up poll sees SHA_C; post-deploy fetch after SHA_C stays SHA_C.
+        self.git_monitor.fetch_sequence = [SHA_B, SHA_C, SHA_C, SHA_C]
+
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Newer commit(s) arrived during deploy" in m for m in messages))
+        self.assertFalse(any("Post-deploy tests" in m for m in messages))
+        self.assertTrue(self.bot._poll_wakeup.is_set())
+
+        # Follow-up poll immediately deploys SHA_C and runs tests on it.
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_C
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Post-deploy tests passed" in m for m in messages))
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_C)
+
+    def test_post_deploy_test_failure_keeps_deployed_sha_advanced(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.bot = self.make_bot(failure="test_run")
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Auto-deploy finished successfully" in m for m in messages))
+        self.assertTrue(any("Post-deploy tests failed during Running the production test suite" in m for m in messages))
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
+        self.assertFalse(self.bot.poll_git_once())
+
+    def test_auto_deploy_restarts_bot_after_post_deploy_tests(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "bot_restart"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        restart_flag = self.state_dir / "restarted.txt"
+        self.bot = self.make_bot(
+            restart_command_prefix=[
+                sys.executable,
+                "-c",
+                f"from pathlib import Path; Path({str(restart_flag)!r}).write_text('ok', encoding='ascii')",
+            ]
+        )
+        self.assertTrue(self.bot.poll_git_once())
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not restart_flag.exists():
+            time.sleep(0.02)
+        self.assertTrue(restart_flag.exists())
+        self.assertTrue((self.state_dir / "restart-requested").exists())
+        messages = self.message_snapshot()
+        test_pass_idx = next(i for i, m in enumerate(messages) if "Post-deploy tests passed" in m)
+        restart_idx = next(i for i, m in enumerate(messages) if "Restarting the bot service now" in m)
+        self.assertLess(test_pass_idx, restart_idx)
+
+    def test_manual_update_auto_retries_previously_failed_commit(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.bot._save_deploy_state({"last_deployed_sha": SHA_A, "last_attempted_sha": SHA_B})
+        self.assertFalse(self.bot.poll_git_once())
+
+        self.bot.handle_message(self.message("/update auto"))
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Smart auto-deploy accepted" in m for m in messages))
+        self.assertTrue(any("Auto-deploy finished successfully" in m for m in messages))
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
 
 
 if __name__ == "__main__":
