@@ -63,8 +63,8 @@ function AppContent(): React.JSX.Element {
 }
 
 function ThemedToaster(): React.JSX.Element {
-  const { theme } = useTheme();
-  return <Toaster position="bottom-right" richColors closeButton theme={theme} />;
+  const { resolvedTheme } = useTheme();
+  return <Toaster position="bottom-right" richColors closeButton theme={resolvedTheme} />;
 }
 
 export default function App(): React.JSX.Element {

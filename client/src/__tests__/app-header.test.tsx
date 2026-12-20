@@ -153,6 +153,15 @@ describe('AppHeader', () => {
     await user.click(within(drawer).getByRole('button', { name: 'English' }));
     expect(onLanguageChange).toHaveBeenCalledWith('en');
 
+    const themeGroup = within(drawer).getByRole('group', { name: 'Tema' });
+    expect(within(themeGroup).getByRole('button', { name: 'Claro' })).toBeInTheDocument();
+    expect(within(themeGroup).getByRole('button', { name: 'Escuro' })).toBeInTheDocument();
+    expect(within(themeGroup).getByRole('button', { name: 'Sistema' })).toBeInTheDocument();
+    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    await user.click(within(themeGroup).getByRole('button', { name: 'Sistema' }));
+    expect(window.localStorage.getItem('finance-manager-theme')).toBe('system');
+
     await user.click(within(drawer).getByRole('button', { name: 'Sair' }));
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledOnce());
   });

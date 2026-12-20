@@ -86,8 +86,10 @@ const HEADER_COPY = {
     navigation: 'Navigation',
     portfolioShortcuts: 'Portfolio shortcuts',
     preferences: 'Preferences',
-    lightMode: 'Switch to light mode',
-    darkMode: 'Switch to dark mode',
+    theme: 'Theme',
+    lightTheme: 'Light',
+    darkTheme: 'Dark',
+    systemTheme: 'System',
     language: 'Language',
     english: 'English',
     portuguese: 'Português (Brasil)',
@@ -113,8 +115,10 @@ const HEADER_COPY = {
     navigation: 'Navegação',
     portfolioShortcuts: 'Atalhos da carteira',
     preferences: 'Preferências',
-    lightMode: 'Mudar para modo claro',
-    darkMode: 'Mudar para modo escuro',
+    theme: 'Tema',
+    lightTheme: 'Claro',
+    darkTheme: 'Escuro',
+    systemTheme: 'Sistema',
     language: 'Idioma',
     english: 'English',
     portuguese: 'Português (Brasil)',
@@ -357,7 +361,13 @@ export function AppHeader({
 
           {/* ── Right Utility Controls ─────────────────────────────────────── */}
           <div className="order-2 flex shrink-0 items-center gap-1.5 lg:order-4">
-            <ThemeToggle onHeader />
+            <ThemeToggle
+              onHeader
+              themeLabel={copy.theme}
+              lightLabel={copy.lightTheme}
+              darkLabel={copy.darkTheme}
+              systemLabel={copy.systemTheme}
+            />
 
             {onLanguageChange && (
               <label
@@ -551,8 +561,10 @@ export function AppHeader({
                 <div className="space-y-2 px-1">
                   <ThemeToggle
                     showLabel
-                    lightLabel={copy.lightMode}
-                    darkLabel={copy.darkMode}
+                    themeLabel={copy.theme}
+                    lightLabel={copy.lightTheme}
+                    darkLabel={copy.darkTheme}
+                    systemLabel={copy.systemTheme}
                   />
 
                   {onLanguageChange && (
