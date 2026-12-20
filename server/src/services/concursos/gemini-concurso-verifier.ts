@@ -4,7 +4,14 @@ import type {
   ConcursoCandidate,
   VerifiedConcursoDecision,
 } from './types.js';
-import { hasItKeyword, hasRemoteKeyword, normalizeForSearch } from './concurso-prefilter.js';
+import {
+  hasItKeyword,
+  hasNationalScOrRemoteAgencyHint,
+  hasRemoteKeyword,
+  hasSantaCatarinaKeyword,
+  isTemporaryOnlyText,
+  normalizeForSearch,
+} from './concurso-prefilter.js';
 
 export const DEFAULT_GEMINI_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
@@ -44,6 +51,7 @@ const safeUrlOrNull = z
 const decisionItemSchema = z.object({
   fingerprint: z.string().min(1),
   matches: z.boolean(),
+  isTemporary: z.boolean().optional().default(false),
   confidence: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
   status: z.enum(['OPEN', 'UPCOMING', 'CLOSED']).default('OPEN'),
   locationScope: z.enum(['SANTA_CATARINA', 'REMOTE', 'NACIONAL']).default('SANTA_CATARINA'),
@@ -154,8 +162,10 @@ export function evaluateCandidateWithKeywords(
     /\b(?:apenas\s+nivel\s+medio|somente\s+nivel\s+medio|ensino\s+medio\s+completo)\b/.test(normalized) &&
     !/\bnivel\s+superior\b|\bgraduacao\b|\bbacharelado\b|\bsistemas\s+de\s+informacao\b/.test(normalized);
 
+  const isTemporary = isTemporaryOnlyText(combined);
   const isIt = hasItKeyword(combined);
   const isRemote = hasRemoteKeyword(combined);
+  const hasScHint = hasSantaCatarinaKeyword(combined);
   const state = candidate.state?.toUpperCase() ?? null;
 
   const locationScope =
@@ -165,7 +175,12 @@ export function evaluateCandidateWithKeywords(
         ? 'REMOTE'
         : 'NACIONAL';
 
-  const matches = isIt && !isExplicitlyMedioOnly;
+  const nationalEligible =
+    locationScope !== 'NACIONAL' ||
+    hasScHint ||
+    hasNationalScOrRemoteAgencyHint(combined);
+
+  const matches = isIt && !isExplicitlyMedioOnly && !isTemporary && nationalEligible;
 
   return {
     fingerprint: candidate.fingerprint,
@@ -211,15 +226,21 @@ function buildVerificationPrompt(candidates: readonly ConcursoCandidate[], today
   return [
     `Hoje é ${todayIso} (horário de Brasília).`,
     'Você é um especialista em concursos públicos brasileiros na área de Tecnologia da Informação.',
-    'Avalie CADA candidato do array JSON abaixo segundo TODAS as regras:',
+    'Avalie CADA candidato do array JSON abaixo segundo TODAS as regras abaixo — aplique rigorosamente TODAS as regras tanto para concursos ABERTOS ("OPEN") quanto PREVISTOS/AUTORIZADOS ("UPCOMING"):',
     '1. Área e formação: deve possuir ao menos um cargo de NÍVEL SUPERIOR na área de TI que aceite graduação em "Sistemas de Informação" (inclui editais que aceitam "Sistemas de Informação", "qualquer curso superior na área de TI / Informática / Computação / áreas afins" ou concursos previstos de órgãos com área de TI onde o cargo de nível superior em TI é esperado). Rejeite (matches=false) concursos exclusivamente de nível médio/técnico ou sem cargos de TI.',
-    '2. Localização / Trabalho remoto: aceite se for em Santa Catarina (locationScope="SANTA_CATARINA"), se permitir trabalho remoto/teletrabalho em qualquer estado (locationScope="REMOTE"), OU se for concurso de âmbito Nacional / federal de TI que possa oferecer lotação em SC ou teletrabalho (locationScope="NACIONAL"). Rejeite concursos presenciais restritos a outros estados que não sejam SC.',
-    '3. Status: "OPEN" se inscrições abertas ou com data de encerramento >= hoje; "UPCOMING" se previsto, autorizado, comissão formada, banca definida ou com inscrições futuras; "CLOSED" se as inscrições já encerraram antes de hoje.',
-    '4. Extraia campos estruturados com precisão (não invente datas ou salários ausentes; use null quando não souber).',
-    '5. Escreva "summary" em português do Brasil (1-3 frases objetivas) explicando por que se encaixa (ou não), mencionando aceitação de Sistemas de Informação e situação de SC/remoto/Nacional.',
+    '2. Sem temporários (OBRIGATÓRIO para OPEN e UPCOMING): REJEITE (matches=false, isTemporary=true) qualquer seleção para contratação temporária — incluindo Processo Seletivo Simplificado (PSS), ACT (Admissão em Caráter Temporário), contrato temporário, contratação por tempo/prazo determinado, contratação emergencial, substituto ou cadastro reserva exclusivamente temporário. Aceite APENAS cargos efetivos/permanentes (estatutários ou CLT por prazo indeterminado).',
+    '3. Localização, Home Office e regra restrita para Nacional (OBRIGATÓRIO para OPEN e UPCOMING):',
+    '   - Aceite se for em Santa Catarina (locationScope="SANTA_CATARINA").',
+    '   - Aceite se permitir explicitamente trabalho remoto/home office/teletrabalho de qualquer estado (locationScope="REMOTE", workMode="REMOTE").',
+    '   - Se for concurso de âmbito Nacional / federal (locationScope="NACIONAL"), ACEITE SOMENTE SE: (a) o edital oferecer — ou o órgão/carreira de TI historicamente oferecer — vagas/lotação em Santa Catarina (SC); OU (b) o edital permitir — ou o órgão/carreira de TI costumar adotar — home office / teletrabalho / trabalho remoto.',
+    '   - REJEITE (matches=false) concursos nacionais (sejam OPEN ou UPCOMING) de órgãos/carreiras que historicamente NÃO têm vagas/lotação em Santa Catarina E que normalmente NÃO oferecem home office/teletrabalho (por exemplo, órgãos federais presenciais concentrados em Brasília/DF, RJ ou SP sem histórico de vagas em SC nem prática usual de trabalho remoto em TI).',
+    '   - Rejeite concursos presenciais restritos a outros estados que não sejam SC.',
+    '4. Status: "OPEN" se inscrições abertas ou com data de encerramento >= hoje; "UPCOMING" se previsto, autorizado, comissão formada, banca definida ou com inscrições futuras; "CLOSED" se as inscrições já encerraram antes de hoje.',
+    '5. Extraia campos estruturados com precisão (não invente datas ou salários ausentes; use null quando não souber). Defina isTemporary=true se a seleção for temporária e false caso seja efetiva/permanente.',
+    '6. Escreva "summary" em português do Brasil (1-3 frases objetivas) explicando por que se encaixa (ou não), mencionando aceitação de Sistemas de Informação, vínculo efetivo (ou exclusão por temporário) e situação de SC / home office / histórico de vagas em SC ou teletrabalho para nacionais.',
     '',
     'Responda ESTRITAMENTE com JSON válido no formato:',
-    '{"decisions":[{"fingerprint":"...","matches":true,"confidence":"HIGH|MEDIUM|LOW","status":"OPEN|UPCOMING|CLOSED","locationScope":"SANTA_CATARINA|REMOTE|NACIONAL","city":null,"state":"SC","workMode":"IN_PERSON|HYBRID|REMOTE|UNSPECIFIED","roles":["Analista de TI"],"banca":null,"educationRequirement":"...","acceptsSistemasInformacao":true,"salaryText":null,"vacanciesText":null,"registrationStart":null,"registrationEnd":null,"editalUrl":null,"summary":"..."}]}',
+    '{"decisions":[{"fingerprint":"...","matches":true,"isTemporary":false,"confidence":"HIGH|MEDIUM|LOW","status":"OPEN|UPCOMING|CLOSED","locationScope":"SANTA_CATARINA|REMOTE|NACIONAL","city":null,"state":"SC","workMode":"IN_PERSON|HYBRID|REMOTE|UNSPECIFIED","roles":["Analista de TI"],"banca":null,"educationRequirement":"...","acceptsSistemasInformacao":true,"salaryText":null,"vacanciesText":null,"registrationStart":null,"registrationEnd":null,"editalUrl":null,"summary":"..."}]}',
     '',
     'Candidatos:',
     JSON.stringify(serialized),
@@ -435,14 +456,16 @@ export async function verifyCandidatesWithGemini(
         for (const item of validated.decisions) {
           const original = batchByFingerprint.get(item.fingerprint);
           if (!original) continue;
+          const { isTemporary, ...decisionFields } = item;
           decisions.set(item.fingerprint, {
-            ...item,
-            salaryText: item.salaryText ?? original.salaryText,
-            vacanciesText: item.vacanciesText ?? original.vacanciesText,
-            registrationEnd: item.registrationEnd ?? original.registrationEndHint,
-            editalUrl: item.editalUrl ?? original.editalUrl,
-            city: item.city ?? original.city,
-            state: item.state ?? original.state,
+            ...decisionFields,
+            matches: decisionFields.matches && !isTemporary,
+            salaryText: decisionFields.salaryText ?? original.salaryText,
+            vacanciesText: decisionFields.vacanciesText ?? original.vacanciesText,
+            registrationEnd: decisionFields.registrationEnd ?? original.registrationEndHint,
+            editalUrl: decisionFields.editalUrl ?? original.editalUrl,
+            city: decisionFields.city ?? original.city,
+            state: decisionFields.state ?? original.state,
           });
         }
 

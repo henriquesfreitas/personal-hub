@@ -203,19 +203,30 @@ export async function runConcursoSearch(
       }
     }
 
+    const todayUtcStart = isoDateToUtcDate(todayIso) ?? new Date(`${todayIso}T00:00:00.000Z`);
+
     // Load existing persisted concursos to skip unnecessary re-verification of
     // already-verified OPEN entries while still re-checking UPCOMING & KEYWORD_ONLY ones.
     const existingRows = await db.concurso.findMany({
       select: {
         id: true,
         fingerprint: true,
+        title: true,
+        organization: true,
         status: true,
+        locationScope: true,
+        city: true,
+        state: true,
+        workMode: true,
+        salaryText: true,
         registrationEnd: true,
+        sourceUrl: true,
         aiConfidence: true,
         aiSummary: true,
         missedFullRunsCount: true,
         notifiedOpenAt: true,
         notifiedUpcomingAt: true,
+        isDismissed: true,
       },
     });
     const existingByFingerprint = new Map(existingRows.map((row) => [row.fingerprint, row]));
@@ -223,6 +234,7 @@ export async function runConcursoSearch(
 
     const candidatesToVerify: ConcursoCandidate[] = [];
     const seenAlreadyVerifiedOpenIds: string[] = [];
+    const pendingNotificationConcursos: NotifiableConcurso[] = [];
 
     for (const candidate of candidates) {
       const existing = existingByFingerprint.get(candidate.fingerprint);
@@ -235,6 +247,11 @@ export async function runConcursoSearch(
 
       if (alreadyVerifiedOpen) {
         seenAlreadyVerifiedOpenIds.push(existing.id);
+        const notExpired =
+          existing.registrationEnd === null || existing.registrationEnd >= todayUtcStart;
+        if (existing.notifiedOpenAt === null && !existing.isDismissed && notExpired) {
+          pendingNotificationConcursos.push(existing);
+        }
       } else {
         candidatesToVerify.push(candidate);
       }
@@ -361,7 +378,8 @@ export async function runConcursoSearch(
         const transitionedToOpen =
           existing.status === 'UPCOMING' &&
           effectiveStatus === 'OPEN' &&
-          existing.notifiedOpenAt === null;
+          existing.notifiedOpenAt === null &&
+          !existing.isDismissed;
 
         const updated = await db.concurso.update({
           where: { id: existing.id },
@@ -394,6 +412,12 @@ export async function runConcursoSearch(
 
         if (transitionedToOpen) {
           openedFromUpcoming.push(updated);
+        } else if (!existing.isDismissed) {
+          if (effectiveStatus === 'OPEN' && existing.notifiedOpenAt === null) {
+            pendingNotificationConcursos.push(updated);
+          } else if (effectiveStatus === 'UPCOMING' && existing.notifiedUpcomingAt === null) {
+            pendingNotificationConcursos.push(updated);
+          }
         }
       }
     }
@@ -401,7 +425,6 @@ export async function runConcursoSearch(
     // Automatic closure detection:
     // 1. Any stored OPEN concurso whose registrationEnd < todaySaoPaulo becomes CLOSED.
     let closedCount = 0;
-    const todayUtcStart = isoDateToUtcDate(todayIso) ?? new Date(`${todayIso}T00:00:00.000Z`);
 
     const expiredResult = await db.concurso.updateMany({
       where: {
@@ -471,10 +494,11 @@ export async function runConcursoSearch(
     let telegramError: string | null = null;
 
     if (options.notifyTelegram) {
+      const notifiableNewConcursos = [...newConcursos, ...pendingNotificationConcursos];
       const delivery = await deliverConcursoNotifications(
         {
           runStatus: finalStatus,
-          newConcursos,
+          newConcursos: notifiableNewConcursos,
           openedFromUpcoming,
           closedCount,
           limitations,
@@ -493,10 +517,10 @@ export async function runConcursoSearch(
 
       if (delivery.notified) {
         const notifiedOpenIds = [
-          ...newConcursos.filter((c) => c.status === 'OPEN').map((c) => c.id),
+          ...notifiableNewConcursos.filter((c) => c.status === 'OPEN').map((c) => c.id),
           ...openedFromUpcoming.map((c) => c.id),
         ];
-        const notifiedUpcomingIds = newConcursos
+        const notifiedUpcomingIds = notifiableNewConcursos
           .filter((c) => c.status === 'UPCOMING')
           .map((c) => c.id);
 

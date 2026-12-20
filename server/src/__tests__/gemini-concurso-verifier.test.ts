@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
+  evaluateCandidateWithKeywords,
   parseGeminiRateLimitError,
   verifyCandidatesWithGemini,
 } from '../services/concursos/gemini-concurso-verifier.js';
@@ -236,5 +237,67 @@ describe('verifyCandidatesWithGemini', () => {
     expect(result.limitations[0]).toContain('GEMINI_API_KEY is not configured');
     expect(result.decisions.get('sc:org-1')?.confidence).toBe('KEYWORD_ONLY');
     expect(result.decisions.get('sc:org-1')?.matches).toBe(true);
+  });
+
+  it('forces matches=false when Gemini flags isTemporary=true and instructs Gemini on temporário and national SC/home-office rules for OPEN and UPCOMING', async () => {
+    let capturedPrompt = '';
+    const fetchImpl = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { contents: Array<{ parts: Array<{ text: string }> }> };
+      capturedPrompt = body.contents[0]!.parts[0]!.text;
+      return geminiOkResponse([
+        {
+          ...decisionPayload('sc:org-1'),
+          matches: true,
+          isTemporary: true,
+        },
+      ]);
+    });
+
+    const result = await verifyCandidatesWithGemini([makeCandidate(1)], {
+      apiKey: 'test-key',
+      interBatchDelayMs: 0,
+      fetchImpl,
+    });
+
+    expect(capturedPrompt).toContain('Sem temporários');
+    expect(capturedPrompt).toContain('OPEN e UPCOMING');
+    expect(capturedPrompt).toContain('historicamente oferecer');
+    expect(capturedPrompt).toContain('home office');
+    expect(result.decisions.get('sc:org-1')?.matches).toBe(false);
+  });
+
+  it('rejects temporary and non-SC/non-remote national candidates in keyword fallback for both OPEN and UPCOMING', () => {
+    const tempUpcoming: ConcursoCandidate = {
+      ...makeCandidate(2),
+      statusHint: 'UPCOMING',
+      title: 'Processo Seletivo Simplificado — Analista de TI Temporário',
+      detailText: 'Contratação temporária por tempo determinado para Analista de TI.',
+    };
+    expect(evaluateCandidateWithKeywords(tempUpcoming).matches).toBe(false);
+
+    const nationalNoScNoRemote: ConcursoCandidate = {
+      ...makeCandidate(3),
+      fingerprint: 'br:ministerio-df',
+      primarySourceKey: 'cnb_nacional',
+      sourceKeys: ['cnb_nacional'],
+      state: 'BR',
+      city: null,
+      statusHint: 'UPCOMING',
+      title: 'Ministério da Cultura - Nacional',
+      organization: 'Ministério da Cultura',
+      snippet: 'Previsto para Analista de Tecnologia da Informação em Brasília - DF',
+      detailText: 'Lotação exclusiva presencial em Brasília/DF.',
+    };
+    expect(evaluateCandidateWithKeywords(nationalNoScNoRemote).matches).toBe(false);
+
+    const nationalWithHomeOffice: ConcursoCandidate = {
+      ...nationalNoScNoRemote,
+      fingerprint: 'br:serpro',
+      title: 'SERPRO - Nacional',
+      organization: 'SERPRO',
+      snippet: 'Previsto para Analista de Tecnologia da Informação em regime de teletrabalho',
+      detailText: 'Atuação em home office / teletrabalho em todo o Brasil.',
+    };
+    expect(evaluateCandidateWithKeywords(nationalWithHomeOffice).matches).toBe(true);
   });
 });

@@ -22,6 +22,7 @@ interface StoredConcurso {
   closedAt: Date | null;
   notifiedOpenAt: Date | null;
   notifiedUpcomingAt: Date | null;
+  isDismissed?: boolean;
 }
 
 function makeFakeDb(initialConcursos: StoredConcurso[] = []) {
@@ -337,5 +338,211 @@ describe('runConcursoSearch', () => {
     expect(summary.sourcesCheckedCount).toBe(2);
     expect(summary.sourcesSucceededCount).toBe(1);
     expect(summary.limitations[0]).toContain('HTTP 503');
+  });
+
+  it('notifies Telegram for both unnotified OPEN and UPCOMING concursos discovered previously and stamps notification timestamps', async () => {
+    const unnotifiedOpen: StoredConcurso = {
+      id: 'existing-unnotified-open',
+      fingerprint: 'sc:ciasc',
+      title: 'CIASC - SC — Analista de TI',
+      organization: 'CIASC',
+      status: 'OPEN',
+      locationScope: 'SANTA_CATARINA',
+      city: 'Florianópolis',
+      state: 'SC',
+      workMode: 'HYBRID',
+      salaryText: 'R$ 10.000,00',
+      registrationEnd: new Date('2027-01-20T00:00:00.000Z'),
+      sourceUrl: 'https://www.pciconcursos.com.br/noticias/ciasc',
+      aiSummary: 'Aberto em SC.',
+      aiConfidence: 'HIGH',
+      missedFullRunsCount: 0,
+      closedAt: null,
+      notifiedOpenAt: null,
+      notifiedUpcomingAt: null,
+      isDismissed: false,
+    };
+    const unnotifiedUpcoming: StoredConcurso = {
+      id: 'existing-unnotified-upcoming',
+      fingerprint: 'br:serpro',
+      title: 'SERPRO — Analista de TI',
+      organization: 'SERPRO',
+      status: 'UPCOMING',
+      locationScope: 'NACIONAL',
+      city: null,
+      state: 'BR',
+      workMode: 'REMOTE',
+      salaryText: null,
+      registrationEnd: null,
+      sourceUrl: 'https://concursosnobrasil.com/concursos/br/serpro/',
+      aiSummary: 'Previsto com teletrabalho.',
+      aiConfidence: 'HIGH',
+      missedFullRunsCount: 0,
+      closedAt: null,
+      notifiedOpenAt: null,
+      notifiedUpcomingAt: null,
+      isDismissed: false,
+    };
+    const dismissedUpcoming: StoredConcurso = {
+      ...unnotifiedUpcoming,
+      id: 'dismissed-upcoming',
+      fingerprint: 'sc:tce-sc',
+      title: 'TCE-SC',
+      organization: 'TCE-SC',
+      isDismissed: true,
+    };
+
+    const { db, concursos } = makeFakeDb([unnotifiedOpen, unnotifiedUpcoming, dismissedUpcoming]);
+
+    const scrapeSourcesImpl = vi.fn<() => Promise<SourceScrapeResult[]>>().mockResolvedValue([
+      {
+        sourceKey: 'pci_sc',
+        sourceName: 'PCI Concursos — Santa Catarina',
+        sourceUrl: 'https://www.pciconcursos.com.br/concursos/sul/',
+        status: 'OK',
+        httpStatus: 200,
+        itemsScraped: 3,
+        candidatesMatched: 0,
+        detailPagesFetched: 0,
+        detailPagesFailed: 0,
+        durationMs: 100,
+        warningMessage: null,
+        errorMessage: null,
+        items: [
+          {
+            sourceKey: 'pci_sc',
+            sourceName: 'PCI Concursos — Santa Catarina',
+            sourceUrl: 'https://www.pciconcursos.com.br/concursos/sul/',
+            title: 'CIASC - SC — Analista de TI',
+            organization: 'CIASC',
+            detailUrl: 'https://www.pciconcursos.com.br/noticias/ciasc',
+            state: 'SC',
+            city: 'Florianópolis',
+            statusHint: 'OPEN',
+            snippet: 'Analista de TI - R$ 10.000,00',
+            salaryText: 'R$ 10.000,00',
+            vacanciesText: '4 vagas',
+            registrationEndHint: '2027-01-20',
+            bancaHint: 'FEPESE',
+          },
+          {
+            sourceKey: 'cnb_nacional',
+            sourceName: 'Concursos no Brasil — Nacional',
+            sourceUrl: 'https://concursosnobrasil.com/concursos/br/',
+            title: 'SERPRO — Analista de TI',
+            organization: 'SERPRO',
+            detailUrl: 'https://concursosnobrasil.com/concursos/br/serpro/',
+            state: 'BR',
+            city: null,
+            statusHint: 'UPCOMING',
+            snippet: 'Previsto para Tecnologia da Informação remoto',
+            salaryText: null,
+            vacanciesText: null,
+            registrationEndHint: null,
+            bancaHint: null,
+          },
+          {
+            sourceKey: 'pci_sc',
+            sourceName: 'PCI Concursos — Santa Catarina',
+            sourceUrl: 'https://www.pciconcursos.com.br/concursos/sul/',
+            title: 'TCE-SC',
+            organization: 'TCE-SC',
+            detailUrl: 'https://www.pciconcursos.com.br/noticias/tce-sc',
+            state: 'SC',
+            city: 'Florianópolis',
+            statusHint: 'UPCOMING',
+            snippet: 'Previsto para Auditor de TI',
+            salaryText: null,
+            vacanciesText: null,
+            registrationEndHint: null,
+            bancaHint: null,
+          },
+        ],
+      },
+    ]);
+
+    const telegramBodies: string[] = [];
+    const telegramFetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body)) as { text: string };
+      telegramBodies.push(payload.text);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const summary = await runConcursoSearch(db, {
+      trigger: 'SCHEDULED',
+      notifyTelegram: true,
+      now: new Date('2026-12-14T12:00:00Z'),
+      fetchImpl: vi.fn().mockResolvedValue(new Response('<article>Edital TI</article>', { status: 200 })),
+      scrapeSourcesImpl,
+      verifyCandidatesImpl: vi.fn().mockResolvedValue({
+        provider: 'gemini',
+        modelUsed: 'gemini-3.5-flash-lite',
+        aiStatus: 'OK',
+        aiErrorMessage: null,
+        limitations: [],
+        decisions: new Map([
+          [
+            'br:serpro',
+            {
+              fingerprint: 'br:serpro',
+              matches: true,
+              confidence: 'HIGH',
+              status: 'UPCOMING',
+              locationScope: 'NACIONAL',
+              city: null,
+              state: 'BR',
+              workMode: 'REMOTE',
+              roles: ['Analista de TI'],
+              banca: null,
+              educationRequirement: 'Superior em TI',
+              acceptsSistemasInformacao: true,
+              salaryText: null,
+              vacanciesText: null,
+              registrationStart: null,
+              registrationEnd: null,
+              editalUrl: null,
+              summary: 'Previsto com teletrabalho.',
+            },
+          ],
+          [
+            'sc:tce-sc',
+            {
+              fingerprint: 'sc:tce-sc',
+              matches: true,
+              confidence: 'HIGH',
+              status: 'UPCOMING',
+              locationScope: 'SANTA_CATARINA',
+              city: 'Florianópolis',
+              state: 'SC',
+              workMode: 'IN_PERSON',
+              roles: ['Auditor de TI'],
+              banca: null,
+              educationRequirement: 'Superior em TI',
+              acceptsSistemasInformacao: true,
+              salaryText: null,
+              vacanciesText: null,
+              registrationStart: null,
+              registrationEnd: null,
+              editalUrl: null,
+              summary: 'Previsto em SC.',
+            },
+          ],
+        ]),
+      }),
+      notificationOptions: {
+        botToken: 'tok',
+        chatId: '123',
+        fetchImpl: telegramFetch,
+      },
+    });
+
+    expect(summary.telegramNotified).toBe(true);
+    expect(telegramBodies).toHaveLength(1);
+    expect(telegramBodies[0]).toContain('CIASC - SC — Analista de TI');
+    expect(telegramBodies[0]).toContain('SERPRO — Analista de TI');
+    expect(telegramBodies[0]).not.toContain('TCE-SC');
+    expect(concursos.find((c) => c.id === 'existing-unnotified-open')?.notifiedOpenAt).not.toBeNull();
+    expect(concursos.find((c) => c.id === 'existing-unnotified-upcoming')?.notifiedUpcomingAt).not.toBeNull();
+    expect(concursos.find((c) => c.id === 'dismissed-upcoming')?.notifiedUpcomingAt).toBeNull();
   });
 });

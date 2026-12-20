@@ -124,7 +124,7 @@ export interface UpdateConcursoPayload {
 }
 
 export interface ListConcursosFilters {
-  status?: ConcursoStatus | 'ALL';
+  status?: ConcursoStatus | 'ACTIVE' | 'ALL';
   locationScope?: ConcursoLocationScope | 'ALL';
   includeDismissed?: boolean;
   favoritesOnly?: boolean;

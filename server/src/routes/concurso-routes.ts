@@ -39,7 +39,9 @@ export function createConcursoRouter(deps: ConcursoRouterDeps = {}): Router {
     if (!includeDismissed) {
       where.isDismissed = false;
     }
-    if (status !== 'ALL') {
+    if (status === 'ACTIVE') {
+      where.status = { in: ['OPEN', 'UPCOMING'] };
+    } else if (status !== 'ALL') {
       where.status = status;
     }
     if (locationScope !== 'ALL') {

@@ -43,11 +43,24 @@ describe('concurso notification service', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('sends Telegram alert when new concursos are found or an upcoming one opens', async () => {
+  it('sends Telegram alert for both OPEN and UPCOMING concursos with distinct sections', async () => {
+    const upcomingConcurso: NotifiableConcurso = {
+      ...sampleConcurso,
+      id: 'c-2',
+      title: 'SERPRO — Analista de TI',
+      organization: 'SERPRO',
+      status: 'UPCOMING',
+      locationScope: 'NACIONAL',
+      city: null,
+      state: 'BR',
+      workMode: 'REMOTE',
+      registrationEnd: null,
+      aiSummary: 'Concurso previsto com histórico de home office em TI.',
+    };
     const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const payload = {
       runStatus: 'SUCCESS' as const,
-      newConcursos: [sampleConcurso],
+      newConcursos: [sampleConcurso, upcomingConcurso],
       openedFromUpcoming: [],
       closedCount: 1,
       limitations: [],
@@ -57,7 +70,10 @@ describe('concurso notification service', () => {
 
     expect(shouldSendConcursoTelegram(payload)).toBe(true);
     const text = buildConcursoNotificationText(payload);
+    expect(text).toContain('Novos concursos abertos (1)');
+    expect(text).toContain('Novos concursos previstos (1)');
     expect(text).toContain('Prefeitura de Tubarão');
+    expect(text).toContain('SERPRO — Analista de TI');
     expect(text).toContain('Tubarão - SC');
     expect(text).toContain('30/01/2027');
 

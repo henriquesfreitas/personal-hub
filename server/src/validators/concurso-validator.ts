@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const listConcursosQuerySchema = z.object({
-  status: z.enum(['OPEN', 'UPCOMING', 'CLOSED', 'ALL']).optional().default('ALL'),
+  status: z.enum(['ACTIVE', 'OPEN', 'UPCOMING', 'CLOSED', 'ALL']).optional().default('ALL'),
   locationScope: z.enum(['SANTA_CATARINA', 'REMOTE', 'NACIONAL', 'ALL']).optional().default('ALL'),
   includeDismissed: z
     .enum(['true', 'false'])

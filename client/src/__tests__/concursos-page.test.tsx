@@ -189,12 +189,21 @@ afterEach(() => {
 });
 
 describe('ConcursosPage', () => {
-  it('renders discovered concursos and automatically expands partial search log with sites checked and limitations', async () => {
+  it('defaults to the Open & Upcoming tab (status=ACTIVE), renders discovered concursos, and auto-expands partial search log', async () => {
     renderPage();
 
     expect(
       await screen.findByText('Prefeitura de Tubarão - SC — Analista de TI'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /open & upcoming/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(concursoApi.fetchConcursos).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'ACTIVE',
+      }),
+    );
     expect(screen.getByText('Near Tubarão / SC')).toBeInTheDocument();
 
     // Search run log auto-expanded because status is PARTIAL

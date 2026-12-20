@@ -110,9 +110,19 @@ export function buildConcursoNotificationText(payload: ConcursoNotificationPaylo
     }
   }
 
-  if (payload.newConcursos.length > 0) {
-    lines.push('', `🆕 Novos concursos encontrados (${String(payload.newConcursos.length)}):`);
-    for (const item of payload.newConcursos) {
+  const newOpenConcursos = payload.newConcursos.filter((item) => item.status === 'OPEN');
+  const newUpcomingConcursos = payload.newConcursos.filter((item) => item.status === 'UPCOMING');
+
+  if (newOpenConcursos.length > 0) {
+    lines.push('', `🆕 Novos concursos abertos (${String(newOpenConcursos.length)}):`);
+    for (const item of newOpenConcursos) {
+      lines.push(...formatConcursoLineBlock(item));
+    }
+  }
+
+  if (newUpcomingConcursos.length > 0) {
+    lines.push('', `🟡 Novos concursos previstos (${String(newUpcomingConcursos.length)}):`);
+    for (const item of newUpcomingConcursos) {
       lines.push(...formatConcursoLineBlock(item));
     }
   }

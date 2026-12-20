@@ -26,11 +26,11 @@ import {
 } from '@/i18n/concursos';
 import type { ConcursoLocationScope, UpdateConcursoPayload } from '@/types/concurso';
 
-type TabKey = 'OPEN' | 'UPCOMING' | 'CLOSED' | 'FAVORITES' | 'DISMISSED' | 'ALL';
+type TabKey = 'ACTIVE' | 'OPEN' | 'UPCOMING' | 'CLOSED' | 'FAVORITES' | 'DISMISSED' | 'ALL';
 
 export function ConcursosPage(): React.JSX.Element {
   const [language, setLanguage] = useState<ConcursosLanguage>(getInitialConcursosLanguage);
-  const [activeTab, setActiveTab] = useState<TabKey>('OPEN');
+  const [activeTab, setActiveTab] = useState<TabKey>('ACTIVE');
   const [locationFilter, setLocationFilter] = useState<ConcursoLocationScope | 'ALL'>('ALL');
   const [searchText, setSearchText] = useState('');
 
@@ -49,7 +49,10 @@ export function ConcursosPage(): React.JSX.Element {
     const trimmedSearch = searchText.trim();
     return {
       status:
-        activeTab === 'OPEN' || activeTab === 'UPCOMING' || activeTab === 'CLOSED'
+        activeTab === 'ACTIVE' ||
+        activeTab === 'OPEN' ||
+        activeTab === 'UPCOMING' ||
+        activeTab === 'CLOSED'
           ? activeTab
           : ('ALL' as const),
       locationScope: locationFilter,
@@ -121,6 +124,7 @@ export function ConcursosPage(): React.JSX.Element {
   }
 
   const tabs: Array<{ key: TabKey; count: number }> = [
+    { key: 'ACTIVE', count: counts.open + counts.upcoming },
     { key: 'OPEN', count: counts.open },
     { key: 'UPCOMING', count: counts.upcoming },
     { key: 'CLOSED', count: counts.closed },

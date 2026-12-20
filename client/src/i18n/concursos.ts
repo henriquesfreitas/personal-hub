@@ -38,7 +38,7 @@ export const concursosCopy = {
     portuguese: 'Português (Brasil)',
     signOut: 'Sign out',
     pageTitle: 'IT Concursos Tracker',
-    pageSubtitle: 'Higher-education IT concursos accepting Sistemas de Informação — Santa Catarina, Remote, and Nacional.',
+    pageSubtitle: 'Permanent (non-temporary) higher-education IT concursos accepting Sistemas de Informação — Santa Catarina, Remote, or Nacional (with historical SC vacancies or home office).',
     runSearchNow: 'Run search now',
     searchRunning: 'Searching portals...',
     searchStartedToast: 'Search started. Checking Brazilian concurso portals...',
@@ -48,6 +48,7 @@ export const concursosCopy = {
     searchFinishedPartial: 'Search finished with limitations. Check the search log.',
     searchFinishedFailed: 'Search failed. Check the search log for details.',
     tabs: {
+      ACTIVE: 'Open & Upcoming',
       OPEN: 'Open',
       UPCOMING: 'Upcoming',
       CLOSED: 'Closed',
@@ -164,7 +165,7 @@ export const concursosCopy = {
     portuguese: 'Português (Brasil)',
     signOut: 'Sair',
     pageTitle: 'Monitor de Concursos de TI',
-    pageSubtitle: 'Concursos de nível superior em TI que aceitam Sistemas de Informação — Santa Catarina, Remoto e Nacional.',
+    pageSubtitle: 'Concursos efetivos (não temporários) de nível superior em TI que aceitam Sistemas de Informação — Santa Catarina, Remoto ou Nacional (com histórico de vagas em SC ou home office).',
     runSearchNow: 'Buscar agora',
     searchRunning: 'Buscando nos portais...',
     searchStartedToast: 'Busca iniciada. Verificando os portais de concursos...',
@@ -174,6 +175,7 @@ export const concursosCopy = {
     searchFinishedPartial: 'Busca concluída com limitações. Verifique o log de busca.',
     searchFinishedFailed: 'A busca falhou. Verifique o log para mais detalhes.',
     tabs: {
+      ACTIVE: 'Abertos e previstos',
       OPEN: 'Abertos',
       UPCOMING: 'Previstos',
       CLOSED: 'Encerrados',

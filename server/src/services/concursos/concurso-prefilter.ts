@@ -26,6 +26,42 @@ const REMOTE_PATTERNS: readonly RegExp[] = [
   /\bremoto\b/,
 ];
 
+const SANTA_CATARINA_PATTERNS: readonly RegExp[] = [
+  /\bsanta\s+catarina\b/,
+  /\btubarao\b/,
+  /\bflorianopolis\b/,
+  /\bcriciuma\b/,
+  /\bjoinville\b/,
+  /\bblumenau\b/,
+  /\bitajai\b/,
+  /\bchapeco\b/,
+  /\blages\b/,
+  /\bjaragua\s+do\s+sul\b/,
+  /\bsao\s+jose\b/,
+  /\bpalhoca\b/,
+  /\bbalneario\s+camboriu\b/,
+  /\bbrusque\b/,
+];
+
+const TEMPORARY_PATTERNS: readonly RegExp[] = [
+  /\btemporari[oa]s?\b/,
+  /\bcarater\s+temporario\b/,
+  /\bcontrat(?:o|os|acao)\s+temporari[oa]s?\b/,
+  /\b(?:por\s+)?tempo\s+determinado\b/,
+  /\bprazo\s+determinado\b/,
+  /\bprocesso\s+seletivo\s+simplificado\b/,
+  /\bpss\b/,
+  /\badmissao\s+em\s+carater\s+temporario\b/,
+  /\bprocesso\s+seletivo\b.*\bact\b/,
+  /\bact\b\s*[-–/]\s*\d{4}\b/,
+  /\bdesignacao\s+temporaria\b/,
+  /\bcontratacao\s+emergencial\b/,
+  /\b(?:professor|docente|servidor|profissional)\s+substituto\b/,
+];
+
+const PERMANENT_CONCURSO_PATTERN = /\bconcurso\s+publico\b/;
+const EXPLICIT_TEMPORARY_CONCURSO_PATTERN = /\bconcurso\s+publico\s+temporario\b/;
+
 const IT_PATTERNS: readonly RegExp[] = [
   /\btecnologia\s+da\s+informacao\b/,
   /\bsistemas\s+de\s+informacao\b/,
@@ -53,12 +89,24 @@ const IT_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Major SC and federal agencies whose upcoming ("previsto") notices often omit
- * the detailed role list until edital publication, yet regularly include IT roles.
+ * Major SC agencies and national agencies known to historically offer vagas in
+ * Santa Catarina or regular IT home office/teletrabalho, whose upcoming
+ * ("previsto") notices often omit detailed role lists until edital publication.
  */
-const BROAD_TECH_OR_MAJOR_AGENCIES: readonly RegExp[] = [
+const NATIONAL_SC_OR_REMOTE_AGENCIES: readonly RegExp[] = [
   /\bserpro\b/,
   /\bdataprev\b/,
+  /\bbanco\s+do\s+brasil\b/,
+  /\bcaixa\s+economica\b/,
+  /\breceita\s+federal\b/,
+  /\bpolicia\s+federal\b/,
+  /\bcnu\b|\bconcurso\s+nacional\s+unificado\b/,
+  /\btrf[-\s]?4\b|\btrt[-\s]?12\b|\btre[-\s]?sc\b/,
+  /\bibge\b/,
+  /\binss\b/,
+];
+
+const BROAD_TECH_OR_MAJOR_AGENCIES: readonly RegExp[] = [
   /\bciasc\b/,
   /\btce[-\s]?sc\b/,
   /\btj[-\s]?sc\b/,
@@ -70,23 +118,41 @@ const BROAD_TECH_OR_MAJOR_AGENCIES: readonly RegExp[] = [
   /\bcelesc\b/,
   /\bcasan\b/,
   /\bsefaz[-\s]?sc\b/,
-  /\bbanco\s+do\s+brasil\b/,
-  /\bcaixa\s+economica\b/,
-  /\bbndes\b/,
-  /\bbanco\s+central\b|\bbacen\b/,
-  /\breceita\s+federal\b/,
-  /\bpolicia\s+federal\b/,
-  /\bcnu\b|\bconcurso\s+nacional\s+unificado\b/,
-  /\btrf[-\s]?4\b|\btrt[-\s]?12\b|\btre[-\s]?sc\b/,
-  /\bpetrobras\b/,
-  /\bibge\b/,
-  /\babin\b/,
-  /\binss\b/,
+  ...NATIONAL_SC_OR_REMOTE_AGENCIES,
 ];
 
 export function hasRemoteKeyword(text: string): boolean {
   const normalized = normalizeForSearch(text);
   return REMOTE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+export function hasSantaCatarinaKeyword(text: string): boolean {
+  const normalized = normalizeForSearch(text);
+  return SANTA_CATARINA_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+export function hasNationalScOrRemoteAgencyHint(text: string): boolean {
+  const normalized = normalizeForSearch(text);
+  return NATIONAL_SC_OR_REMOTE_AGENCIES.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * Detects clearly temporary-only selections (PSS, ACT, contrato temporário,
+ * tempo determinado, etc.). Mixed notices that also announce a permanent
+ * "Concurso Público" are left for AI verification against the full detail page.
+ */
+export function isTemporaryOnlyText(text: string): boolean {
+  const normalized = normalizeForSearch(text);
+  if (!TEMPORARY_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return false;
+  }
+  if (
+    PERMANENT_CONCURSO_PATTERN.test(normalized) &&
+    !EXPLICIT_TEMPORARY_CONCURSO_PATTERN.test(normalized)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function hasItKeyword(text: string): boolean {
@@ -105,7 +171,7 @@ export function matchesLocationPreFilter(listing: RawConcursoListing): boolean {
 
   const combined = `${listing.title} ${listing.organization} ${listing.snippet}`;
   const normalized = normalizeForSearch(combined);
-  if (/\bsanta\s+catarina\b|\btubarao\b|\bflorianopolis\b|\bcriciuma\b|\bjoinville\b|\bblumenau\b/.test(normalized)) {
+  if (hasSantaCatarinaKeyword(combined)) {
     return true;
   }
   if (/\bnacional\b/.test(normalized)) return true;
@@ -169,6 +235,10 @@ export function prefilterAndDeduplicate(
   const byFingerprint = new Map<string, ConcursoCandidate>();
 
   for (const listing of listings) {
+    const combined = `${listing.title} ${listing.organization} ${listing.snippet}`;
+    if (isTemporaryOnlyText(combined)) {
+      continue;
+    }
     if (!matchesLocationPreFilter(listing) || !matchesItPreFilter(listing)) {
       continue;
     }

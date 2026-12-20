@@ -74,6 +74,35 @@ describe('concurso routes', () => {
     });
   });
 
+  it('filters to both OPEN and UPCOMING when status=ACTIVE is requested', async () => {
+    const fakeDb = makeFakeDb();
+    fakeDb.concurso.findMany
+      .mockResolvedValueOnce([
+        { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: false, isDismissed: false },
+        { id: 'c-2', title: 'SERPRO', status: 'UPCOMING', isFavorite: false, isDismissed: false },
+      ])
+      .mockResolvedValueOnce([
+        { status: 'OPEN', isFavorite: false, isDismissed: false },
+        { status: 'UPCOMING', isFavorite: false, isDismissed: false },
+        { status: 'CLOSED', isFavorite: false, isDismissed: false },
+      ]);
+    fakeDb.concursoSearchRun.findFirst.mockResolvedValueOnce(null);
+
+    const res = await request(buildApp(fakeDb)).get('/api/concursos?status=ACTIVE');
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(2);
+    expect(fakeDb.concurso.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          isDismissed: false,
+          status: { in: ['OPEN', 'UPCOMING'] },
+        }),
+      }),
+    );
+  });
+
   it('updates favorite, notes, and manual status via PATCH /api/concursos/:id', async () => {
     const fakeDb = makeFakeDb();
     fakeDb.concurso.findUnique.mockResolvedValueOnce({ id: 'c-1', status: 'OPEN', closedAt: null });

@@ -3,6 +3,7 @@ import {
   buildConcursoFingerprint,
   enrichCandidatesWithDetailPages,
   extractDetailPageContent,
+  isTemporaryOnlyText,
   matchesItPreFilter,
   matchesLocationPreFilter,
   prefilterAndDeduplicate,
@@ -120,6 +121,50 @@ describe('concurso pre-filter', () => {
     expect(candidates[0]?.salaryText).toBe('R$ 9.000,00');
     expect(matchedCountBySource.get('pci_sc')).toBe(1);
     expect(matchedCountBySource.get('cnb_sc')).toBe(1);
+  });
+
+  it('excludes temporary listings (temporário, PSS, ACT, tempo determinado) for both OPEN and UPCOMING while letting mixed permanent notices pass to AI', () => {
+    const tempOpen = makeListing({
+      organization: 'Prefeitura de Florianópolis - SC',
+      title: 'Processo Seletivo Simplificado — Contratação Temporária Analista de TI',
+      statusHint: 'OPEN',
+      snippet: 'Analista de TI - contrato temporário por tempo determinado',
+    });
+    const tempUpcoming = makeListing({
+      organization: 'SED SC',
+      title: 'Processo Seletivo ACT 2027 - SC',
+      statusHint: 'UPCOMING',
+      snippet: 'Previsto para contratação em caráter temporário em Tecnologia da Informação',
+    });
+    const mixedPermanent = makeListing({
+      organization: 'Prefeitura de Joinville - SC',
+      title: 'Concurso Público e Processo Seletivo - Joinville SC',
+      statusHint: 'OPEN',
+      snippet: 'Analista de Sistemas - nível superior',
+    });
+
+    expect(isTemporaryOnlyText(tempOpen.title)).toBe(true);
+    expect(isTemporaryOnlyText(`${tempUpcoming.title} ${tempUpcoming.snippet}`)).toBe(true);
+    expect(isTemporaryOnlyText(`${mixedPermanent.title} ${mixedPermanent.snippet}`)).toBe(false);
+
+    const { candidates } = prefilterAndDeduplicate([tempOpen, tempUpcoming, mixedPermanent]);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]?.organization).toBe('Prefeitura de Joinville - SC');
+  });
+
+  it('does not auto-admit upcoming national agencies without historical SC vacancies or regular home office', () => {
+    expect(
+      matchesItPreFilter(
+        makeListing({
+          sourceKey: 'cnb_nacional',
+          title: 'BNDES',
+          organization: 'BNDES',
+          state: 'BR',
+          statusHint: 'UPCOMING',
+          snippet: 'Concurso previsto para nível superior',
+        }),
+      ),
+    ).toBe(false);
   });
 });
 
