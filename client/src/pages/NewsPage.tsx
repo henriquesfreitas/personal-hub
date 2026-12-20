@@ -13,10 +13,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useNewsFeed } from '@/hooks/useNews';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
 import { BASE_URL } from '@/services/api-client';
 import type { ExcludedNewsFeedItem, NewsFeedItem } from '@/services/news-api-client';
 
-type NewsLanguage = 'en' | 'pt';
+type NewsLanguage = AppLanguage;
 type NewsView = 'included' | 'excluded' | 'xml';
 
 const LANGUAGE_STORAGE_KEY = 'finance-manager:news-language';
@@ -76,13 +77,7 @@ const copy = {
 } as const;
 
 function initialLanguage(): NewsLanguage {
-  try {
-    const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === 'en' || saved === 'pt') return saved;
-  } catch {
-    // Fall through to the browser language.
-  }
-  return navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en';
+  return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
 }
 
 function formatDate(value: string | null, language: NewsLanguage): string {
@@ -182,11 +177,7 @@ export function NewsPage(): React.JSX.Element {
   function toggleLanguage(): void {
     const next = language === 'en' ? 'pt' : 'en';
     setLanguage(next);
-    try {
-      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
-    } catch {
-      // Persisting the choice is optional.
-    }
+    saveAppLanguage(next);
   }
 
   return (

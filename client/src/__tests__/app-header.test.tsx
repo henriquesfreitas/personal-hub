@@ -51,7 +51,7 @@ describe('AppHeader', () => {
     expect(within(desktopNav).getByText('Bills Control').closest('[aria-current="page"]')).not.toBeNull();
     expect(within(desktopNav).getByRole('link', { name: 'Budgets' })).toHaveAttribute('href', '/budgets');
     expect(within(desktopNav).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument();
-    expect(within(desktopNav).queryByRole('link', { name: 'Concursos' })).not.toBeInTheDocument();
+    expect(within(desktopNav).queryByRole('link', { name: 'Public Exams' })).not.toBeInTheDocument();
     expect(within(desktopNav).queryByRole('link', { name: 'Promotions' })).not.toBeInTheDocument();
 
     // Open mobile navigation drawer
@@ -146,6 +146,7 @@ describe('AppHeader', () => {
     expect(within(mobileNav).getByRole('link', { name: 'Investimentos' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Controle de contas' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Orçamentos' })).toBeInTheDocument();
+    expect(within(mobileNav).getByRole('link', { name: 'Concursos' })).toBeInTheDocument();
 
     await user.click(within(drawer).getByRole('button', { name: 'English' }));
     expect(onLanguageChange).toHaveBeenCalledWith('en');

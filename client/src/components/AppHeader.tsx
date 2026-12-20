@@ -92,7 +92,7 @@ const HEADER_COPY = {
       investments: 'Investments',
       'bills-control': 'Bills Control',
       budgets: 'Budgets',
-      concursos: 'Concursos',
+      concursos: 'Public Exams',
       promotions: 'Promotions',
     },
   },

@@ -1,28 +1,15 @@
-export type ConcursosLanguage = 'en' | 'pt';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from './language';
+
+export type ConcursosLanguage = AppLanguage;
 
 const LANGUAGE_STORAGE_KEY = 'finance-manager:concursos-language';
 
 export function getInitialConcursosLanguage(): ConcursosLanguage {
-  if (typeof window !== 'undefined') {
-    try {
-      const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (saved === 'en' || saved === 'pt') return saved;
-    } catch {
-      // Fall back to browser preference.
-    }
-    const browserLanguages =
-      navigator.languages.length > 0 ? navigator.languages : [navigator.language];
-    if (browserLanguages.some((lang) => lang.toLowerCase().startsWith('pt'))) return 'pt';
-  }
-  return 'en';
+  return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
 }
 
 export function saveConcursosLanguage(language: ConcursosLanguage): void {
-  try {
-    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
-  } catch {
-    // Keep selection in memory when storage is unavailable.
-  }
+  saveAppLanguage(language);
 }
 
 export const concursosCopy = {
@@ -31,20 +18,20 @@ export const concursosCopy = {
     investments: 'Investments',
     bills: 'Bills Control',
     budgets: 'Budgets',
-    concursos: 'Concursos',
+    concursos: 'Public Exams',
     promotions: 'Promotions',
     language: 'Language',
     english: 'English',
     portuguese: 'Português (Brasil)',
     signOut: 'Sign out',
-    pageTitle: 'IT Concursos Tracker',
-    pageSubtitle: 'Permanent (non-temporary) higher-education IT concursos accepting Sistemas de Informação — Santa Catarina, Remote, or Nacional (with historical SC vacancies or home office).',
+    pageTitle: 'IT Public Exams Tracker',
+    pageSubtitle: 'Permanent (non-temporary) higher-education IT public exams accepting Information Systems (Sistemas de Informação) — Santa Catarina, Remote, or National (with historical SC vacancies or remote work).',
     runSearchNow: 'Run search now',
     searchRunning: 'Searching portals...',
-    searchStartedToast: 'Search started. Checking Brazilian concurso portals...',
+    searchStartedToast: 'Search started. Checking Brazilian public exam portals...',
     searchAlreadyRunning: 'A search is already running.',
-    searchStartError: 'Could not start concurso search.',
-    searchFinishedSuccess: 'Concurso search finished cleanly.',
+    searchStartError: 'Could not start search.',
+    searchFinishedSuccess: 'Search finished cleanly.',
     searchFinishedPartial: 'Search finished with limitations. Check the search log.',
     searchFinishedFailed: 'Search failed. Check the search log for details.',
     tabs: {
@@ -60,7 +47,7 @@ export const concursosCopy = {
       ALL: 'All locations',
       SANTA_CATARINA: 'Santa Catarina',
       REMOTE: 'Remote',
-      NACIONAL: 'Nacional',
+      NACIONAL: 'National',
     },
     workModes: {
       IN_PERSON: 'In-person',
@@ -101,12 +88,12 @@ export const concursosCopy = {
       LOW: 'AI confidence: Low',
       KEYWORD_ONLY: 'Keyword fallback (not AI-verified)',
     },
-    searchPlaceholder: 'Filter by title, agency, city, banca, or notes...',
-    loading: 'Loading concursos...',
-    loadError: 'Unable to load concursos. Please try again.',
+    searchPlaceholder: 'Filter by title, agency, city, exam board, or notes...',
+    loading: 'Loading exams...',
+    loadError: 'Unable to load exams. Please try again.',
     retry: 'Retry',
-    emptyTitle: 'No concursos in this view',
-    emptyHint: 'Click "Run search now" or switch tabs to inspect upcoming and closed concursos.',
+    emptyTitle: 'No exams in this view',
+    emptyHint: 'Click "Run search now" or switch tabs to inspect upcoming and closed exams.',
     searchLogTitle: 'Last search log & sites checked',
     noRunsYet: 'No searches have been run yet. Click "Run search now" to check all configured portals.',
     showDetails: 'Show log details',
@@ -126,15 +113,15 @@ export const concursosCopy = {
     detailsColumn: 'Detail pages',
     durationColumn: 'Time',
     notesColumn: 'Warnings / Errors',
-    bancaLabel: 'Banca',
+    bancaLabel: 'Exam board',
     salaryLabel: 'Salary',
     vacanciesLabel: 'Vacancies',
-    educationLabel: 'Graduation',
+    educationLabel: 'Degree',
     deadlineLabel: 'Registration ends',
     closedOnLabel: 'Closed on',
     foundOnLabel: 'Found on',
     sourceLink: 'View listing',
-    editalLink: 'Open edital',
+    editalLink: 'Open official notice',
     favorite: 'Favorite',
     unfavorite: 'Remove favorite',
     dismiss: 'Dismiss',
@@ -143,7 +130,7 @@ export const concursosCopy = {
     reopen: 'Reopen',
     notesButton: 'Notes',
     notesDialogTitle: 'Personal notes',
-    notesPlaceholder: 'Add study reminders, exam dates, fee details, or why you are tracking this concurso...',
+    notesPlaceholder: 'Add study reminders, exam dates, fee details, or why you are tracking this exam...',
     saveNotes: 'Save notes',
     cancel: 'Cancel',
     savedToast: 'Updated',

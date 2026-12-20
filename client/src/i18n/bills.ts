@@ -1,32 +1,20 @@
-export type BillsLanguage = 'en' | 'pt';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from './language';
+
+export type BillsLanguage = AppLanguage;
 
 const LANGUAGE_STORAGE_KEY = 'finance-manager:bills-language';
 
 export function getInitialBillsLanguage(): BillsLanguage {
-  if (typeof window !== 'undefined') {
-    try {
-      const savedLanguage = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (savedLanguage === 'en' || savedLanguage === 'pt') return savedLanguage;
-    } catch {
-      // Fall back to the browser language when storage is unavailable.
-    }
-    const browserLanguages = navigator.languages?.length ? navigator.languages : [navigator.language];
-    if (browserLanguages.some((language) => language.toLowerCase().startsWith('pt'))) return 'pt';
-  }
-  return 'en';
+  return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
 }
 
 export function saveBillsLanguage(language: BillsLanguage): void {
-  try {
-    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
-  } catch {
-    // Keep the in-memory selection even when the browser blocks storage.
-  }
+  saveAppLanguage(language);
 }
 
 export const billsCopy = {
   en: {
-    billsControl: 'Bills Control', investments: 'Investments', budgets: 'Budgets', concursos: 'Concursos', promotions: 'Promotions', backToInvestments: 'Back to Investments',
+    billsControl: 'Bills Control', investments: 'Investments', budgets: 'Budgets', concursos: 'Public Exams', promotions: 'Promotions', backToInvestments: 'Back to Investments',
     language: 'Language', english: 'English', portuguese: 'Portugu\u00eas (Brasil)', signOut: 'Sign out', signingOut: 'Signing out...',
     addBill: 'Add a bill', editBill: 'Edit bill', saveChanges: 'Save changes', cancel: 'Cancel',
     editDescription: 'Update the amount, allocation month, payer, bill responsibility, or payment status.', copiedValues: 'Bill values copied below. Review and edit them before adding.',

@@ -1,30 +1,16 @@
 import type { PromotionFetchStatus, PromotionStore } from '@/types/promotion';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from './language';
 
-export type PromotionsLanguage = 'en' | 'pt';
+export type PromotionsLanguage = AppLanguage;
 
 const LANGUAGE_STORAGE_KEY = 'finance-manager:promotions-language';
 
 export function getInitialPromotionsLanguage(): PromotionsLanguage {
-  if (typeof window !== 'undefined') {
-    try {
-      const saved = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (saved === 'en' || saved === 'pt') return saved;
-    } catch {
-      // Fall back to browser preference.
-    }
-    const browserLanguages =
-      navigator.languages.length > 0 ? navigator.languages : [navigator.language];
-    if (browserLanguages.some((lang) => lang.toLowerCase().startsWith('pt'))) return 'pt';
-  }
-  return 'en';
+  return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
 }
 
 export function savePromotionsLanguage(language: PromotionsLanguage): void {
-  try {
-    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
-  } catch {
-    // Keep selection in memory when storage is unavailable.
-  }
+  saveAppLanguage(language);
 }
 
 export function detectStorePreview(rawUrl: string): PromotionStore | null {
@@ -61,7 +47,7 @@ export const promotionsCopy = {
     investments: 'Investments',
     bills: 'Bills Control',
     budgets: 'Budgets',
-    concursos: 'Concursos',
+    concursos: 'Public Exams',
     promotions: 'Promotions',
     language: 'Language',
     english: 'English',

@@ -16,13 +16,14 @@ import {
   useUpdateBudgetName,
 } from '@/hooks/useBudgets';
 import type { BudgetItem, CreateBudgetItemData } from '@/types/budget';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
 import { toast } from 'sonner';
 
-type BudgetLanguage = 'en' | 'pt';
+type BudgetLanguage = AppLanguage;
 
 const copy = {
   en: {
-    budgets: 'Budgets', investments: 'Investments', bills: 'Bills Control', concursos: 'Concursos', promotions: 'Promotions', signOut: 'Sign out', language: 'Language',
+    budgets: 'Budgets', investments: 'Investments', bills: 'Bills Control', concursos: 'Public Exams', promotions: 'Promotions', signOut: 'Sign out', language: 'Language',
     newBudget: 'New budget', budgetName: 'Budget name', createBudget: 'Create budget', creating: 'Creating...',
     yourBudgets: 'Your budgets', noBudgets: 'No budgets yet. Create one to get started.', open: 'Open', usersWithBudgets: 'Users with budgets', noUsersWithBudgets: 'No users have budgets yet.',
     addItem: 'Add an item', editItem: 'Edit item', value: 'Value (R$)', date: 'Date', description: 'Description (optional)',
@@ -53,13 +54,7 @@ function localToday(): string {
 }
 
 function initialLanguage(): BudgetLanguage {
-  try {
-    const saved = window.localStorage.getItem('finance-manager:budgets-language');
-    if (saved === 'en' || saved === 'pt') return saved;
-  } catch {
-    // Fall through to the browser language.
-  }
-  return navigator.language.toLowerCase().startsWith('pt') ? 'pt' : 'en';
+  return getInitialAppLanguage('finance-manager:budgets-language');
 }
 
 function formatCurrency(value: number, language: BudgetLanguage): string {
@@ -251,11 +246,7 @@ export function BudgetsPage(): React.JSX.Element {
 
   function changeLanguage(next: BudgetLanguage): void {
     setLanguage(next);
-    try {
-      window.localStorage.setItem('finance-manager:budgets-language', next);
-    } catch {
-      // Keep the selected language in memory when storage is unavailable.
-    }
+    saveAppLanguage(next);
   }
 
   const totals = (budgetDetails?.items ?? []).reduce((result, item) => {
