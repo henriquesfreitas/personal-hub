@@ -8,6 +8,7 @@ const LEGACY_LANGUAGE_STORAGE_KEYS = [
   'finance-manager:concursos-language',
   'finance-manager:promotions-language',
   'finance-manager:news-language',
+  'finance-manager:streaming-language',
 ] as const;
 
 function parseLanguage(value: string | null): AppLanguage | null {

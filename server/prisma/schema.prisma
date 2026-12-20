@@ -555,3 +555,128 @@ model CorporateEventCheckSourceLog {
   @@index([runId, sourceKey])
   @@map("corporate_event_check_source_logs")
 }
+
+enum StreamingPlatform {
+  HBO_MAX
+  GLOBOPLAY
+}
+
+enum StreamingMediaType {
+  MOVIE
+  SERIES
+  NOVELA
+}
+
+enum StreamingSyncTrigger {
+  SCHEDULED
+  MANUAL_UI
+  TELEGRAM
+}
+
+enum StreamingSyncStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+enum StreamingSourceStatus {
+  OK
+  WARNING
+  BLOCKED
+  ERROR
+}
+
+model StreamingTitle {
+  id                           String              @id @default(uuid())
+  imdbId                       String?             @unique @db.VarChar(20)
+  justwatchId                  String?             @unique @db.VarChar(50)
+  title                        String              @db.VarChar(300)
+  originalTitle                String?             @db.VarChar(300)
+  mediaType                    StreamingMediaType
+  releaseYear                  Int?
+  imdbRating                   Decimal?            @db.Decimal(3, 1)
+  imdbVotes                    Int?
+  runtimeMinutes               Int?
+  genres                       String[]            @default([])
+  synopsis                     String?             @db.VarChar(2000)
+  posterUrl                    String?             @db.VarChar(1000)
+  imdbUrl                      String?             @db.VarChar(500)
+  justwatchUrl                 String?             @db.VarChar(500)
+  platforms                    StreamingPlatform[] @default([])
+  hboMaxUrl                    String?             @db.VarChar(1000)
+  globoplayUrl                 String?             @db.VarChar(1000)
+  inWatchlist                  Boolean             @default(false)
+  watchlistPosition            Int?
+  watchlistAddedAt             DateTime?
+  watchlistAvailableNotifiedAt DateTime?
+  isViewed                     Boolean             @default(false)
+  viewedAt                     DateTime?
+  notes                        String?             @db.VarChar(2000)
+  catalogFirstSeenAt           DateTime?
+  catalogLastSeenAt            DateTime?
+  createdAt                    DateTime            @default(now())
+  updatedAt                    DateTime            @updatedAt
+
+  @@index([mediaType, isViewed, imdbRating])
+  @@index([inWatchlist, isViewed])
+  @@index([imdbRating])
+  @@map("streaming_titles")
+}
+
+model StreamingConfig {
+  id                       String                 @id @default("default") @db.VarChar(40)
+  imdbWatchlistUrl         String                 @default("https://www.imdb.com/pt/user/ur0000000/watchlist/") @db.VarChar(500)
+  watchlistAutoSyncEnabled Boolean                @default(true)
+  minImdbRating            Decimal                @default(7.0) @db.Decimal(3, 1)
+  lastWatchlistSyncAt      DateTime?
+  lastWatchlistSyncSource  String?                @db.VarChar(30)
+  lastWatchlistSyncStatus  StreamingSourceStatus?
+  lastWatchlistSyncError   String?                @db.VarChar(500)
+  updatedAt                DateTime               @updatedAt
+
+  @@map("streaming_config")
+}
+
+model StreamingSyncRun {
+  id                          String                   @id @default(uuid())
+  trigger                     StreamingSyncTrigger
+  status                      StreamingSyncStatus      @default(RUNNING)
+  startedAt                   DateTime                 @default(now())
+  finishedAt                  DateTime?
+  sourcesCheckedCount         Int                      @default(0)
+  sourcesSucceededCount       Int                      @default(0)
+  catalogTitlesFetchedCount   Int                      @default(0)
+  watchlistTitlesFetchedCount Int                      @default(0)
+  newCatalogTitlesCount       Int                      @default(0)
+  newWatchlistMatchesCount    Int                      @default(0)
+  limitations                 String[]                 @default([])
+  errorMessage                String?                  @db.VarChar(1000)
+  telegramNotified            Boolean                  @default(false)
+  telegramError               String?                  @db.VarChar(500)
+  sourceLogs                  StreamingSyncSourceLog[]
+  createdAt                   DateTime                 @default(now())
+  updatedAt                   DateTime                 @updatedAt
+
+  @@index([startedAt])
+  @@map("streaming_sync_runs")
+}
+
+model StreamingSyncSourceLog {
+  id             String                @id @default(uuid())
+  runId          String
+  run            StreamingSyncRun      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  sourceKey      String                @db.VarChar(80)
+  sourceName     String                @db.VarChar(150)
+  status         StreamingSourceStatus
+  httpStatus     Int?
+  itemsFetched   Int                   @default(0)
+  itemsMatched   Int                   @default(0)
+  durationMs     Int                   @default(0)
+  warningMessage String?               @db.VarChar(500)
+  errorMessage   String?               @db.VarChar(500)
+  createdAt      DateTime              @default(now())
+
+  @@index([runId, sourceKey])
+  @@map("streaming_sync_source_logs")
+}

@@ -13,6 +13,7 @@ import { createNewsApiRouter, createPublicNewsFeedRouter } from './routes/news-r
 import { createConcursoRouter } from './routes/concurso-routes.js';
 import { createPromotionRouter } from './routes/promotion-routes.js';
 import { createCorporateEventRouter } from './routes/corporate-event-routes.js';
+import { createStreamingRouter } from './routes/streaming-routes.js';
 import { createAuthService } from './services/auth-service.js';
 import { createAuthMiddleware } from './middleware/auth-middleware.js';
 import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
@@ -38,6 +39,8 @@ export function createApp(): Application {
     origin: corsOrigin,
     credentials: true,
   }));
+  // Allow IMDb watchlist CSV exports (up to 5 MB raw text) on this route before the default JSON limit.
+  app.use('/api/streaming/watchlist/import-csv', express.json({ limit: '6mb' }));
   app.use(express.json());
   app.use(cookieParser());
   app.use('/api', createCsrfMiddleware(corsOrigin));
@@ -80,6 +83,10 @@ export function createApp(): Application {
       await prisma.corporateEventCheckSourceLog.deleteMany({});
       await prisma.corporateEventCheckRun.deleteMany({});
       await prisma.corporateEvent.deleteMany({});
+      await prisma.streamingSyncSourceLog.deleteMany({});
+      await prisma.streamingSyncRun.deleteMany({});
+      await prisma.streamingTitle.deleteMany({});
+      await prisma.streamingConfig.deleteMany({});
       await prisma.comment.deleteMany({});
       await prisma.order.deleteMany({});
       await prisma.investment.deleteMany({});
@@ -101,6 +108,7 @@ export function createApp(): Application {
   app.use('/api/concursos', requirePermission('CONCURSOS'));
   app.use('/api/promotions', requirePermission('PROMOTIONS'));
   app.use('/api/news', requirePermission('ADMIN'));
+  app.use('/api/streaming', requirePermission('ADMIN'));
   app.use('/api', createInvestmentRouter());
   app.use('/api', createOrderRouter());
   app.use('/api', createCommentRouter());
@@ -112,6 +120,7 @@ export function createApp(): Application {
   app.use('/api', createConcursoRouter());
   app.use('/api', createPromotionRouter());
   app.use('/api', createNewsApiRouter());
+  app.use('/api', createStreamingRouter());
 
   // ── Error handler (must be last) ─────────────────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

@@ -54,6 +54,7 @@ describe('AppHeader', () => {
     expect(within(desktopNav).queryByRole('link', { name: 'Public Exams' })).not.toBeInTheDocument();
     expect(within(desktopNav).queryByRole('link', { name: 'Promotions' })).not.toBeInTheDocument();
     expect(within(desktopNav).queryByRole('link', { name: 'News' })).not.toBeInTheDocument();
+    expect(within(desktopNav).queryByRole('link', { name: 'Streaming' })).not.toBeInTheDocument();
 
     // Open mobile navigation drawer
     await user.click(screen.getByRole('button', { name: 'Open menu' }));
@@ -149,6 +150,7 @@ describe('AppHeader', () => {
     expect(within(mobileNav).getByRole('link', { name: 'Orçamentos' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Concursos' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Notícias' })).toHaveAttribute('href', '/news');
+    expect(within(mobileNav).getByRole('link', { name: 'Streaming' })).toHaveAttribute('href', '/streaming');
 
     await user.click(within(drawer).getByRole('button', { name: 'English' }));
     expect(onLanguageChange).toHaveBeenCalledWith('en');

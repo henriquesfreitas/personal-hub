@@ -112,6 +112,7 @@ export function RouteGuard({
   const canAccessConcursos = admin?.permissions.includes('CONCURSOS') ?? false;
   const canAccessPromotions = admin?.permissions.includes('PROMOTIONS') ?? false;
   const canAccessNews = admin?.permissions.includes('ADMIN') ?? false;
+  const canAccessStreaming = admin?.permissions.includes('ADMIN') ?? false;
   const defaultPath = canAccessInvestments
     ? '/'
     : canAccessBills
@@ -154,7 +155,9 @@ export function RouteGuard({
               ? canAccessPromotions
               : returnPath === '/news'
                 ? canAccessNews
-                : canAccessInvestments)
+                : returnPath === '/streaming'
+                  ? canAccessStreaming
+                  : canAccessInvestments)
       ? safeReturnTo
       : defaultPath;
     locationService.replace(target);
@@ -186,6 +189,11 @@ export function RouteGuard({
     return <FullPageSpinner />;
   }
 
+  if (isAuthenticated && currentPath === '/streaming' && !canAccessStreaming) {
+    locationService.replace(defaultPath);
+    return <FullPageSpinner />;
+  }
+
   if (
     isAuthenticated &&
     currentPath !== '/bills-control' &&
@@ -193,6 +201,7 @@ export function RouteGuard({
     currentPath !== '/concursos' &&
     currentPath !== '/promotions' &&
     currentPath !== '/news' &&
+    currentPath !== '/streaming' &&
     !isOnLoginPage &&
     !canAccessInvestments
   ) {

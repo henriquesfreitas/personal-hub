@@ -1,0 +1,207 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import type { PrismaClient } from '../generated/prisma/client.js';
+import { createStreamingRouter } from '../routes/streaming-routes.js';
+import { ImdbCsvValidationError } from '../services/streaming/imdb-watchlist-service.js';
+import { StreamingSyncAlreadyRunningError } from '../services/streaming/streaming-sync-service.js';
+
+function createMockDb() {
+  const sampleRow = {
+    id: 'title-1',
+    imdbId: 'tt0903747',
+    justwatchId: 'ts1',
+    title: 'Breaking Bad',
+    originalTitle: 'Breaking Bad',
+    mediaType: 'SERIES',
+    releaseYear: 2008,
+    imdbRating: 9.5,
+    imdbVotes: 2200000,
+    runtimeMinutes: 49,
+    genres: ['Crime', 'Drama'],
+    synopsis: 'A chemistry teacher turns to crime.',
+    posterUrl: 'https://images.justwatch.com/poster/1/s332/bb.jpg',
+    imdbUrl: 'https://www.imdb.com/title/tt0903747/',
+    justwatchUrl: 'https://www.justwatch.com/br/serie/breaking-bad',
+    platforms: ['HBO_MAX'],
+    hboMaxUrl: 'https://play.max.com/bb',
+    globoplayUrl: null,
+    inWatchlist: true,
+    watchlistPosition: 1,
+    watchlistAddedAt: new Date('2026-01-01T00:00:00Z'),
+    watchlistAvailableNotifiedAt: null,
+    isViewed: false,
+    viewedAt: null,
+    notes: null,
+    catalogFirstSeenAt: new Date('2026-01-01T00:00:00Z'),
+    catalogLastSeenAt: new Date('2026-01-01T00:00:00Z'),
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  const config = {
+    id: 'default',
+    imdbWatchlistUrl: 'https://www.imdb.com/pt/user/ur0000000/watchlist/',
+    watchlistAutoSyncEnabled: true,
+    minImdbRating: 7.0,
+    lastWatchlistSyncAt: null,
+    lastWatchlistSyncSource: null,
+    lastWatchlistSyncStatus: null,
+    lastWatchlistSyncError: null,
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  const db = {
+    streamingTitle: {
+      findMany: vi.fn(async () => [sampleRow]),
+      count: vi.fn(async () => 1),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        where.id === 'title-1' ? sampleRow : null,
+      ),
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        ...sampleRow,
+        ...data,
+      })),
+    },
+    streamingConfig: {
+      upsert: vi.fn(async () => config),
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        ...config,
+        ...data,
+      })),
+    },
+    streamingSyncRun: {
+      updateMany: vi.fn(async () => ({ count: 0 })),
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      create: vi.fn(async () => ({
+        id: 'run-1',
+        status: 'RUNNING',
+        trigger: 'MANUAL_UI',
+        startedAt: new Date('2026-12-20T12:00:00Z'),
+      })),
+    },
+  };
+
+  return { db: db as unknown as PrismaClient, mocks: db };
+}
+
+describe('streaming-routes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('lists filtered & paginated titles with counts, genres, and config', async () => {
+    const { db } = createMockDb();
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createStreamingRouter({ db }));
+
+    const res = await request(app).get(
+      '/api/streaming/titles?view=CATALOG&platform=HBO_MAX&minVotes=1000&viewed=UNVIEWED&page=1&pageSize=24',
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0].imdbRating).toBe(9.5);
+    expect(res.body.pagination).toEqual({ page: 1, pageSize: 24, total: 1, totalPages: 1 });
+    expect(res.body.counts.catalogTotal).toBe(1);
+    expect(res.body.counts.watchlistAvailable).toBe(1);
+    expect(res.body.availableGenres).toEqual(['Crime', 'Drama']);
+
+    const novelaRes = await request(app).get('/api/streaming/titles?mediaType=NOVELA');
+    expect(novelaRes.status).toBe(200);
+  });
+
+  it('toggles viewed status and auto-manages viewedAt on PATCH /titles/:id', async () => {
+    const { db, mocks } = createMockDb();
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createStreamingRouter({ db }));
+
+    const res = await request(app)
+      .patch('/api/streaming/titles/title-1')
+      .send({ isViewed: true, notes: 'Must rewatch' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.isViewed).toBe(true);
+    expect(res.body.viewedAt).toBeTruthy();
+    expect(res.body.notes).toBe('Must rewatch');
+    expect(mocks.streamingTitle.update).toHaveBeenCalledOnce();
+
+    const notFound = await request(app)
+      .patch('/api/streaming/titles/missing')
+      .send({ isViewed: true });
+    expect(notFound.status).toBe(404);
+  });
+
+  it('validates IMDb watchlist URL on PUT /config', async () => {
+    const { db } = createMockDb();
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createStreamingRouter({ db }));
+
+    const bad = await request(app)
+      .put('/api/streaming/config')
+      .send({ imdbWatchlistUrl: 'https://evil.example.com/watchlist' });
+    expect(bad.status).toBe(400);
+
+    const ok = await request(app)
+      .put('/api/streaming/config')
+      .send({
+        imdbWatchlistUrl: 'https://www.imdb.com/pt/user/ur999999/watchlist/',
+        watchlistAutoSyncEnabled: false,
+      });
+    expect(ok.status).toBe(200);
+    expect(ok.body.watchlistAutoSyncEnabled).toBe(false);
+  });
+
+  it('returns 202 Accepted on POST /sync and 409 when a run is already active', async () => {
+    const { db, mocks } = createMockDb();
+    const executeSync = vi.fn(async () => ({}));
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createStreamingRouter({ db, executeSync }));
+
+    const started = await request(app).post('/api/streaming/sync').send({ scope: 'ALL' });
+    expect(started.status).toBe(202);
+    expect(started.body.run.id).toBe('run-1');
+
+    mocks.streamingSyncRun.findFirst.mockResolvedValueOnce({ id: 'active-run' } as never);
+    const conflict = await request(app).post('/api/streaming/sync').send({ scope: 'CATALOG' });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.activeRunId).toBe('active-run');
+    expect(StreamingSyncAlreadyRunningError).toBeDefined();
+  });
+
+  it('imports CSV and surfaces validation errors as 400', async () => {
+    const { db } = createMockDb();
+    const importCsv = vi
+      .fn()
+      .mockResolvedValueOnce({
+        importedCount: 3,
+        removedFromWatchlistCount: 0,
+        matchedOnStreamingCount: 1,
+        hboMaxMatches: 1,
+        globoplayMatches: 0,
+        availabilityCheckedCount: 2,
+        availabilityLookupError: null,
+      })
+      .mockRejectedValueOnce(new ImdbCsvValidationError('Missing Const column'));
+
+    const app = express();
+    app.use(express.json({ limit: '6mb' }));
+    app.use('/api', createStreamingRouter({ db, importCsv }));
+
+    const ok = await request(app)
+      .post('/api/streaming/watchlist/import-csv')
+      .send({ csvText: 'Const,Title\ntt0903747,Breaking Bad' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.importedCount).toBe(3);
+
+    const bad = await request(app)
+      .post('/api/streaming/watchlist/import-csv')
+      .send({ csvText: 'bad,csv' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain('Missing Const');
+  });
+});

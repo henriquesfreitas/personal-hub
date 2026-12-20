@@ -121,6 +121,12 @@ Base URL: `http://localhost:3000`
 | `POST` | `/api/corporate-events/:id/approve` | Atomically apply approved order/target/ticker/comment adjustments |
 | `POST` | `/api/corporate-events/:id/dismiss` | Dismiss a pending corporate event alert |
 | `POST` | `/api/corporate-events/:id/reopen` | Reopen a dismissed corporate event alert back to pending |
+| `GET` | `/api/streaming/titles` | List streaming catalog & IMDb watchlist titles (`ADMIN` permission) |
+| `PATCH` | `/api/streaming/titles/:id` | Toggle viewed status and/or update personal notes |
+| `GET` / `PUT` | `/api/streaming/config` | View or update watchlist URL, auto-sync flag, and minimum IMDb rating |
+| `POST` | `/api/streaming/sync` | Trigger an asynchronous streaming catalog/watchlist sync (`202 Accepted`) |
+| `GET` | `/api/streaming/runs` | List recent streaming sync runs and per-source diagnostics |
+| `POST` | `/api/streaming/watchlist/import-csv` | Parse and import an IMDb Watchlist CSV export (up to 5 MB) |
 
 ### Request body for POST/PUT
 
@@ -159,7 +165,7 @@ See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, column
 
 ### Backup Change-Detection Inventory
 
-`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, and `corporate_event_check_source_logs`.
+`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, `corporate_event_check_source_logs`, `streaming_titles`, `streaming_config`, `streaming_sync_runs`, and `streaming_sync_source_logs`.
 
 ## Troubleshooting
 

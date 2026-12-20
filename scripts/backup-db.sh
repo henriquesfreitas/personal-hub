@@ -66,7 +66,7 @@ psql_query_csv() {
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A -F '|'
 }
 
-backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs promotion_watches promotion_price_checks corporate_events corporate_event_check_runs corporate_event_check_source_logs)
+backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs promotion_watches promotion_price_checks corporate_events corporate_event_check_runs corporate_event_check_source_logs streaming_titles streaming_config streaming_sync_runs streaming_sync_source_logs)
 
 # ── send_email <subject> <html_body> ─────────────────────────────────────────
 send_email() {
@@ -251,7 +251,11 @@ LATEST_CHANGE=$(psql_query '
     || (SELECT md5(COALESCE(string_agg(to_jsonb(pc)::text, '"'"''"'"' ORDER BY pc.id), '"'"''"'"')) FROM promotion_price_checks AS pc) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(ce)::text, '"'"''"'"' ORDER BY ce.id), '"'"''"'"')) FROM corporate_events AS ce) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(cer)::text, '"'"''"'"' ORDER BY cer.id), '"'"''"'"')) FROM corporate_event_check_runs AS cer) || '"'"'|'"'"'
-    || (SELECT md5(COALESCE(string_agg(to_jsonb(ces)::text, '"'"''"'"' ORDER BY ces.id), '"'"''"'"')) FROM corporate_event_check_source_logs AS ces)
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(ces)::text, '"'"''"'"' ORDER BY ces.id), '"'"''"'"')) FROM corporate_event_check_source_logs AS ces) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(st)::text, '"'"''"'"' ORDER BY st.id), '"'"''"'"')) FROM streaming_titles AS st) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(sc)::text, '"'"''"'"' ORDER BY sc.id), '"'"''"'"')) FROM streaming_config AS sc) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(ssr)::text, '"'"''"'"' ORDER BY ssr.id), '"'"''"'"')) FROM streaming_sync_runs AS ssr) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(sssl)::text, '"'"''"'"' ORDER BY sssl.id), '"'"''"'"')) FROM streaming_sync_source_logs AS sssl)
   FROM (
     SELECT MAX("updatedAt") AS latest FROM investments
     UNION ALL
@@ -288,6 +292,14 @@ LATEST_CHANGE=$(psql_query '
     SELECT MAX("updatedAt") AS latest FROM corporate_event_check_runs
     UNION ALL
     SELECT MAX("createdAt") AS latest FROM corporate_event_check_source_logs
+    UNION ALL
+    SELECT MAX("updatedAt") AS latest FROM streaming_titles
+    UNION ALL
+    SELECT MAX("updatedAt") AS latest FROM streaming_config
+    UNION ALL
+    SELECT MAX("updatedAt") AS latest FROM streaming_sync_runs
+    UNION ALL
+    SELECT MAX("createdAt") AS latest FROM streaming_sync_source_logs
   ) sub;
 ' 2>&1) || { send_failure_email "Could not query database: ${LATEST_CHANGE}"; exit 1; }
 
@@ -373,6 +385,10 @@ ACTIVITY_COUNTS=$(psql_query_csv '
     UNION ALL SELECT '"'"'corporate_events'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM corporate_events
     UNION ALL SELECT '"'"'corporate_event_check_runs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM corporate_event_check_runs
     UNION ALL SELECT '"'"'corporate_event_check_source_logs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM corporate_event_check_source_logs
+    UNION ALL SELECT '"'"'streaming_titles'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM streaming_titles
+    UNION ALL SELECT '"'"'streaming_config'"'"', 0, COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"') FROM streaming_config
+    UNION ALL SELECT '"'"'streaming_sync_runs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM streaming_sync_runs
+    UNION ALL SELECT '"'"'streaming_sync_source_logs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM streaming_sync_source_logs
   ) counts
   ORDER BY table_name;
 ' 2>/dev/null || echo "")

@@ -281,6 +281,29 @@ describe('RouteGuard — authenticated user', () => {
     expect(screen.getByText('News content')).toBeInTheDocument();
     expect(loc.replace).not.toHaveBeenCalled();
   });
+
+  it('redirects users without ADMIN permission away from /streaming', () => {
+    mockUseAuth.mockImplementation(() => authState({ isAuthenticated: true }));
+    const loc = makeLocationService('/streaming');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'Streaming content')));
+
+    expect(loc.replace).toHaveBeenCalledWith('/');
+    expect(screen.queryByText('Streaming content')).not.toBeInTheDocument();
+  });
+
+  it('renders /streaming when the user has ADMIN permission', () => {
+    mockUseAuth.mockImplementation(() => ({
+      ...authState({ isAuthenticated: true }),
+      admin: { id: 'admin-1', username: 'admin_finance', permissions: ['INVESTMENTS', 'ADMIN'] },
+    }));
+    const loc = makeLocationService('/streaming');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'Streaming content')));
+
+    expect(screen.getByText('Streaming content')).toBeInTheDocument();
+    expect(loc.replace).not.toHaveBeenCalled();
+  });
 });
 
 describe('RouteGuard — spinner accessibility', () => {

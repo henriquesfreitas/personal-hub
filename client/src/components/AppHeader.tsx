@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronDown,
   Eye,
+  Film,
   GraduationCap,
   Languages,
   Loader2,
@@ -29,7 +30,8 @@ export type AppPageId =
   | 'budgets'
   | 'concursos'
   | 'promotions'
-  | 'news';
+  | 'news'
+  | 'streaming';
 
 export type AppHeaderLanguage = 'en' | 'pt';
 
@@ -65,6 +67,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: 'concursos', href: '/concursos', permission: 'CONCURSOS', icon: GraduationCap },
   { id: 'promotions', href: '/promotions', permission: 'PROMOTIONS', icon: Tag },
   { id: 'news', href: '/news', permission: 'ADMIN', icon: Newspaper },
+  { id: 'streaming', href: '/streaming', permission: 'ADMIN', icon: Film },
 ];
 
 const ACTION_ICONS: Record<InvestmentHeaderAction['icon'], LucideIcon> = {
@@ -103,6 +106,7 @@ const HEADER_COPY = {
       concursos: 'Public Exams',
       promotions: 'Promotions',
       news: 'News',
+      streaming: 'Streaming',
     },
   },
   pt: {
@@ -132,6 +136,7 @@ const HEADER_COPY = {
       concursos: 'Concursos',
       promotions: 'Promoções',
       news: 'Notícias',
+      streaming: 'Streaming',
     },
   },
 } as const;

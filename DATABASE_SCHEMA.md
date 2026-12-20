@@ -16,6 +16,7 @@ erDiagram
     CONCURSO_SEARCH_RUNS ||--o{ CONCURSO_SEARCH_SOURCE_LOGS : records
     PROMOTION_WATCHES ||--o{ PROMOTION_PRICE_CHECKS : records
     CORPORATE_EVENT_CHECK_RUNS ||--o{ CORPORATE_EVENT_CHECK_SOURCE_LOGS : records
+    STREAMING_SYNC_RUNS ||--o{ STREAMING_SYNC_SOURCE_LOGS : records
 
     TREASURY_PRODUCTS {
         uuid id PK
@@ -281,6 +282,81 @@ erDiagram
         int httpStatus "nullable"
         int itemsFetched
         int eventsMatched
+        int durationMs
+        varchar warningMessage "nullable"
+        varchar errorMessage "nullable"
+        datetime createdAt
+    }
+    STREAMING_TITLES {
+        uuid id PK
+        varchar imdbId UK "nullable"
+        varchar justwatchId UK "nullable"
+        varchar title
+        varchar originalTitle "nullable"
+        StreamingMediaType mediaType
+        int releaseYear "nullable"
+        decimal imdbRating "nullable"
+        int imdbVotes "nullable"
+        int runtimeMinutes "nullable"
+        string genres "array"
+        varchar synopsis "nullable"
+        varchar posterUrl "nullable"
+        varchar imdbUrl "nullable"
+        varchar justwatchUrl "nullable"
+        StreamingPlatform platforms "array"
+        varchar hboMaxUrl "nullable"
+        varchar globoplayUrl "nullable"
+        boolean inWatchlist
+        int watchlistPosition "nullable"
+        datetime watchlistAddedAt "nullable"
+        datetime watchlistAvailableNotifiedAt "nullable"
+        boolean isViewed
+        datetime viewedAt "nullable"
+        varchar notes "nullable"
+        datetime catalogFirstSeenAt "nullable"
+        datetime catalogLastSeenAt "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    STREAMING_CONFIG {
+        varchar id PK
+        varchar imdbWatchlistUrl
+        boolean watchlistAutoSyncEnabled
+        decimal minImdbRating
+        datetime lastWatchlistSyncAt "nullable"
+        varchar lastWatchlistSyncSource "nullable"
+        StreamingSourceStatus lastWatchlistSyncStatus "nullable"
+        varchar lastWatchlistSyncError "nullable"
+        datetime updatedAt
+    }
+    STREAMING_SYNC_RUNS {
+        uuid id PK
+        StreamingSyncTrigger trigger
+        StreamingSyncStatus status
+        datetime startedAt
+        datetime finishedAt "nullable"
+        int sourcesCheckedCount
+        int sourcesSucceededCount
+        int catalogTitlesFetchedCount
+        int watchlistTitlesFetchedCount
+        int newCatalogTitlesCount
+        int newWatchlistMatchesCount
+        string limitations "array"
+        varchar errorMessage "nullable"
+        boolean telegramNotified
+        varchar telegramError "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    STREAMING_SYNC_SOURCE_LOGS {
+        uuid id PK
+        uuid runId FK
+        varchar sourceKey
+        varchar sourceName
+        StreamingSourceStatus status
+        int httpStatus "nullable"
+        int itemsFetched
+        int itemsMatched
         int durationMs
         varchar warningMessage "nullable"
         varchar errorMessage "nullable"
@@ -639,6 +715,98 @@ The table has composite indexes on (`status`, `createdAt`) and (`investmentId`, 
 
 The table has a composite index on (`runId`, `sourceKey`).
 
+### `streaming_titles` (`StreamingTitle`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `imdbId` | VARCHAR(20) | Nullable; unique IMDb title ID (e.g. `tt0903747`) |
+| `justwatchId` | VARCHAR(50) | Nullable; unique JustWatch node ID |
+| `title` | VARCHAR(300) | Required; localized display title |
+| `originalTitle` | VARCHAR(300) | Nullable |
+| `mediaType` | `StreamingMediaType` | Required (`MOVIE`, `SERIES`, or `NOVELA`) |
+| `releaseYear` | INTEGER | Nullable |
+| `imdbRating` | NUMERIC(3, 1) | Nullable; indexed |
+| `imdbVotes` | INTEGER | Nullable |
+| `runtimeMinutes` | INTEGER | Nullable |
+| `genres` | TEXT[] | Required; defaults to empty array |
+| `synopsis` | VARCHAR(2000) | Nullable |
+| `posterUrl` | VARCHAR(1000) | Nullable; restricted to `https://images.justwatch.com` or `https://m.media-amazon.com` |
+| `imdbUrl` | VARCHAR(500) | Nullable |
+| `justwatchUrl` | VARCHAR(500) | Nullable |
+| `platforms` | `StreamingPlatform[]` | Required enum array; defaults to empty array |
+| `hboMaxUrl` | VARCHAR(1000) | Nullable |
+| `globoplayUrl` | VARCHAR(1000) | Nullable |
+| `inWatchlist` | BOOLEAN | Required; defaults to `false` |
+| `watchlistPosition` | INTEGER | Nullable |
+| `watchlistAddedAt` | TIMESTAMP | Nullable |
+| `watchlistAvailableNotifiedAt` | TIMESTAMP | Nullable; set only after Telegram/email notification succeeds |
+| `isViewed` | BOOLEAN | Required; defaults to `false` |
+| `viewedAt` | TIMESTAMP | Nullable |
+| `notes` | VARCHAR(2000) | Nullable |
+| `catalogFirstSeenAt` | TIMESTAMP | Nullable |
+| `catalogLastSeenAt` | TIMESTAMP | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+The table has indexes on (`mediaType`, `isViewed`, `imdbRating`), (`inWatchlist`, `isViewed`), and (`imdbRating`).
+
+### `streaming_config` (`StreamingConfig`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | VARCHAR(40) | Primary key; singleton `'default'` seeded by migration |
+| `imdbWatchlistUrl` | VARCHAR(500) | Required; defaults to `https://www.imdb.com/pt/user/ur0000000/watchlist/` |
+| `watchlistAutoSyncEnabled` | BOOLEAN | Required; defaults to `true` |
+| `minImdbRating` | NUMERIC(3, 1) | Required; defaults to `7.0` |
+| `lastWatchlistSyncAt` | TIMESTAMP | Nullable |
+| `lastWatchlistSyncSource` | VARCHAR(30) | Nullable (`URL` or `CSV_IMPORT`) |
+| `lastWatchlistSyncStatus` | `StreamingSourceStatus` | Nullable |
+| `lastWatchlistSyncError` | VARCHAR(500) | Nullable |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+### `streaming_sync_runs` (`StreamingSyncRun`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `trigger` | `StreamingSyncTrigger` | Required |
+| `status` | `StreamingSyncStatus` | Required; defaults to `RUNNING` |
+| `startedAt` | TIMESTAMP | Required; defaults to current time; indexed |
+| `finishedAt` | TIMESTAMP | Nullable |
+| `sourcesCheckedCount` | INTEGER | Required; defaults to `0` |
+| `sourcesSucceededCount` | INTEGER | Required; defaults to `0` |
+| `catalogTitlesFetchedCount` | INTEGER | Required; defaults to `0` |
+| `watchlistTitlesFetchedCount` | INTEGER | Required; defaults to `0` |
+| `newCatalogTitlesCount` | INTEGER | Required; defaults to `0` |
+| `newWatchlistMatchesCount` | INTEGER | Required; defaults to `0` |
+| `limitations` | TEXT[] | Required; defaults to empty array |
+| `errorMessage` | VARCHAR(1000) | Nullable |
+| `telegramNotified` | BOOLEAN | Required; defaults to `false` |
+| `telegramError` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+### `streaming_sync_source_logs` (`StreamingSyncSourceLog`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `runId` | UUID | Required foreign key to `streaming_sync_runs.id`; cascades on run deletion |
+| `sourceKey` | VARCHAR(80) | Required |
+| `sourceName` | VARCHAR(150) | Required |
+| `status` | `StreamingSourceStatus` | Required |
+| `httpStatus` | INTEGER | Nullable |
+| `itemsFetched` | INTEGER | Required; defaults to `0` |
+| `itemsMatched` | INTEGER | Required; defaults to `0` |
+| `durationMs` | INTEGER | Required; defaults to `0` |
+| `warningMessage` | VARCHAR(500) | Nullable |
+| `errorMessage` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+
+The table has a composite index on (`runId`, `sourceKey`).
+
+
 ## Enums
 
 | Enum | Values |
@@ -665,6 +833,11 @@ The table has a composite index on (`runId`, `sourceKey`).
 | `CorporateEventRunStatus` | `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` |
 | `CorporateEventAiStatus` | `OK`, `PARTIAL`, `FAILED`, `SKIPPED` |
 | `CorporateEventSourceStatus` | `OK`, `WARNING`, `ERROR` |
+| `StreamingPlatform` | `HBO_MAX`, `GLOBOPLAY` |
+| `StreamingMediaType` | `MOVIE`, `SERIES`, `NOVELA` |
+| `StreamingSyncTrigger` | `SCHEDULED`, `MANUAL_UI`, `TELEGRAM` |
+| `StreamingSyncStatus` | `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` |
+| `StreamingSourceStatus` | `OK`, `WARNING`, `BLOCKED`, `ERROR` |
 
 ## Updating this reference
 

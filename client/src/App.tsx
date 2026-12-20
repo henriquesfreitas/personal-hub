@@ -10,6 +10,7 @@ import { BudgetsPage } from './pages/BudgetsPage';
 import { NewsPage } from './pages/NewsPage';
 import { ConcursosPage } from './pages/ConcursosPage';
 import { PromotionsPage } from './pages/PromotionsPage';
+import { StreamingPage } from './pages/StreamingPage';
 import { ThemeProvider, useTheme } from './contexts/theme-context';
 
 // QueryClient is created outside the component so it isn't re-created on re-renders
@@ -34,6 +35,7 @@ function AppContent(): React.JSX.Element {
   const isNewsPage = window.location.pathname === '/news';
   const isConcursosPage = window.location.pathname === '/concursos';
   const isPromotionsPage = window.location.pathname === '/promotions';
+  const isStreamingPage = window.location.pathname === '/streaming';
 
   if (isNewsPage) {
     return <NewsPage />;
@@ -57,6 +59,10 @@ function AppContent(): React.JSX.Element {
 
   if (isPromotionsPage) {
     return <PromotionsPage />;
+  }
+
+  if (isStreamingPage) {
+    return <StreamingPage />;
   }
 
   return <HomePage />;

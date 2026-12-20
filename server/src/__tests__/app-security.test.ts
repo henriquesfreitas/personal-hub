@@ -77,6 +77,7 @@ describe('application security responses', () => {
       '/api/bills',
       '/api/budgets',
       '/api/news',
+      '/api/streaming/titles',
     ];
 
     for (const path of protectedPaths) {
@@ -95,9 +96,9 @@ describe('application security responses', () => {
       expect(res.status, `Expected 403 for BUDGET-only user on ${path}`).toBe(403);
     }
 
-    // User with only INVESTMENTS cannot access bills, budgets, or admin news
+    // User with only INVESTMENTS cannot access bills, budgets, or admin news/streaming
     mockSessionPermissions(['INVESTMENTS']);
-    for (const path of ['/api/bills', '/api/budgets', '/api/news']) {
+    for (const path of ['/api/bills', '/api/budgets', '/api/news', '/api/streaming/titles']) {
       const res = await request(app).get(path).set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`);
       expect(res.status, `Expected 403 for INVESTMENTS-only user on ${path}`).toBe(403);
     }
