@@ -8,26 +8,26 @@ This procedure targets a fresh Ubuntu 24.04 VPS and the current production layou
 
 ### 1. Create and secure the VPS
 
-Create an Ubuntu 24.04 instance and allow inbound TCP ports 22, 80, and 443 in the cloud firewall/security list. Do not expose PostgreSQL or the application ports 5432 and 3000. Point the domain's DNS A record to the VPS public IP before requesting a certificate.
+Create an Ubuntu 24.04 (or Debian-based) instance (`x86_64` or `arm64` — all production Docker images are multi-arch) and allow inbound TCP ports 22, 80, and 443 in the cloud firewall/security list (on Oracle Cloud, open them in the VCN Security List). Do not expose PostgreSQL or the application ports 5432 and 3000. Point the domain's DNS A record (e.g. DuckDNS) to the VPS public IP before requesting a Let's Encrypt certificate.
 
-Connect as the `ubuntu` account, install Git, clone the repository to `/home/ubuntu/finance-manager`, and run the host setup once:
+Connect as your non-root sudo account (for example `ubuntu`), install Git, clone the repository, and run the host setup once:
 
 ```bash
 sudo apt update
 sudo apt install -y git
-git clone <repo-url> /home/ubuntu/finance-manager
-cd /home/ubuntu/finance-manager
+git clone <repo-url> ~/finance-manager
+cd ~/finance-manager
 sudo bash scripts/setup-vps.sh
 ```
 
-`setup-vps.sh` enables UFW, Fail2ban, automatic security updates, Docker, and 2 GB of swap. It also disables SSH password and root login. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so the `ubuntu` account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment.
+`setup-vps.sh` sets the host timezone to UTC, installs Docker, Docker Compose, `rclone`, `cron`, `python3`, UFW, Fail2ban (`systemd` backend), automatic security updates, 2 GB of swap, journald size limits (`500M`), and weekly `logrotate` for project cron logs. It also disables SSH password and root login when the target user already has an `authorized_keys` file. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so your account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment.
 
 ### 2. Configure secrets and external services
 
-Create the production environment file and restrict its permissions:
+Create the production environment file and restrict its permissions (or copy `.env` securely from an existing VPS):
 
 ```bash
-cd /home/ubuntu/finance-manager
+cd ~/finance-manager
 cp .env.production.example .env
 chmod 600 .env
 nano .env
@@ -37,10 +37,9 @@ Set the domain, PostgreSQL credentials, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and 
 
 For notifications and production commands, set `BACKUP_NOTIFY_EMAIL`, `BACKUP_FROM_EMAIL`, and `RESEND_API_KEY` from Resend, then set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `TELEGRAM_ALLOWED_USER_ID`. The allowed user ID is the numeric Telegram account ID permitted to run deployment commands. Keep all secrets out of GitHub.
 
-Install rclone and configure a remote named `r2` with the Cloudflare R2 credentials. The backup script writes to the `general` bucket, so confirm access before deployment:
+`setup-vps.sh` already installs `rclone`. Configure a remote named `r2` with the Cloudflare R2 credentials (or copy `~/.config/rclone/rclone.conf` from your secure backup). By default the backup and restore scripts use `R2_REMOTE=r2:general`, so confirm access before deployment:
 
 ```bash
-curl https://rclone.org/install.sh | sudo bash
 rclone config
 rclone listremotes
 rclone lsd r2:general
@@ -48,18 +47,44 @@ rclone lsd r2:general
 
 The rclone credentials live in `~/.config/rclone/rclone.conf`, outside the repository. Keep that file private and restore it from a secure source when replacing a VPS.
 
-### 3. Deploy the application
+### 3. Deploy, restore, enable HTTPS, and configure host automation
+
+For the fastest guided path on a fresh or replacement VPS, run:
+
+```bash
+cd ~/finance-manager
+bash scripts/bootstrap-vps.sh
+```
+
+`bootstrap-vps.sh` walks through verifying `.env` and `rclone`, deploying containers (`--fresh` seed or `--migrate` latest R2 restore), setting up SSL (Let's Encrypt, self-signed, or deferred), optionally installing cron schedules and the Telegram bot (`--skip-cutover` defers them until you stop an old VPS), and running `scripts/verify-prod.sh`.
+
+If you prefer running each step manually:
+
+#### 3a. Deploy the application
 
 Build and start the production Compose services, apply database migrations, seed the admin and Amanda users plus treasury products, and install the app's cron schedules:
 
 ```bash
-cd /home/ubuntu/finance-manager
+cd ~/finance-manager
 bash scripts/deploy.sh
 ```
 
-The first seed uses the credentials in `.env`. Subsequent deployments also run the seed; keep the configured admin credentials current because the admin password is updated from `.env` each time. Amanda's password is updated on later seeds while `AMANDA_PASSWORD` remains set; if it is unset after her first seed, her existing password is preserved.
+Useful flags: `--no-cache` (rebuild Docker layers from scratch), `--skip-seed` (when immediately restoring an R2 backup), and `--skip-cron` (when staging a replacement VPS before cutover). `deploy.sh` forwards `AMANDA_PASSWORD` to `prisma/seed.ts` when set in `.env` without exposing it to the long-running `server` container.
 
-### 4. Enable HTTPS
+#### 3b. Restore an existing database from R2 (optional)
+
+When moving to a new VPS, restore your latest backup from Cloudflare R2:
+
+```bash
+bash scripts/restore-db.sh --list
+bash scripts/restore-db.sh --latest
+# Or restore a specific remote object or local .sql.gz file:
+# bash scripts/restore-db.sh --file finance_YYYYMMDD_HHMMSS.sql.gz
+```
+
+`restore-db.sh` validates the gzip archive, stops `server`, resets the `public` schema, restores the dump with `ON_ERROR_STOP=1`, runs `npx prisma migrate deploy`, restarts `server`, and prints a row-count summary.
+
+#### 4. Enable HTTPS
 
 With DNS resolving to the VPS and ports 80 and 443 open, run:
 
@@ -67,46 +92,75 @@ With DNS resolving to the VPS and ports 80 and 443 open, run:
 bash scripts/setup-ssl.sh
 ```
 
-The script requests a Let's Encrypt certificate, writes the HTTPS Nginx config, validates it, and reloads Nginx without stopping PostgreSQL. `setup-ssl.sh` uses `CERTBOT_EMAIL` from `.env`, or prompts if it is blank. It also installs Certbot's webroot mount in Nginx. For an IP-only deployment without a domain, use `scripts/setup-ssl-selfsigned.sh` instead; browsers will show a certificate warning.
+The script reloads Nginx with a temporary ACME webroot config, requests a Let's Encrypt certificate, writes the HTTPS Nginx config, validates it, and reloads Nginx without stopping PostgreSQL (and restores the previous Nginx config automatically if Certbot fails). `setup-ssl.sh` uses `CERTBOT_EMAIL` from `.env`, or prompts if it is blank. For an IP-only deployment without a domain, set `DOMAIN` to the VPS IP and use `scripts/setup-ssl-selfsigned.sh` instead; browsers will show a certificate warning.
 
-### 5. Install production host configuration
+#### 5. Install production host configuration
 
-Run this as `ubuntu` after deploy and SSL setup:
+Run this as your non-root user after deploy and SSL setup:
 
 ```bash
 bash scripts/setup-prod-config.sh
 ```
 
-It verifies that the `r2` remote can access `r2:general`, installs or updates the project cron entries, and installs the restricted systemd Telegram update service. Telegram long polling must be available; the installer stops with an error if the bot has a webhook configured, so remove or migrate that webhook deliberately first.
+It verifies that the configured `R2_REMOTE` (default `r2:general`) is accessible, installs or updates the project cron entries, and installs the restricted systemd Telegram update service. Optional flags `--skip-cron`, `--skip-telegram`, and `--skip-r2-check` allow staged cutovers. Telegram long polling must be available; the installer stops with an error if the bot has a webhook configured, so remove or migrate that webhook deliberately first.
 
-On an existing VPS, pull this version of the repository and run the command once to replace the old project cron rows and add certificate renewal. It keeps unrelated crontab entries. If certificate renewal has stopped, update Nginx from the current Compose configuration with `docker compose --env-file .env -f docker-compose.prod.yml up -d nginx`, then run `bash scripts/install-prod-test-schedule.sh` and `bash scripts/renew-ssl.sh`. This refreshes Nginx's Certbot webroot mount, repairs the cron entry, and attempts renewal immediately.
+On an existing VPS, pull this version of the repository and run the command once to refresh the project cron rows and certificate renewal. It keeps unrelated crontab entries. If certificate renewal has stopped, update Nginx from the current Compose configuration with `docker compose --env-file .env -f docker-compose.prod.yml up -d nginx`, then run `bash scripts/install-prod-test-schedule.sh` and `bash scripts/renew-ssl.sh`.
 
 The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-job `CRON_TZ` settings. The installer therefore uses UTC schedule times for jobs intended to run on `America/Sao_Paulo` time (UTC-3), and requires the host timezone to remain UTC. The managed entries are safe to reinstall:
 
 | Job | Schedule |
 |---|---|
-| Database backup | Every 6 hours (host timezone, UTC on the current VPS) |
+| Database backup | Every 6 hours (host timezone, UTC) |
 | Price target alerts | 14:00 UTC Monday and Thursday (11:00 São Paulo time) |
 | IT Concursos search | 12:00 UTC Monday through Friday (09:00 São Paulo time) |
 | Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
 | Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
 | Streaming catalog & IMDb watchlist sync | 12:45 UTC daily (09:45 São Paulo time) |
 | Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
+| Weekly Docker image & build-cache cleanup | 05:00 UTC Sunday (02:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
-The installer preserves unrelated crontab entries and writes job logs in the project directory. `deploy.sh` also reapplies the cron schedule entries, so they remain present after a full deployment.
+The installer preserves unrelated crontab entries and writes job logs in the project directory. `deploy.sh` also reapplies the cron schedule entries unless `--skip-cron` is passed.
 
 ### 6. Verify the installation
 
+Run the automated verification script (use `--pre-ssl`, `--skip-r2`, `--skip-cron`, or `--skip-telegram` if staging before cutover):
+
 ```bash
-docker compose -f docker-compose.prod.yml ps
+bash scripts/verify-prod.sh
+```
+
+You can also inspect services and logs directly:
+
+```bash
+docker compose --env-file .env -f docker-compose.prod.yml ps
 curl -fsS https://YOUR_DOMAIN/health
 crontab -l
 sudo systemctl status finance-manager-telegram-update-bot
 sudo journalctl -u finance-manager-telegram-update-bot -n 50 --no-pager
 ```
 
-The PostgreSQL data is stored in the Docker volume `postgres_data`; replacing the VPS does not restore it. Restore the database from an R2 backup separately before pointing users to the new instance. Preserve or securely reprovision `.env`, the rclone config, `certbot/conf`, and any self-signed files under `nginx/ssl`. The production Nginx config may also contain host-specific edits, so compare it before replacing it during recovery.
+### Migrating from an existing VPS (zero-conflict cutover)
+
+Running two VPS instances simultaneously with the same `TELEGRAM_BOT_TOKEN` causes Telegram `409 Conflict` polling errors and duplicate cron alerts/backups. Use this cutover sequence when replacing a live VPS:
+
+1. **Prepare the new VPS (VPS B)**: run `sudo bash scripts/setup-vps.sh`, log out and back in, copy `.env` and `~/.config/rclone/rclone.conf` securely (`chmod 600`), and stage the containers without activating cron or Telegram yet:
+   ```bash
+   bash scripts/bootstrap-vps.sh --migrate --ssl skip --skip-cutover
+   ```
+2. **Freeze the old VPS (VPS A)**: stop the Telegram update bot, pause cron jobs (`crontab -l > ~/crontab.bak && crontab -r`), and take one final guaranteed backup:
+   ```bash
+   sudo systemctl stop finance-manager-telegram-update-bot
+   bash scripts/backup-db.sh --force
+   ```
+3. **Cut over to VPS B**: restore the final backup, point DNS (e.g. DuckDNS) to VPS B's IP, issue SSL, activate cron + Telegram, and verify:
+   ```bash
+   bash scripts/restore-db.sh --latest --yes
+   bash scripts/setup-ssl.sh
+   bash scripts/setup-prod-config.sh
+   bash scripts/verify-prod.sh
+   ```
+4. **Verify live access** in the browser, then decommission VPS A.
 
 ### Production configuration inventory
 
@@ -155,6 +209,7 @@ Get credentials from the Cloudflare dashboard → R2 → Manage R2 API tokens.
 Add these to the production `.env` (see `.env.production.example`):
 
 ```bash
+R2_REMOTE=r2:general                      # optional; rclone remote:bucket for backup-db.sh / restore-db.sh
 BACKUP_NOTIFY_EMAIL=you@gmail.com
 BACKUP_FROM_EMAIL=backup@yourdomain.com   # verified sender in Resend
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx    # send-only key from resend.com
@@ -163,9 +218,12 @@ TELEGRAM_CHAT_ID=                         # optional; both Telegram values are r
 TELEGRAM_ALLOWED_USER_ID=                 # numeric Telegram account ID allowed to run production updates
 AUTO_DEPLOY_ENABLED=true                  # optional; polls origin/master in the Telegram bot service (default: true)
 AUTO_DEPLOY_POLL_SECONDS=60               # optional; seconds between git fetches, minimum 10 (default: 60)
-GEMINI_API_KEY=                           # optional; enables Gemini AI verification for IT concursos
-GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model for concurso verification
+GEMINI_API_KEY=                           # optional; enables Gemini AI verification (concursos, coupons, corporate events)
+GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model
 GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite # fallback model used only when daily quota (PerDay) is reached
+SERPAPI_API_KEY=                          # optional; Promotions external price fallback
+SCRAPER_API_KEY=                          # optional; Promotions price/coupon fallback
+PROMO_FETCH_MODE=direct-first             # optional; Promotions fetch strategy (default: direct-first)
 ```
 
 ### Cron job

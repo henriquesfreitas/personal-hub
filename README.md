@@ -22,11 +22,62 @@ A personal finance and productivity web application built with React, Express, T
 | Data Fetching | TanStack Query v5 |
 | Forms | React Hook Form + Zod |
 | Backend | Express 5 + TypeScript |
-| ORM | Prisma 6 |
+| ORM | Prisma 7 |
 | Database | PostgreSQL 16 (Docker) |
 | Market Data | yahoo-finance2 (no API key required) |
 | Unit Testing | Vitest |
 | E2E Testing | Playwright |
+
+## Installation & Setup
+
+Keep local and production environment files separate: `server/.env` for local development and the project root `.env` on the VPS.
+
+### Local development
+
+Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop/) and Node.js `24.22.1` (pinned in `.nvmrc`; `>= 22.23.4` supported).
+
+```bash
+git clone <repo-url>
+cd finance-manager
+
+# Install dependencies
+npm --prefix server install
+npm --prefix client install
+
+# Configure local environment and start PostgreSQL
+cp .env.example server/.env
+docker compose -f docker-compose.dev.yml up -d
+
+# Apply migrations and generate Prisma client
+npm --prefix server run db:migrate:prod
+npm --prefix server run db:generate
+
+# Start API (http://localhost:3000) and client (http://localhost:5173)
+npm run dev
+```
+
+See [Local Development Setup](docs/LOCAL_SETUP.md) for Windows (`cmd`) notes and optional environment variables.
+
+### Production VPS (Ubuntu / Debian, `x86_64` or `arm64`)
+
+```bash
+# 1. On a fresh VPS (with ports 22, 80, 443 open), clone and harden the host once:
+sudo apt update && sudo apt install -y git
+git clone <repo-url> ~/finance-manager
+cd ~/finance-manager
+sudo bash scripts/setup-vps.sh
+
+# 2. Log out and back in so Docker group access takes effect, then configure secrets:
+cd ~/finance-manager
+cp .env.production.example .env && chmod 600 .env
+nano .env
+rclone config   # configure the 'r2' remote for Cloudflare R2 backups/restores
+
+# 3. Run the guided bootstrap (fresh install OR R2 migration, SSL, cron, Telegram bot, verify):
+bash scripts/bootstrap-vps.sh
+```
+
+See [Production VPS Setup](docs/PRODUCTION_VPS_SETUP.md) for the manual step-by-step commands, database restore (`scripts/restore-db.sh`), verification (`scripts/verify-prod.sh`), scheduled jobs, Telegram auto-deploy bot, and the zero-conflict VPS-to-VPS cutover procedure.
 
 ## Documentation
 
@@ -36,7 +87,7 @@ A personal finance and productivity web application built with React, Express, T
 - **Data model**: [Database Schema Overview](docs/DATABASE_SCHEMA.md) and [`server/prisma/schema.prisma`](server/prisma/schema.prisma)
 - **AI contributor guide & workflow**: [AGENTS.md](AGENTS.md) and [FEATURE_WORKFLOW.md](FEATURE_WORKFLOW.md)
 
-Keep local and production environment files separate: `server/.env` for local development and the project root `.env` on the VPS. For routes and UI screens, inspect `server/src/routes/` and `client/src/pages/` directly.
+For routes and UI screens, inspect `server/src/routes/` and `client/src/pages/` directly.
 
 ## Available Scripts
 

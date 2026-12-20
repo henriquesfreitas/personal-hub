@@ -17,9 +17,10 @@ oracle[Cc]loud.txt
 dist/
 build/
 
-# IDE
+# IDE & agent tooling
 .vscode/
 .idea/
+.opencode/
 
 # OS
 .DS_Store

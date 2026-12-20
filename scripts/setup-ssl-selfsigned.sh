@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -12,28 +12,32 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$PROJECT_DIR"
 
-# Load env
-if [ ! -f .env ]; then
-  echo "ERROR: .env file not found."
+if [[ ! -f .env ]]; then
+  echo "ERROR: .env file not found." >&2
   exit 1
 fi
 
 set -a
+# shellcheck disable=SC1091
 source .env
 set +a
 
-IP="${DOMAIN:-198.51.100.10}"
+IP="${DOMAIN:-}"
+if [[ -z "$IP" ]]; then
+  echo "ERROR: DOMAIN not set in .env. Set DOMAIN to your VPS public IP before running self-signed SSL setup." >&2
+  exit 1
+fi
+
+COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 
 echo ""
 echo "══════════════════════════════════════════════════════════════"
 echo "  Self-Signed SSL Setup for IP: $IP"
 echo "══════════════════════════════════════════════════════════════"
 
-# Create SSL directory
 SSL_DIR="$PROJECT_DIR/nginx/ssl"
 mkdir -p "$SSL_DIR"
 
-# Generate self-signed certificate (valid 10 years)
 echo "→ Generating self-signed certificate..."
 openssl req -x509 -nodes -days 3650 \
   -newkey rsa:2048 \
@@ -45,15 +49,14 @@ openssl req -x509 -nodes -days 3650 \
 chmod 600 "$SSL_DIR/privkey.pem"
 
 echo "→ Writing nginx HTTPS config..."
-
-cat > nginx/conf.d/default.conf << EOF
+cat > nginx/conf.d/default.conf <<'NGINXEOF'
 # Redirect HTTP to HTTPS
 server {
     listen 80;
     server_name _;
 
     location / {
-        return 301 https://\$host\$request_uri;
+        return 301 https://$host$request_uri;
     }
 }
 
@@ -83,58 +86,58 @@ server {
     # API proxy — rate limited
     location /api/auth/login {
         limit_req zone=login burst=3 nodelay;
-        set \$backend_server server:3000;
-        proxy_pass http://\$backend_server;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        set $backend_server server:3000;
+        proxy_pass http://$backend_server;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location /api/ {
         limit_req zone=api burst=50 nodelay;
-        set \$backend_server server:3000;
-        proxy_pass http://\$backend_server;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_read_timeout 30s;
+        set $backend_server server:3000;
+        proxy_pass http://$backend_server;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
     }
 
     # Health check (no rate limit)
     location /health {
-        set \$backend_server server:3000;
-        proxy_pass http://\$backend_server;
-        proxy_set_header Host \$host;
+        set $backend_server server:3000;
+        proxy_pass http://$backend_server;
+        proxy_set_header Host $host;
     }
 
     # RSS feed endpoints (/news/feed and /news/feed/:source) — scoped so the
     # client SPA's /news page (location /) still reaches the client container.
     location ~ ^/news/feed(/|$) {
-        set \$backend_server server:3000;
-        proxy_pass http://\$backend_server;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        set $backend_server server:3000;
+        proxy_pass http://$backend_server;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     # Static frontend
     location / {
-        set \$backend_client client:80;
-        proxy_pass http://\$backend_client;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        set $backend_client client:80;
+        proxy_pass http://$backend_client;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
-EOF
+NGINXEOF
 
-docker compose -f docker-compose.prod.yml up -d nginx
-docker compose -f docker-compose.prod.yml exec -T nginx nginx -t
-docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
+"${COMPOSE[@]}" up -d --no-deps nginx
+"${COMPOSE[@]}" exec -T nginx nginx -t
+"${COMPOSE[@]}" exec -T nginx nginx -s reload
 
 echo ""
 echo "══════════════════════════════════════════════════════════════"

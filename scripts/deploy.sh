@@ -1,13 +1,61 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Finance Manager — Production Deployment Script
-# Run this on your VPS after git pull
+# Builds and starts containers, runs migrations, seeds users/catalog, and
+# installs managed cron schedules.
+#
+# Options:
+#   --no-cache   Pass --no-cache to docker compose build
+#   --skip-seed  Skip prisma/seed.ts (useful right before restore-db.sh)
+#   --skip-cron  Skip installing cron schedules (useful when staging a new VPS)
 # ══════════════════════════════════════════════════════════════════════════════
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+
+NO_CACHE=0
+SKIP_SEED=0
+SKIP_CRON=0
+
+usage() {
+  cat <<'USAGE'
+Usage: bash scripts/deploy.sh [--no-cache] [--skip-seed] [--skip-cron]
+
+Options:
+  --no-cache   Rebuild Docker images without layer cache.
+  --skip-seed  Skip seeding admin/Amanda/treasury products (e.g. when restoring a backup).
+  --skip-cron  Skip installing managed cron schedules (e.g. before VPS cutover).
+  -h, --help   Show this help message.
+USAGE
+}
+
+while (($# > 0)); do
+  case "$1" in
+    --no-cache)
+      NO_CACHE=1
+      shift
+      ;;
+    --skip-seed)
+      SKIP_SEED=1
+      shift
+      ;;
+    --skip-cron)
+      SKIP_CRON=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
 
 cd "$PROJECT_DIR"
 
@@ -15,46 +63,77 @@ echo "════════════════════════�
 echo "  Finance Manager — Deploy"
 echo "══════════════════════════════════════════════════════════════"
 
-# Check .env exists
-if [ ! -f .env ]; then
-  echo "ERROR: .env file not found. Copy .env.production.example to .env and fill in values."
+if [[ ! -f .env ]]; then
+  echo "ERROR: .env file not found. Copy .env.production.example to .env and fill in values." >&2
   exit 1
 fi
 
-# Source env to get DOMAIN variable
 set -a
+# shellcheck disable=SC1091
 source .env
 set +a
 
-if [ -z "${DOMAIN:-}" ]; then
-  echo "ERROR: DOMAIN not set in .env"
+required_vars=(DOMAIN POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB ADMIN_USERNAME ADMIN_PASSWORD)
+missing_vars=()
+for var_name in "${required_vars[@]}"; do
+  if [[ -z "${!var_name:-}" ]]; then
+    missing_vars+=("$var_name")
+  fi
+done
+
+if ((${#missing_vars[@]} > 0)); then
+  printf 'ERROR: Missing required variable(s) in .env: %s\n' "${missing_vars[*]}" >&2
   exit 1
 fi
+
+COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 
 echo ""
 echo "→ Domain: $DOMAIN"
 echo "→ Building and starting containers..."
 echo ""
 
-# Build and deploy
-docker compose -f docker-compose.prod.yml build --no-cache
-docker compose -f docker-compose.prod.yml up -d
+if [[ "$NO_CACHE" -eq 1 ]]; then
+  "${COMPOSE[@]}" build --no-cache
+else
+  "${COMPOSE[@]}" build
+fi
 
-# Wait for postgres to be healthy
+"${COMPOSE[@]}" up -d --wait
+
 echo ""
-echo "→ Waiting for database..."
-sleep 5
+echo "→ Waiting for PostgreSQL readiness..."
+for attempt in $(seq 1 30); do
+  if "${COMPOSE[@]}" exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+    break
+  fi
+  if [[ "$attempt" -eq 30 ]]; then
+    echo "ERROR: PostgreSQL did not become ready in time." >&2
+    exit 1
+  fi
+  sleep 1
+done
 
-# Run migrations
 echo "→ Running database migrations..."
-docker compose -f docker-compose.prod.yml exec server npx prisma migrate deploy
+"${COMPOSE[@]}" exec -T server npx prisma migrate deploy
 
-# Seed admin user (idempotent — skips if exists)
-echo "→ Seeding admin user..."
-docker compose -f docker-compose.prod.yml exec server npx tsx prisma/seed.ts
+if [[ "$SKIP_SEED" -eq 0 ]]; then
+  echo "→ Seeding treasury products and users..."
+  seed_env_args=()
+  if [[ -n "${AMANDA_PASSWORD:-}" ]]; then
+    seed_env_args+=(-e AMANDA_PASSWORD)
+  fi
+  "${COMPOSE[@]}" exec -T "${seed_env_args[@]}" server npx tsx prisma/seed.ts
+else
+  echo "→ Skipping seed (--skip-seed)."
+fi
 
-echo "→ Installing production cron schedules..."
-bash "$SCRIPT_DIR/install-prod-test-schedule.sh"
+if [[ "$SKIP_CRON" -eq 0 ]]; then
+  echo "→ Installing production cron schedules..."
+  /bin/bash "$SCRIPT_DIR/install-prod-test-schedule.sh"
+else
+  echo "→ Skipping cron installation (--skip-cron)."
+fi
 
 echo ""
 echo "══════════════════════════════════════════════════════════════"

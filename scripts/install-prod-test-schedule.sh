@@ -11,7 +11,7 @@ SYSTEM_TIMEZONE="$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/
 case "$SYSTEM_TIMEZONE" in
   UTC|Etc/UTC) ;;
   *)
-    printf 'ERROR: Expected the VPS timezone to be UTC, but found %s. Set it to UTC before installing production schedules.\n' \
+    printf 'ERROR: Expected the VPS timezone to be UTC, but found %s. Run "sudo timedatectl set-timezone UTC" before installing production schedules.\n' \
       "$SYSTEM_TIMEZONE" >&2
     exit 1
     ;;
@@ -19,10 +19,11 @@ esac
 
 CURRENT_CRONTAB="$(crontab -l 2>/dev/null || true)"
 
-# Replace only this project's known jobs. This also migrates the older backup
-# and price-alert entries that were documented without managed markers.
+# Replace only this project's known jobs and managed header so repeated runs
+# stay clean and unrelated crontab entries are preserved.
 UPDATED_CRONTAB="$(printf '%s\n' "$CURRENT_CRONTAB" \
-  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|promotions|corporate-events|streaming|prod-tests|ssl-renewal)([[:space:]]|$)' \
+  | grep -vE '^# Finance Manager production schedules$' \
+  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|promotions|corporate-events|streaming|prod-tests|ssl-renewal|docker-prune)([[:space:]]|$)' \
   | grep -vE 'scripts/(backup-db|check-price-targets|check-concursos|check-promotions|check-corporate-events|check-streaming|test-prod|renew-ssl)\.sh' || true)"
 
 # The previous installer left this timezone directive immediately before its
@@ -31,14 +32,18 @@ if grep -qF '# finance-manager-prod-tests' <<<"$CURRENT_CRONTAB"; then
   UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | grep -v '^CRON_TZ=America/Sao_Paulo$' || true)"
 fi
 
+# Strip trailing blank lines so re-running does not accumulate empty lines.
+UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+
 {
-  printf '%s\n' "$UPDATED_CRONTAB"
-  printf '\n# Finance Manager production schedules\n'
-  # Keep backups on the host's UTC clock.
-  printf "0 */6 * * * cd '%s' && '%s/backup-db.sh' >> '%s/backup.log' 2>&1 # finance-manager-backup\n" \
+  if [[ -n "$UPDATED_CRONTAB" ]]; then
+    printf '%s\n\n' "$UPDATED_CRONTAB"
+  fi
+  printf '# Finance Manager production schedules\n'
+  # Keep backups on the host's UTC clock. Run through Bash for mode independence.
+  printf "0 */6 * * * cd '%s' && /bin/bash '%s/backup-db.sh' >> '%s/backup.log' 2>&1 # finance-manager-backup\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   # America/Sao_Paulo is UTC-3: 11:00 becomes 14:00 UTC.
-  # Run through Bash because the tracked script is not executable (mode 100644).
   printf "0 14 * * 1,4 cd '%s' && /bin/bash '%s/check-price-targets.sh' >> '%s/finance-target-alerts.log' 2>&1 # finance-manager-price-targets\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   # America/Sao_Paulo is UTC-3: 09:00 Mon-Fri becomes 12:00 UTC Mon-Fri.
@@ -53,19 +58,20 @@ fi
   # America/Sao_Paulo is UTC-3: 09:45 daily becomes 12:45 UTC daily (staggered after corporate events).
   printf "45 12 * * * cd '%s' && /bin/bash '%s/check-streaming.sh' >> '%s/finance-streaming.log' 2>&1 # finance-manager-streaming\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
-  # Run through Bash because the tracked script is not executable (mode 100644).
   # America/Sao_Paulo 03:00 becomes 06:00 UTC.
   printf "0 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
+  # Weekly cleanup of dangling images and old build cache (Sundays 05:00 UTC / 02:00 America/Sao_Paulo).
+  printf "0 5 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --filter 'until=168h' >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
+    "$PROJECT_DIR" "$PROJECT_DIR"
   if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
     # America/Sao_Paulo 04:00 becomes 07:00 UTC.
-    # Run through Bash because the tracked renewal script is not executable.
     printf "0 7 * * * cd '%s' && /bin/bash '%s/renew-ssl.sh' >> '%s/ssl-renewal.log' 2>&1 # finance-manager-ssl-renewal\n" \
       "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   fi
 } | crontab -
 
-echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), and production tests (06:00 UTC / 03:00 America/Sao_Paulo daily)."
+echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:00 UTC / 03:00 America/Sao_Paulo daily), and weekly Docker cleanup (05:00 Sun UTC / 02:00 America/Sao_Paulo)."
 if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "Installed daily Let's Encrypt renewal check at 07:00 UTC / 04:00 America/Sao_Paulo."
 fi

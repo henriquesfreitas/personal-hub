@@ -1,9 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Finance Manager — SSL Setup (Let's Encrypt via Certbot)
-# Run ONCE on initial deploy, AFTER DNS is pointing to the VPS IP.
+# Run AFTER DNS is pointing to the VPS IP and ports 80/443 are open.
 # ══════════════════════════════════════════════════════════════════════════════
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,39 +11,62 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$PROJECT_DIR"
 
-# Load env
-if [ ! -f .env ]; then
-  echo "ERROR: .env file not found."
+if [[ ! -f .env ]]; then
+  echo "ERROR: .env file not found." >&2
   exit 1
 fi
 
 set -a
+# shellcheck disable=SC1091
 source .env
 set +a
 
-if [ -z "${DOMAIN:-}" ]; then
-  echo "ERROR: DOMAIN not set in .env"
+if [[ -z "${DOMAIN:-}" ]]; then
+  echo "ERROR: DOMAIN not set in .env" >&2
   exit 1
 fi
 
 EMAIL="${CERTBOT_EMAIL:-}"
-if [ -z "$EMAIL" ]; then
-  read -p "Enter email for Let's Encrypt notifications: " EMAIL
+if [[ -z "$EMAIL" ]]; then
+  read -r -p "Enter email for Let's Encrypt notifications: " EMAIL
 fi
+
+if [[ -z "$EMAIL" ]]; then
+  echo "ERROR: A Let's Encrypt notification email is required." >&2
+  exit 1
+fi
+
+COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
+NGINX_CONF="nginx/conf.d/default.conf"
+BACKUP_CONF="$(mktemp)"
+CERT_APPLIED=0
+
+if [[ -f "$NGINX_CONF" ]]; then
+  cp "$NGINX_CONF" "$BACKUP_CONF"
+fi
+
+restore_nginx_on_failure() {
+  local exit_code=$?
+  if [[ "$CERT_APPLIED" -eq 0 && -s "$BACKUP_CONF" ]]; then
+    echo "⚠ SSL setup failed; restoring previous Nginx configuration..." >&2
+    cp "$BACKUP_CONF" "$NGINX_CONF"
+    "${COMPOSE[@]}" exec -T nginx nginx -s reload >/dev/null 2>&1 || true
+  fi
+  rm -f "$BACKUP_CONF"
+  exit "$exit_code"
+}
+trap restore_nginx_on_failure EXIT
 
 echo ""
 echo "══════════════════════════════════════════════════════════════"
 echo "  SSL Setup for: $DOMAIN"
 echo "══════════════════════════════════════════════════════════════"
 
-# Create certbot directories
 mkdir -p certbot/www certbot/conf
 
-# Step 1: Start nginx with HTTP-only config for ACME challenge
-echo "→ Starting nginx for ACME challenge..."
-
-# Create temporary HTTP-only nginx config
-cat > nginx/conf.d/default.conf << EOF
+# Step 1: Serve ACME webroot challenge over HTTP
+echo "→ Configuring Nginx for ACME challenge..."
+cat > "$NGINX_CONF" <<EOF
 server {
     listen 80;
     server_name $DOMAIN;
@@ -59,9 +82,11 @@ server {
 }
 EOF
 
-docker compose -f docker-compose.prod.yml up -d nginx
-
-sleep 3
+"${COMPOSE[@]}" up -d --no-deps nginx
+# Reload explicitly in case the Nginx container was already running with a prior config.
+"${COMPOSE[@]}" exec -T nginx nginx -t
+"${COMPOSE[@]}" exec -T nginx nginx -s reload
+sleep 2
 
 # Step 2: Request certificate
 echo "→ Requesting SSL certificate..."
@@ -74,11 +99,12 @@ docker run --rm \
   --email "$EMAIL" \
   --agree-tos \
   --no-eff-email \
+  --non-interactive \
   -d "$DOMAIN"
 
-# Step 3: Restore full HTTPS nginx config
-echo "→ Restoring HTTPS nginx config..."
-cat > nginx/conf.d/default.conf << 'NGINXEOF'
+# Step 3: Write full HTTPS Nginx config
+echo "→ Writing HTTPS Nginx config..."
+cat > "$NGINX_CONF" <<'NGINXEOF'
 resolver 127.0.0.11 valid=10s;
 
 # Redirect HTTP to HTTPS
@@ -105,8 +131,12 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/DOMAIN_PLACEHOLDER/privkey.pem;
 
     ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Strict-Transport-Security "max-age=63072000" always;
 
     location /api/auth/login {
@@ -127,6 +157,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
     }
 
     location /health {
@@ -157,18 +188,18 @@ server {
 }
 NGINXEOF
 
-# Replace placeholder with actual domain
-sed -i "s/DOMAIN_PLACEHOLDER/$DOMAIN/g" nginx/conf.d/default.conf
+sed -i "s/DOMAIN_PLACEHOLDER/$DOMAIN/g" "$NGINX_CONF"
 
-# Step 4: Reload Nginx without stopping the database or app containers
-echo "→ Restarting Nginx with HTTPS..."
-docker compose -f docker-compose.prod.yml up -d nginx
-docker compose -f docker-compose.prod.yml exec -T nginx nginx -t
-docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
+# Step 4: Validate and reload Nginx without stopping the database or app containers
+echo "→ Reloading Nginx with HTTPS..."
+"${COMPOSE[@]}" up -d --no-deps nginx
+"${COMPOSE[@]}" exec -T nginx nginx -t
+"${COMPOSE[@]}" exec -T nginx nginx -s reload
+CERT_APPLIED=1
 
 echo ""
 echo "══════════════════════════════════════════════════════════════"
 echo "  ✓ SSL setup complete!"
 echo "  → https://$DOMAIN"
-echo "  → Run bash scripts/setup-prod-config.sh to install the app schedules and daily renewal"
+echo "  → Run bash scripts/setup-prod-config.sh to install schedules, renewal, and Telegram bot"
 echo "══════════════════════════════════════════════════════════════"

@@ -27,10 +27,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BACKUP_DIR="$PROJECT_DIR/backups"
 RETENTION_DAYS=30
-R2_REMOTE="r2:general"
 LAST_BACKUP_MARKER="$BACKUP_DIR/.last_backup_ts"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 RUN_TIME=$(date '+%d/%m/%Y %H:%M')
+FORCE_BACKUP=0
+
+if [[ "${1:-}" == "--force" ]]; then
+  FORCE_BACKUP=1
+elif [[ -n "${1:-}" ]]; then
+  echo "Usage: bash scripts/backup-db.sh [--force]" >&2
+  exit 2
+fi
 
 cd "$PROJECT_DIR"
 
@@ -42,6 +49,9 @@ fi
 set -a
 source .env
 set +a
+
+R2_REMOTE="${R2_REMOTE:-r2:general}"
+COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 
 mkdir -p "$BACKUP_DIR"
 
@@ -57,12 +67,12 @@ fi
 
 # ── psql_query <sql> — runs SQL via stdin to avoid shell quote escaping issues ─
 psql_query() {
-  echo "$1" | docker compose -f docker-compose.prod.yml exec -T postgres \
+  echo "$1" | "${COMPOSE[@]}" exec -T postgres \
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A
 }
 
 psql_query_csv() {
-  echo "$1" | docker compose -f docker-compose.prod.yml exec -T postgres \
+  echo "$1" | "${COMPOSE[@]}" exec -T postgres \
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A -F '|'
 }
 
@@ -314,12 +324,14 @@ fi
 if [[ -f "$LAST_BACKUP_MARKER" ]]; then
   LAST_BACKUP_TS=$(cat "$LAST_BACKUP_MARKER")
 
-  if [[ "$LATEST_CHANGE" == "$LAST_BACKUP_TS" ]]; then
+  if [[ "$FORCE_BACKUP" -eq 1 ]]; then
+    echo "→ Forced backup requested (--force). Proceeding with backup."
+  elif [[ "$LATEST_CHANGE" == "$LAST_BACKUP_TS" ]]; then
     echo "→ No data changes since last backup (${LAST_BACKUP_TS}). Skipping."
     exit 0
+  else
+    echo "→ Data changed since ${LAST_BACKUP_TS}. Proceeding with backup."
   fi
-
-  echo "→ Data changed since ${LAST_BACKUP_TS}. Proceeding with backup."
 else
   echo "→ No previous backup marker found. Proceeding with first backup."
 fi
@@ -344,7 +356,7 @@ fi
 BACKUP_FILE="$BACKUP_DIR/finance_${TIMESTAMP}.sql.gz"
 echo "→ Dumping database to $BACKUP_FILE..."
 
-if ! docker compose -f docker-compose.prod.yml exec -T postgres \
+if ! "${COMPOSE[@]}" exec -T postgres \
     pg_dump -U "${POSTGRES_USER}" "${POSTGRES_DB}" | gzip > "$BACKUP_FILE"; then
   send_failure_email "pg_dump failed. Check that the postgres container is running."
   exit 1
