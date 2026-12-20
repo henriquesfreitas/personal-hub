@@ -90,6 +90,7 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | IT Concursos search | 12:00 UTC Monday through Friday (09:00 São Paulo time) |
 | Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
 | Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
+| Streaming catalog & IMDb watchlist sync | 12:45 UTC daily (09:45 São Paulo time) |
 | Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -117,7 +118,7 @@ The script `scripts/backup-db.sh` runs a PostgreSQL dump and uploads it to Cloud
 
 ### How it works
 
-- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, and `corporate_event_check_source_logs`
+- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `promotion_coupon_matches`, `corporate_events`, `corporate_event_check_runs`, `corporate_event_check_source_logs`, `streaming_titles`, `streaming_config`, `streaming_sync_runs`, and `streaming_sync_source_logs`
 - Compares per-table fingerprints against the last successful backup marker, so inserts, updates, and deletions identify the affected tables
 - If nothing changed, exits silently — no dump, no email
 - On change: runs `pg_dump | gzip`, uploads via `rclone`, and sends a success summary to Telegram

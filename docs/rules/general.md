@@ -1,0 +1,42 @@
+# General Business Rules
+
+Cross-app domain rules and operational invariants that apply across multiple modules. Always read this file alongside the specific module rule file under `docs/rules/`. For AI contribution conventions, see [`AGENTS.md`](../../AGENTS.md). For the data model overview, see [`DATABASE_SCHEMA.md`](../DATABASE_SCHEMA.md) and [`server/prisma/schema.prisma`](../../server/prisma/schema.prisma).
+
+## Authentication & sessions
+
+- Admin sessions last at least **90 days**.
+- Every authenticated request slides both the database session expiry and the browser cookie back to the configured lifetime (minimum 90 days), so users only need to log in again after 90 days of inactivity.
+
+## Access permissions
+
+- A user may hold any combination of `AppPermission` values. Both the client UI and server enforce access; **the server is always authoritative**.
+- `INVESTMENTS`: grants access to Investments, Orders, Comments, Treasury products, and Corporate Events Monitor features.
+- `BILLS_CONTROL`: grants access to Bills Control.
+- `BUDGET`: grants access to the Budgets page and restricts users to their own budgets.
+- `ADMIN`: grants cross-user budget access, access to the News module (`/news` page, navigation entry, and `/api/news`), and access to the Streaming Catalog & IMDb Watchlist module (`/streaming` page, navigation entry, and `/api/streaming`). Granted only to the exact `admin_finance` username by seed and migration.
+- `CONCURSOS`: grants access to the Concursos page and `/api/concursos` endpoints. Granted initially only to the exact `admin_finance` username by seed and migration.
+- `PROMOTIONS`: grants access to the Promotions page and `/api/promotions` endpoints. Granted initially only to the exact `admin_finance` username by seed and migration.
+
+## Shared Gemini AI verification & quota policy
+
+Applies to modules using Gemini for candidate/event/coupon verification (Concursos, Promotions coupons, Corporate Events Monitor):
+
+- **Primary model**: `gemini-3.5-flash-lite`, with batched and paced requests.
+- **Per-minute (`PerMinute`) 429 limits**: wait (`RetryInfo.retryDelay` or fallback backoff, e.g. 65 s) and retry on the primary model without switching models.
+- **Daily (`PerDay`) quota exhaustion**: switch to `gemini-3.1-flash-lite` for the remainder of the run.
+- **Fallback on unavailability**: if `GEMINI_API_KEY` is unset or Gemini fails, affected unstructured items fall back to deterministic `KEYWORD_ONLY` filtering, and the run records `PARTIAL` or `FAILED` with explicit limitations.
+
+## Shared outbound fetch, SSRF & anti-bot policy
+
+Applies to modules that fetch external user-configured or third-party web pages (Promotions, Streaming IMDb Watchlist):
+
+- **SSRF protection**: only public HTTP/HTTPS hosts without embedded credentials are accepted, and every initial request and redirect hop must resolve exclusively to public IP addresses (module rules may further restrict scheme or hostnames).
+- **No anti-bot bypassing**: CAPTCHA, AWS WAF, and anti-bot challenge responses are never bypassed. They are recorded transparently as `BLOCKED`.
+
+## Shared scheduled notifications & delivery guarantees
+
+Applies to automated background alert jobs (Concursos, Promotions, Corporate Events Monitor, Streaming):
+
+- **Delivery channels**: alerts send to Telegram with Resend email fallback (and error reporting on unexpected failures).
+- **Persist markers only after delivery succeeds**: deduplication/notification timestamps and markers (`notifiedAt`, `notifiedOpenAt`, `notifiedUpcomingAt`, `lastAlertedPrice`, `watchlistAvailableNotifiedAt`) are saved **only after** delivery succeeds, so failed deliveries retry and successful ones are not re-sent.
+- **Silent clean runs**: scheduled runs with nothing new/unnotified to alert and no errors, blocks, or limitations do not send notifications.

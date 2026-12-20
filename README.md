@@ -1,6 +1,17 @@
-# Finance Investment Manager
+# Finance Manager
 
-A personal investment portfolio tracker for Brazilian and international stocks. CRUD operations with live market data from Yahoo Finance, calculated P&L fields, and color-coded profit/loss indicators.
+A personal finance and productivity web application built with React, Express, TypeScript, and PostgreSQL.
+
+## Modules
+
+- **Investments** — Brazilian stocks, FIIs, ETFs, Tesouro Direto, and private fixed income (`CDB`, `LCI`, `LCA`, `Debênture`), order history with weighted average price, live Yahoo Finance quotes, allocation projections, targets, and comments.
+- **Corporate Events Monitor** — Automated detection and atomic approval of splits, reverse splits, bonuses, ticker changes, and material filings across Yahoo Finance, B3, CVM, and Fundos.NET.
+- **Bills Control** — Shared monthly expense tracking and settlement calculation.
+- **Budgets** — User-owned budgets with signed monetary items and admin cross-user views.
+- **News Feed** — Filtered, rebranded RSS proxy for InfoMoney, Tecnoblog, and TudoCelular.
+- **IT Concursos** — Automated discovery, Gemini eligibility verification, and Telegram alerts for Brazilian IT public exams.
+- **Promotions** — Product price tracking, smart cooldown alerts, and Gemini-evaluated coupon matching.
+- **Streaming Catalog & IMDb Watchlist** — Subscription catalog tracking for HBO Max and Globoplay (BR) with IMDb Watchlist matching and CSV import.
 
 ## Tech Stack
 
@@ -17,16 +28,19 @@ A personal investment portfolio tracker for Brazilian and international stocks. 
 | Unit Testing | Vitest |
 | E2E Testing | Playwright |
 
-## Choose a setup guide
+## Documentation
 
-- **Develop locally**: follow [Local Development Setup](docs/LOCAL_SETUP.md) for prerequisites, dependency installation, local environment variables, PostgreSQL, migrations, and starting the app.
-- **Deploy to a fresh Ubuntu VPS**: follow [Production VPS Setup](docs/PRODUCTION_VPS_SETUP.md) for server hardening, production secrets, deployment, HTTPS, scheduled jobs, backups, and updates.
+- **Local setup**: [Local Development Setup](docs/LOCAL_SETUP.md) (`docker-compose.dev.yml`, `server/.env`)
+- **Production VPS setup**: [Production VPS Setup](docs/PRODUCTION_VPS_SETUP.md) (`docker-compose.prod.yml`, root `.env`)
+- **Business rules**: [General Rules](docs/rules/general.md) and per-module rules under `docs/rules/` (see the module map in [AGENTS.md](AGENTS.md))
+- **Data model**: [Database Schema Overview](docs/DATABASE_SCHEMA.md) and [`server/prisma/schema.prisma`](server/prisma/schema.prisma)
+- **AI contributor guide & workflow**: [AGENTS.md](AGENTS.md) and [FEATURE_WORKFLOW.md](FEATURE_WORKFLOW.md)
 
-The local guide uses `docker-compose.dev.yml`; production uses `docker-compose.prod.yml`. Keep their environment files separate: `server/.env` for local development and the project root `.env` on the VPS.
+Keep local and production environment files separate: `server/.env` for local development and the project root `.env` on the VPS. For routes and UI screens, inspect `server/src/routes/` and `client/src/pages/` directly.
 
 ## Available Scripts
 
-From the project root, `npm test` runs the client and server unit test suites. The server authentication integration test uses PostgreSQL and is kept separate; start the development database with `docker compose -f docker-compose.dev.yml up -d`, then run `npm run test:integration` when you want to include it.
+From the project root, `npm test` runs the client and server unit test suites, and `npm run dev` starts both API and client dev servers together. The server authentication integration test uses PostgreSQL and is kept separate; start the development database with `docker compose -f docker-compose.dev.yml up -d`, then run `npm run test:integration` when you want to include it.
 
 ### Server (`server/`)
 
@@ -57,112 +71,9 @@ From the project root, `npm test` runs the client and server unit test suites. T
 
 > **E2E tests require both the API server and Vite dev server to be running.**
 
-## Project Structure
-
-```
-finance-manager/
-├── client/                    # React + Vite frontend
-│   ├── src/
-│   │   ├── components/        # UI components (InvestmentTable, modals, dialogs)
-│   │   │   └── ui/            # shadcn/ui primitive components
-│   │   ├── hooks/             # TanStack Query custom hooks
-│   │   ├── lib/               # Pure utility functions (investment-calculator)
-│   │   ├── pages/             # Page components (HomePage)
-│   │   ├── services/          # API client (fetch wrappers)
-│   │   ├── types/             # TypeScript interfaces
-│   │   └── __tests__/         # Vitest unit tests
-│   └── e2e/                   # Playwright E2E tests
-├── server/
-│   ├── src/
-│   │   ├── lib/               # Prisma singleton, Yahoo Finance wrapper
-│   │   ├── routes/            # Express route handlers
-│   │   ├── services/          # Business logic (investment, Yahoo Finance)
-│   │   ├── types/             # TypeScript interfaces
-│   │   ├── validators/        # Zod validation schemas
-│   │   └── __tests__/         # Vitest unit tests
-│   └── prisma/
-│       ├── schema.prisma      # Data model
-│       └── migrations/        # Applied DB migrations
-├── docker-compose.dev.yml     # PostgreSQL service for local development
-├── docker-compose.prod.yml    # Full-stack production services
-└── .env.example               # Environment variable template
-```
-
-## API Summary
-
-Base URL: `http://localhost:3000`
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/health` | Health check |
-| `GET` | `/api/investments` | List all investments (enriched with live prices) |
-| `GET` | `/api/investments/:id` | Get single investment |
-| `POST` | `/api/investments` | Create investment |
-| `PUT` | `/api/investments/:id` | Update investment |
-| `DELETE` | `/api/investments/:id` | Delete investment |
-| `GET` | `/api/concursos` | List discovered IT concursos (`CONCURSOS` permission) |
-| `PATCH` | `/api/concursos/:id` | Update favorite, dismissed, notes, or status |
-| `GET` | `/api/concursos/runs` | List recent concurso search runs and per-site logs |
-| `POST` | `/api/concursos/runs` | Trigger a manual concurso search (`202 Accepted`) |
-| `GET` | `/api/promotions` | List tracked promotion watches (`PROMOTIONS` permission) |
-| `POST` | `/api/promotions` | Create a promotion watch and optionally run an initial check |
-| `PUT` | `/api/promotions/:id` | Update a promotion watch |
-| `POST` | `/api/promotions/:id/check` | Run an on-demand price check for one active watch |
-| `POST` | `/api/promotions/check-all` | Run on-demand price checks for all active watches |
-| `POST` | `/api/promotions/check-coupons` | Scrape Melhores Cartões & Pelando and match plausible coupons via Gemini |
-| `GET` | `/api/promotions/:id/history` | List price check history for a watch |
-| `POST` | `/api/promotions/:id/bought` | Mark a watch as bought (stops daily checks) |
-| `POST` | `/api/promotions/:id/archive` | Archive a watch (stops daily checks) |
-| `POST` | `/api/promotions/:id/restore` | Restore a bought or archived watch to active |
-| `DELETE` | `/api/promotions/:id` | Permanently delete a watch and its check history |
-| `PATCH` | `/api/investments/:id/corporate-event-monitoring` | Toggle watchlist corporate events monitoring on an active stock |
-| `GET` | `/api/corporate-events` | List corporate event alerts (`INVESTMENTS` permission) |
-| `POST` | `/api/corporate-events/check` | Trigger an on-demand corporate events check (`202 Accepted`) |
-| `GET` | `/api/corporate-events/runs` | List recent corporate event check runs and per-source logs |
-| `POST` | `/api/corporate-events/:id/approve` | Atomically apply approved order/target/ticker/comment adjustments |
-| `POST` | `/api/corporate-events/:id/dismiss` | Dismiss a pending corporate event alert |
-| `POST` | `/api/corporate-events/:id/reopen` | Reopen a dismissed corporate event alert back to pending |
-| `GET` | `/api/streaming/titles` | List streaming catalog & IMDb watchlist titles (`ADMIN` permission) |
-| `PATCH` | `/api/streaming/titles/:id` | Toggle viewed status and/or update personal notes |
-| `GET` / `PUT` | `/api/streaming/config` | View or update watchlist URL, auto-sync flag, and minimum IMDb rating |
-| `POST` | `/api/streaming/sync` | Trigger an asynchronous streaming catalog/watchlist sync (`202 Accepted`) |
-| `GET` | `/api/streaming/runs` | List recent streaming sync runs and per-source diagnostics |
-| `POST` | `/api/streaming/watchlist/import-csv` | Parse and import an IMDb Watchlist CSV export (up to 5 MB) |
-
-### Request body for POST/PUT
-
-```json
-{
-  "ticker": "ITUB3",
-  "quantity": 100,
-  "averagePrice": 28.35
-}
-```
-
-### Response shape (GET /api/investments)
-
-```json
-[
-  {
-    "id": "uuid",
-    "ticker": "ITUB3",
-    "quantity": "100",
-    "averagePrice": "28.35",
-    "createdAt": "2026-01-01T00:00:00.000Z",
-    "updatedAt": "2026-01-01T00:00:00.000Z",
-    "quote": {
-      "currentPrice": 29.50,
-      "dailyChangePercent": 1.23
-    }
-  }
-]
-```
-
-`quote` is `null` when Yahoo Finance is unavailable.
-
 ## Data Model
 
-See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, columns, relationships, indexes, and enums. It is maintained alongside Prisma schema and migration changes.
+See [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) for the entity-relationship overview and [`server/prisma/schema.prisma`](server/prisma/schema.prisma) for exact columns, types, indexes, and enums.
 
 ### Backup Change-Detection Inventory
 
@@ -172,6 +83,6 @@ See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, column
 
 **"Can't reach database server"** — Make sure Docker is running and `docker compose -f docker-compose.dev.yml up -d` was executed from the project root.
 
-**Yahoo Finance shows N/A** — The yahoo-finance2 package is unofficial and may be rate-limited or blocked. The app degrades gracefully: stored fields still display, calculated fields show N/A.
+**Yahoo Finance shows N/A** — The `yahoo-finance2` package is unofficial and may be rate-limited or blocked. The app degrades gracefully: stored fields still display, calculated fields show N/A.
 
-**Port already in use** — Change `PORT` in `server/.env` (default: 3000) or `VITE_API_BASE_URL` in `client/.env` (default: http://localhost:3000).
+**Port already in use** — Change `PORT` in `server/.env` (default: 3000) or `VITE_API_BASE_URL` in `client/.env` (default: `http://localhost:3000`).

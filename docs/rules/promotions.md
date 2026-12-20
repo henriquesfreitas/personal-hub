@@ -1,0 +1,46 @@
+# Promotions Rules
+
+Module rules for product price tracking, smart price-drop alerts, and coupon matching. Also see [`general.md`](general.md) (requires `PROMOTIONS` permission; shared Gemini quota/fallback, SSRF/anti-bot, and notification rules).
+
+## Watches & store detection
+
+- Tracks shared product watches (`PromotionWatch`) with:
+  - a direct public HTTP/HTTPS product URL (enforces SSRF validation from [`general.md`](general.md), up to **5 redirect hops**),
+  - auto-detected store (`AMAZON_BR`, `MAGALU`, or `OTHER`),
+  - optional extracted product identifier (Amazon ASIN or Magalu product code), and
+  - a positive 2-decimal BRL `targetPrice`.
+- Watch lifecycle statuses:
+  - Only `ACTIVE` watches are checked by scheduled daily runs or on-demand check endpoints.
+  - `BOUGHT` and `ARCHIVED` watches retain history without running checks and can be restored back to `ACTIVE`.
+
+## Price fetching & check history
+
+- Uses a hybrid pluggable fetcher: direct HTTP fetch with store-specific HTML / JSON-LD / `__NEXT_DATA__` parsers by default (`PROMO_FETCH_MODE=direct-first`), with optional fallback to SerpApi (Amazon BR ASINs via `SERPAPI_API_KEY`) and ScraperAPI (`SCRAPER_API_KEY`) when configured.
+- Follows the shared anti-bot rule in [`general.md`](general.md): CAPTCHA/anti-bot responses are reported as `BLOCKED` without bypassing challenges.
+- Each check records a `PromotionPriceCheck` row and updates `currentPrice`, `lowestPrice` / `lowestPriceAt`, `lastCheckedAt`, and `lastFetchStatus`.
+
+## Smart alert cooldown & scheduled notifications
+
+- Runs daily at **12:15 UTC (09:15 `America/Sao_Paulo`)** following the shared delivery rules in [`general.md`](general.md).
+- Triggers alerts whenever:
+  - an active watch check succeeds (`OK`) with `currentPrice <= targetPrice` (subject to cooldown below),
+  - newly discovered plausible coupons match an active watch,
+  - any active watch or coupon source check fails (`ERROR`) or is `BLOCKED`, or
+  - the job fails unexpectedly.
+- **Smart price cooldown**:
+  - `lastAlertedPrice` is persisted only after alert delivery succeeds.
+  - Subsequent checks suppress duplicate price alerts while `currentPrice >= lastAlertedPrice`, and re-alert if price drops strictly below `lastAlertedPrice`.
+  - `lastAlertedPrice` automatically clears (re-arming alerts) when price rebounds above `targetPrice`, or when the user edits `targetPrice`, edits `url`, or restores the watch.
+  - `ERROR`, `BLOCKED`, and `OUT_OF_STOCK` statuses preserve `lastAlertedPrice` and never trigger price alerts.
+
+## Coupon discovery & eligibility
+
+- Automated checkout coupon testing is **not** performed (store checkouts require authenticated accounts and anti-bot checks).
+- The daily promotions routine and `POST /api/promotions/check-coupons` scrape active coupons for the stores of active watches from:
+  - **Melhores Cartões** (`melhorescartoes.com.br/cupom-desconto.html`),
+  - **Pelando** (`pelando.com.br/cupons-de-descontos/<store>`), using direct HTTP with optional `SCRAPER_API_KEY` fallback (recording `BLOCKED` without bypassing challenges), and
+  - **Amazon BR product pages** (`STORE_PAGE`), extracting public on-page clip-on coupon badges during price checks.
+- External candidate coupons are pre-filtered by store and minimum spend, then evaluated per product using Gemini (follows the shared Gemini quota/fallback policy in [`general.md`](general.md)).
+- Matched coupons are persisted in `PromotionCouponMatch` with an `estimatedPrice` clearly marked as **unverified at checkout**.
+- `notifiedAt` is persisted only after alert delivery succeeds so the same coupon is not re-alerted daily.
+- Stale coupon matches are deactivated (`isActive = false`) only when their source fetch succeeds cleanly or their expiration timestamp passes.

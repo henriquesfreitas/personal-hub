@@ -2,10 +2,24 @@
 
 ## Before changing code
 
-- Read this file and the relevant sections of `PROJECT_RULES.md` before changing business behavior.
+- Read this file, [`docs/rules/general.md`](docs/rules/general.md), and **only** the relevant module rule file(s) from the map below before changing business behavior. Skip unrelated module rule files unless your change crosses modules.
 - Inspect the implementation and nearby tests before editing. Treat the code as the current behavior; if documentation disagrees, verify the intended behavior and update the stale documentation when appropriate.
 - Keep changes focused on the user's request. Follow existing patterns in the affected area instead of introducing a new architecture or abstraction without a concrete need.
 - Ask a question only when an ambiguity blocks a safe, correct implementation. Do not add approval gates to routine code changes.
+
+## Business rules map
+
+| Area / Module | Rule file | Notes |
+|---|---|---|
+| Cross-app (auth, sessions, permissions, shared Gemini/SSRF/notification policies) | [`docs/rules/general.md`](docs/rules/general.md) | Always read for any behavior change |
+| Investments, orders, positions, portfolio values, comments | [`docs/rules/investments.md`](docs/rules/investments.md) | Core portfolio invariants |
+| Corporate Events Monitor | [`docs/rules/corporate-events.md`](docs/rules/corporate-events.md) | Also read `investments.md` when touching approvals |
+| Bills Control | [`docs/rules/bills.md`](docs/rules/bills.md) | Shared monthly expenses & settlement |
+| Budgets | [`docs/rules/budgets.md`](docs/rules/budgets.md) | User-owned budgets & signed items |
+| News feed | [`docs/rules/news.md`](docs/rules/news.md) | RSS proxy, rebranding & source filters |
+| Concursos | [`docs/rules/concursos.md`](docs/rules/concursos.md) | IT public exams discovery & alerts |
+| Promotions | [`docs/rules/promotions.md`](docs/rules/promotions.md) | Price watches, cooldown alerts & coupons |
+| Streaming Catalog & IMDb Watchlist | [`docs/rules/streaming.md`](docs/rules/streaming.md) | HBO Max / Globoplay sync & watchlist |
 
 ## Project conventions
 
@@ -13,13 +27,27 @@
 - Keep responsibilities clear: client pages compose screens, hooks coordinate server state, API services handle HTTP, and components primarily render UI. Follow local patterns; form schemas may stay beside the form when that is how the feature is structured.
 - Validate untrusted input at the server boundary. Keep business rules enforced on the server even when the client also validates for usability.
 - Use `unknown` and narrow values instead of `any`. Add explicit types at public boundaries when they improve clarity; avoid annotations that only restate obvious inference.
-- Keep non-obvious business decisions and invariants documented in `PROJECT_RULES.md`. Add code comments when they explain why a choice exists, not merely what the next line does.
-- Keep local and VPS setup paths reproducible and in sync. When setup requirements or runtime configuration change, inspect and update the applicable local setup flow (`README.md`, `docker-compose.dev.yml`, and `scripts/dev.mjs`) and VPS setup/deploy scripts (such as `scripts/setup-vps.sh`, `scripts/setup-prod-config.sh`, `scripts/deploy.sh`, and the SSL installers). Preserve environment-specific settings and never put secrets in repository setup files.
-- When a database schema or migration changes tables, columns, relationships, indexes, or enums, update [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) in the same change.
-- When adding or changing a persistent data module, make sure `scripts/backup-db.sh` detects changes to its tables, including updates and deletions, and update the backup inventory in `README.md`. The backup dump covers the full database; the change detector must also cover the module so its data triggers a backup.
+- Add code comments when they explain why a choice exists, not merely what the next line does.
+- Keep local and VPS setup paths reproducible and in sync. When setup requirements or runtime configuration change, inspect and update the applicable local setup flow (`README.md`, `docs/LOCAL_SETUP.md`, `docker-compose.dev.yml`, and `scripts/dev.mjs`) and VPS setup/deploy scripts (`docs/PRODUCTION_VPS_SETUP.md`, `scripts/setup-vps.sh`, `scripts/setup-prod-config.sh`, `scripts/deploy.sh`, `scripts/install-prod-test-schedule.sh`, and the SSL installers). Preserve environment-specific settings and never put secrets in repository setup files.
 - Preserve the existing English and Portuguese UI support when changing user-facing copy.
 - Do not hand-edit generated shadcn primitives under `client/src/components/ui/`; update them through the project's shadcn tooling when needed.
 - Preserve security boundaries: do not expose secrets, password hashes, or session tokens in client responses or logs. When changing routes, preserve authentication and permission checks.
+
+## Documentation maintenance (existing & new modules)
+
+Keep markdown documentation accurate and modular in the same change as code edits:
+
+- **Changing an existing module**:
+  - Update the module's file in `docs/rules/<module>.md` whenever business behavior, invariants, schedules, fallback rules, or UI defaults change.
+  - Update [`docs/rules/general.md`](docs/rules/general.md) whenever cross-app rules change (permissions, auth/session behavior, shared Gemini quota/fallback, SSRF/anti-bot policy, or shared notification rules). Do not duplicate those shared rules inside individual module files—reference `general.md` instead.
+  - Update [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) when adding/removing Prisma models, changing relationships, or changing non-obvious schema conventions (`server/prisma/schema.prisma` remains the source of truth for columns, types, indexes, and enums).
+- **Creating a new module**:
+  1. Create a dedicated rule file at `docs/rules/<module>.md` using concise subsections and bullets (domain invariants only; link to `general.md` for shared policies instead of repeating them).
+  2. Add the new module to the **Business rules map** in `AGENTS.md` and the **Modules** list in [`README.md`](README.md).
+  3. If the module adds a new `AppPermission` or cross-app behavior, document it in [`docs/rules/general.md`](docs/rules/general.md).
+  4. If the module adds Prisma models, update [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) (ER diagram and module table summary).
+  5. If the module stores persistent data, add its tables to `scripts/backup-db.sh` so inserts, updates, and deletions trigger a backup, and update the backup table inventory in [`README.md`](README.md) and [`docs/PRODUCTION_VPS_SETUP.md`](docs/PRODUCTION_VPS_SETUP.md).
+  6. If the module adds scheduled jobs, environment variables, or Telegram bot commands, update [`docs/PRODUCTION_VPS_SETUP.md`](docs/PRODUCTION_VPS_SETUP.md) (and [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md) if relevant).
 
 ## Tests and checks
 
@@ -28,5 +56,6 @@
 
 ## Sources of truth
 
-- `PROJECT_RULES.md` contains domain behavior and business invariants only.
-- For implementation details, inspect the relevant code and package scripts rather than relying on a second, potentially stale architecture inventory.
+- `docs/rules/general.md` and `docs/rules/<module>.md` contain domain behavior and business invariants only.
+- `server/prisma/schema.prisma` is the authoritative database schema; `docs/DATABASE_SCHEMA.md` summarizes entity relationships and schema conventions.
+- For implementation details (routes, components, scripts), inspect the relevant code and `package.json` scripts rather than maintaining a second, potentially stale architecture inventory.

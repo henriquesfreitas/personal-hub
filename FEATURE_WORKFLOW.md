@@ -12,7 +12,7 @@ Start a feature request with:
 
 Before proposing an implementation:
 
-1. Read `AGENTS.md` and the relevant business rules in `PROJECT_RULES.md`.
+1. Read `AGENTS.md`, `docs/rules/general.md`, and the relevant module rule file(s) under `docs/rules/` (skip unrelated module docs).
 2. Inspect the existing code and nearby tests in the affected area. Check current behavior and conventions before proposing changes.
 3. Identify the user scenarios, including the normal flow, important edge cases, and failure states.
 4. Do not edit files, generate code, or run commands that change project state during planning.
@@ -31,7 +31,7 @@ Show a concise plan containing:
 - Your understanding of the requested outcome and acceptance criteria.
 - The proposed behavior and important edge cases.
 - Expected files or areas to change, with a short reason for each.
-- Any API, database, migration, permission, or compatibility impact, when relevant.
+- Any API, database, migration, permission, documentation (`docs/rules/`, `docs/DATABASE_SCHEMA.md`, `AGENTS.md` for new modules), or compatibility impact, when relevant.
 - The focused tests and checks that would verify the change.
 - Material alternatives or risks only when they require a decision.
 
@@ -42,6 +42,7 @@ End by asking the user to approve or revise the plan. Do not edit files or begin
 - Follow the approved scope. If discovery during implementation requires a material change to scope or behavior, stop and present a revised plan for approval.
 - Add or update focused tests for changed behavior where appropriate. Run the checks the user requested or approved in the plan.
 - Do not add unrelated refactors or speculative improvements.
+- Update the affected `docs/rules/*.md` (and create a new module rule file + register it in `AGENTS.md` and `README.md` when adding a new module) and `docs/DATABASE_SCHEMA.md` when business rules or data models change.
 - Add tests if some business logic was added/changed
 
 ## 5. Report completion
