@@ -2,19 +2,16 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   AlertCircle,
   GraduationCap,
-  Languages,
   Loader2,
-  LogOut,
   RefreshCw,
   Search,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { ConcursoCard } from '@/components/ConcursoCard';
 import { ConcursoSearchLogPanel } from '@/components/ConcursoSearchLogPanel';
-import { useAuth } from '@/contexts/auth-context';
 import {
   useConcursoRuns,
   useConcursos,
@@ -32,10 +29,7 @@ import type { ConcursoLocationScope, UpdateConcursoPayload } from '@/types/concu
 type TabKey = 'OPEN' | 'UPCOMING' | 'CLOSED' | 'FAVORITES' | 'DISMISSED' | 'ALL';
 
 export function ConcursosPage(): React.JSX.Element {
-  const auth = useAuth();
-  const { admin } = auth;
   const [language, setLanguage] = useState<ConcursosLanguage>(getInitialConcursosLanguage);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('OPEN');
   const [locationFilter, setLocationFilter] = useState<ConcursoLocationScope | 'ALL'>('ALL');
   const [searchText, setSearchText] = useState('');
@@ -103,15 +97,6 @@ export function ConcursosPage(): React.JSX.Element {
     saveConcursosLanguage(next);
   }
 
-  async function handleLogout(): Promise<void> {
-    setIsLoggingOut(true);
-    try {
-      await auth.logout();
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }
-
   async function handleTriggerSearch(): Promise<void> {
     try {
       await triggerMutation.mutateAsync(undefined);
@@ -156,85 +141,11 @@ export function ConcursosPage(): React.JSX.Element {
       lang={language === 'pt' ? 'pt-BR' : 'en'}
       className="min-h-screen w-full max-w-full overflow-x-clip bg-background"
     >
-      <header className="app-header bg-blue-600 text-white shadow-md">
-        <div className="container mx-auto flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <h1 className="text-lg font-semibold tracking-tight sm:text-2xl">{copy.appTitle}</h1>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-3 sm:gap-5">
-            <nav
-              aria-label={language === 'pt' ? 'Menu principal' : 'Main menu'}
-              className="flex items-center gap-3 text-sm sm:gap-4 sm:text-base lg:text-lg"
-            >
-              {admin?.permissions.includes('INVESTMENTS') && (
-                <a href="/" className="text-white/90 hover:text-white hover:underline">
-                  {copy.investments}
-                </a>
-              )}
-              {admin?.permissions.includes('BILLS_CONTROL') && (
-                <a href="/bills-control" className="text-white/90 hover:text-white hover:underline">
-                  {copy.bills}
-                </a>
-              )}
-              {admin?.permissions.includes('BUDGET') && (
-                <a href="/budgets" className="text-white/90 hover:text-white hover:underline">
-                  {copy.budgets}
-                </a>
-              )}
-              <span aria-current="page" className="underline underline-offset-4">
-                {copy.concursos}
-              </span>
-              {admin?.permissions.includes('PROMOTIONS') && (
-                <a href="/promotions" className="text-white/90 hover:text-white hover:underline">
-                  {copy.promotions}
-                </a>
-              )}
-            </nav>
-
-            <div className="flex items-center gap-2">
-              <ThemeToggle onHeader />
-              <label
-                title={`${copy.language}: ${language === 'pt' ? copy.portuguese : copy.english}`}
-                className="relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/30 text-white hover:bg-blue-700"
-              >
-                <Languages aria-hidden="true" className="h-4 w-4" />
-                <select
-                  aria-label={copy.language}
-                  value={language}
-                  onChange={(event) => {
-                    changeLanguage(event.target.value as ConcursosLanguage);
-                  }}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                >
-                  <option value="en" className="text-foreground">
-                    {copy.english}
-                  </option>
-                  <option value="pt" className="text-foreground">
-                    {copy.portuguese}
-                  </option>
-                </select>
-              </label>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                className="px-2 text-white hover:bg-white/15 hover:text-white sm:px-3"
-                onClick={() => void handleLogout()}
-                disabled={isLoggingOut}
-                aria-label={copy.signOut}
-              >
-                {isLoggingOut ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <LogOut className="h-4 w-4 sm:mr-2" />
-                    {admin?.username && <span className="hidden sm:inline">{admin.username}</span>}
-                    <span className="sr-only sm:not-sr-only sm:ml-1">{copy.signOut}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        activePage="concursos"
+        language={language}
+        onLanguageChange={changeLanguage}
+      />
 
       <main className="container mx-auto space-y-6 px-4 py-6 sm:py-8">
         {/* Title + Run Search Now action */}

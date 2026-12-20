@@ -1,5 +1,6 @@
 import React, { useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, CircleAlert, Copy, Languages, Loader2, LogOut, Pencil, Receipt, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, Copy, Loader2, Pencil, Receipt, RotateCw, Trash2 } from 'lucide-react';
+import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -25,7 +26,6 @@ import type { Bill, BillPayer, BillType, CreateBillData } from '@/types/bill';
 import { useAuth } from '@/contexts/auth-context';
 import { toast } from 'sonner';
 import { billsCopy, getInitialBillsLanguage, saveBillsLanguage, type BillsLanguage } from '@/i18n/bills';
-import { ThemeToggle } from '@/components/ThemeToggle';
 
 function defaultBillMonth(): string {
   const now = new Date();
@@ -140,7 +140,7 @@ export function BillsControlPage(): React.JSX.Element {
   const updatePaid = useUpdateBillPaid();
   const removeBill = useDeleteBill();
   const setMonthSettlementPaid = useSetBillMonthSettlementPaid();
-  const { logout, admin } = useAuth();
+  const { admin } = useAuth();
   const [language, setLanguage] = useState<BillsLanguage>(getInitialBillsLanguage);
   const copy = billsCopy[language];
   const [amount, setAmount] = useState('');
@@ -153,7 +153,6 @@ export function BillsControlPage(): React.JSX.Element {
   const [responsibleBy, setResponsibleBy] = useState<BillPayer | ''>('');
   const [isPaid, setIsPaid] = useState(true);
   const [formError, setFormError] = useState('');
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [billToEdit, setBillToEdit] = useState<Bill | null>(null);
   const [billToDelete, setBillToDelete] = useState<Bill | null>(null);
   const [duplicateBillConfirmation, setDuplicateBillConfirmation] = useState<CreateBillData | null>(null);
@@ -246,59 +245,13 @@ export function BillsControlPage(): React.JSX.Element {
     void saveBill(data);
   }
 
-  async function handleLogout(): Promise<void> {
-    setIsLoggingOut(true);
-    try {
-      await logout();
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }
-
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full max-w-full overflow-x-clip bg-background">
-      <header className="app-header bg-blue-600 text-white shadow-md">
-        <div className="container mx-auto flex min-h-16 flex-col items-stretch gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <h1 className="text-lg font-semibold tracking-tight sm:text-2xl">Finance Investment Manager</h1>
-          <div className="flex w-full items-center justify-end gap-2 sm:w-auto sm:gap-5">
-            <nav aria-label={language === 'pt' ? 'Menu principal' : 'Main menu'} className="flex shrink-0 items-center gap-3 py-1 text-sm sm:gap-4 sm:py-0 sm:text-base lg:text-lg">
-              {admin?.permissions.includes('INVESTMENTS') && <a href="/" className="shrink-0 text-white/90 hover:text-white hover:underline">{copy.investments}</a>}
-              <span aria-current="page" className="shrink-0 text-sm underline underline-offset-4 text-white/90 sm:text-base lg:text-lg">{copy.billsControl}</span>
-              {admin?.permissions.includes('BUDGET') && <a href="/budgets" className="shrink-0 text-white/90 hover:text-white hover:underline">{copy.budgets}</a>}
-              {admin?.permissions.includes('CONCURSOS') && <a href="/concursos" className="shrink-0 text-white/90 hover:text-white hover:underline">{copy.concursos}</a>}
-              {admin?.permissions.includes('PROMOTIONS') && <a href="/promotions" className="shrink-0 text-white/90 hover:text-white hover:underline">{copy.promotions}</a>}
-            </nav>
-            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-              <ThemeToggle onHeader />
-              <label title={`${copy.language}: ${language === 'pt' ? copy.portuguese : copy.english}`} className="relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-white/30 text-white hover:bg-blue-700 focus-within:ring-2 focus-within:ring-white">
-                <Languages aria-hidden="true" className="h-4 w-4" />
-                <select aria-label={copy.language} value={language} onChange={(event) => changeLanguage(event.target.value as BillsLanguage)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:outline-none">
-                  <option value="en" className="text-foreground">{copy.english}</option>
-                  <option value="pt" className="text-foreground">{copy.portuguese}</option>
-                </select>
-              </label>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0 px-2 text-white hover:bg-white/15 hover:text-white sm:px-3"
-                onClick={() => void handleLogout()}
-                disabled={isLoggingOut}
-                aria-label={copy.signOut}
-              >
-                {isLoggingOut ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <LogOut className="h-4 w-4 sm:mr-2" />
-                    {admin?.username && <span className="hidden sm:inline">{admin.username}</span>}
-                    <span className="sr-only sm:not-sr-only sm:ml-1">{copy.signOut}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        activePage="bills-control"
+        language={language}
+        onLanguageChange={changeLanguage}
+      />
 
       <main className="container mx-auto px-4 py-6 sm:py-8">
         {admin?.permissions.includes('INVESTMENTS') && (

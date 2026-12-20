@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { AlertCircle, RefreshCw, LogOut, Loader2, ChevronDown, Search } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { AppHeader, type InvestmentHeaderAction } from '@/components/AppHeader';
 import { AddInvestmentForm } from '@/components/AddInvestmentForm';
 import { InvestmentTable } from '@/components/InvestmentTable';
 import { OrderModal } from '@/components/OrderModal';
@@ -10,10 +11,8 @@ import { AllOrdersSection } from '@/components/AllOrdersSection';
 import { CommentModal } from '@/components/CommentModal';
 import { PortfolioAllocationDialog } from '@/components/PortfolioAllocationDialog';
 import { useActiveInvestments, useArchivedInvestments } from '@/hooks/useInvestments';
-import { useAuth } from '@/contexts/auth-context';
 import type { InvestmentListItem } from '@/types/investment';
 import { getInvestmentDisplayName } from '@/lib/investment-helpers';
-import { ThemeToggle } from '@/components/ThemeToggle';
 
 /**
  * Home page — single page of the app (v2).
@@ -29,10 +28,8 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 export function HomePage(): React.JSX.Element {
   const { data: investments = [], isLoading, isError, refetch, pricesLoading } = useActiveInvestments();
   const { data: archivedInvestments = [] } = useArchivedInvestments();
-  const { logout, admin } = useAuth();
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
-  const [investmentMenuOpen, setInvestmentMenuOpen] = useState(false);
+  const [allocationDialogOpen, setAllocationDialogOpen] = useState(false);
   const hasPlannedBuys = investments.some((investment) => investment.targetBuyQuantity !== null
     && Number.isFinite(Number(investment.targetBuyQuantity))
     && Number(investment.targetBuyQuantity) > 0);
@@ -40,15 +37,6 @@ export function HomePage(): React.JSX.Element {
     && Number.isFinite(Number(investment.targetSellQuantity))
     && Number(investment.targetSellQuantity) > 0);
   const hasWatchlist = investments.some((investment) => Number(investment.position.quantity) === 0);
-
-  async function handleLogout(): Promise<void> {
-    setIsLoggingOut(true);
-    try {
-      await logout();
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }
 
   // ── Order modal state ────────────────────────────────────────────────────────
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -134,18 +122,53 @@ export function HomePage(): React.JSX.Element {
 
   function navigateToSection(sectionId: string): void {
     if (sectionId === 'watchlist') setWatchlistOpen(true);
-    setInvestmentMenuOpen(false);
     requestAnimationFrame(() => {
       document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   }
 
+  const investmentActions: InvestmentHeaderAction[] = [
+    {
+      id: 'portfolio-allocation',
+      label: 'Portfolio Allocation',
+      icon: 'allocation',
+      onSelect: () => setAllocationDialogOpen(true),
+    },
+    ...(hasPlannedBuys
+      ? [{
+          id: 'planned-buys',
+          label: 'Planned Buys',
+          icon: 'planned-buys' as const,
+          onSelect: () => navigateToSection('planned-buys'),
+        }]
+      : []),
+    ...(hasPlannedSells
+      ? [{
+          id: 'planned-sells',
+          label: 'Planned Sells',
+          icon: 'planned-sells' as const,
+          onSelect: () => navigateToSection('planned-sells'),
+        }]
+      : []),
+    ...(hasWatchlist
+      ? [{
+          id: 'watchlist',
+          label: 'Watchlist',
+          icon: 'watchlist' as const,
+          onSelect: () => navigateToSection('watchlist'),
+        }]
+      : []),
+  ];
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-background">
       {/* ── Header ──────────────────────────────────────────────────────────── */}
-      <header id="top" className="app-header scroll-mt-0 bg-blue-600 text-white shadow-md">
-        <div className="mx-auto flex w-full max-w-[1720px] min-h-16 flex-col items-stretch gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-start">
-          <h1 className="whitespace-nowrap text-lg font-semibold tracking-tight sm:text-2xl">Finance Investment Manager</h1>
+      <AppHeader
+        id="top"
+        activePage="investments"
+        containerVariant="wide"
+        investmentActions={investmentActions}
+        searchSlot={(
           <TickerSearch
             investments={investments}
             onSelect={(investment) => handleTickerClick(
@@ -155,91 +178,8 @@ export function HomePage(): React.JSX.Element {
               investment.recommendation,
             )}
           />
-          <div className="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto sm:justify-end sm:gap-5">
-            <div className="flex w-full shrink-0 items-center justify-between gap-1 sm:w-auto sm:justify-end sm:gap-2">
-              <div className="relative">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="shrink-0 gap-1 text-sm text-white/90 hover:bg-white/15 hover:text-white sm:text-base lg:text-lg"
-                  aria-haspopup="true"
-                  aria-expanded={investmentMenuOpen}
-                  aria-controls="investment-menu"
-                  onClick={() => setInvestmentMenuOpen((open) => !open)}
-                >
-                  Investment
-                  <ChevronDown className={`h-4 w-4 transition-transform ${investmentMenuOpen ? 'rotate-180' : ''}`} />
-                </Button>
-                {investmentMenuOpen && (
-                  <nav
-                    id="investment-menu"
-                    aria-label="Investment"
-                    className="absolute left-0 right-auto top-full z-50 mt-2 grid min-w-44 gap-1 rounded-lg border bg-popover p-2 text-popover-foreground shadow-xl sm:left-auto sm:right-0"
-                  >
-                    <PortfolioAllocationDialog
-                      investments={investments}
-                      inMenu
-                    />
-                    {hasPlannedBuys && (
-                      <button
-                        type="button"
-                        className="rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => navigateToSection('planned-buys')}
-                      >
-                        Planned Buys
-                      </button>
-                    )}
-                    {hasPlannedSells && (
-                      <button
-                        type="button"
-                        className="rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => navigateToSection('planned-sells')}
-                      >
-                        Planned Sells
-                      </button>
-                    )}
-                    {hasWatchlist && (
-                      <button
-                        type="button"
-                        className="rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => navigateToSection('watchlist')}
-                      >
-                        Watchlist
-                      </button>
-                    )}
-                  </nav>
-                )}
-              </div>
-              {admin?.permissions.includes('BILLS_CONTROL') && <a href="/bills-control" className="shrink-0 text-sm text-white/90 hover:text-white hover:underline sm:text-base lg:text-lg">Bills Control</a>}
-              {admin?.permissions.includes('BUDGET') && <a href="/budgets" className="shrink-0 text-sm text-white/90 hover:text-white hover:underline sm:text-base lg:text-lg">Budgets</a>}
-              {admin?.permissions.includes('CONCURSOS') && <a href="/concursos" className="shrink-0 text-sm text-white/90 hover:text-white hover:underline sm:text-base lg:text-lg">Concursos</a>}
-              {admin?.permissions.includes('PROMOTIONS') && <a href="/promotions" className="shrink-0 text-sm text-white/90 hover:text-white hover:underline sm:text-base lg:text-lg">Promotions</a>}
-              <ThemeToggle onHeader />
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0 px-2 text-white hover:bg-white/15 hover:text-white sm:px-3"
-                onClick={() => void handleLogout()}
-                disabled={isLoggingOut}
-                aria-label="Sign out"
-              >
-                {isLoggingOut ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <LogOut className="h-4 w-4 sm:mr-2" />
-                    {admin?.username && (
-                      <span className="hidden sm:inline">{admin.username}</span>
-                    )}
-                    <span className="sr-only sm:not-sr-only sm:ml-1">Sign out</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
+        )}
+      />
       <main className="mx-auto w-full max-w-[1720px] px-2 py-6 sm:px-3 sm:py-8 lg:px-4">
         <section className="mb-6 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="mb-3 text-lg font-semibold">Add Investment</h2>
@@ -308,6 +248,14 @@ export function HomePage(): React.JSX.Element {
         onOpenTicker={handleOpenTickerModal}
       />
 
+      {/* ── Portfolio allocation dialog ──────────────────────────────────────── */}
+      <PortfolioAllocationDialog
+        investments={investments}
+        open={allocationDialogOpen}
+        onOpenChange={setAllocationDialogOpen}
+        hideTrigger
+      />
+
       {/* ── Archive confirmation dialog ──────────────────────────────────────── */}
       <ArchiveConfirmDialog
         open={archiveDialogOpen}
@@ -328,6 +276,7 @@ interface TickerSearchProps {
 function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.Element {
   const [searchText, setSearchText] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const normalizedSearch = searchText.trim().toLocaleLowerCase();
   const results = normalizedSearch
     ? investments.filter((investment) => [
@@ -338,6 +287,25 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
       ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch))).slice(0, 8)
     : [];
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    function handlePointerDown(event: MouseEvent): void {
+      if (
+        containerRef.current &&
+        event.target instanceof Node &&
+        !containerRef.current.contains(event.target)
+      ) {
+        setIsOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [isOpen]);
+
   function selectInvestment(investment: InvestmentListItem): void {
     onSelect(investment);
     setSearchText('');
@@ -345,7 +313,7 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
   }
 
   return (
-    <div className="relative w-full sm:w-52 sm:shrink-0 lg:w-64">
+    <div ref={containerRef} className="relative w-full">
       <label htmlFor="ticker-search" className="sr-only">Search tickers</label>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -369,7 +337,7 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
             if (event.key === 'Escape') setIsOpen(false);
             if (event.key === 'Enter' && results[0]) selectInvestment(results[0]);
           }}
-          className="h-10 w-full rounded-md border border-white/40 bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-white/70"
+          className="h-9 w-full rounded-lg border border-white/25 bg-white/95 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground shadow-xs transition-colors focus:bg-background focus:outline-none focus:ring-2 focus:ring-white/75 dark:bg-card/90"
         />
       </div>
       {isOpen && normalizedSearch.length > 0 && (

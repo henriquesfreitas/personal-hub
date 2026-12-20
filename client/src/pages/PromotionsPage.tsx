@@ -8,9 +8,7 @@ import {
   ChevronRight,
   ExternalLink,
   History,
-  Languages,
   Loader2,
-  LogOut,
   Pencil,
   Plus,
   RefreshCw,
@@ -20,13 +18,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { AppHeader } from '@/components/AppHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { EditPromotionDialog, MarkBoughtDialog } from '@/components/EditPromotionDialog';
 import { PromotionHistoryDialog } from '@/components/PromotionHistoryDialog';
-import { useAuth } from '@/contexts/auth-context';
 import {
   useArchivePromotion,
   useCheckAllPromotions,
@@ -76,10 +73,7 @@ function fetchStatusBadgeVariant(
 }
 
 export function PromotionsPage(): React.JSX.Element {
-  const auth = useAuth();
-  const { admin } = auth;
   const [language, setLanguage] = useState<PromotionsLanguage>(getInitialPromotionsLanguage);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   // Add form state
   const [name, setName] = useState('');
@@ -131,15 +125,6 @@ export function PromotionsPage(): React.JSX.Element {
   function changeLanguage(next: PromotionsLanguage): void {
     setLanguage(next);
     savePromotionsLanguage(next);
-  }
-
-  async function handleLogout(): Promise<void> {
-    setIsLoggingOut(true);
-    try {
-      await auth.logout();
-    } finally {
-      setIsLoggingOut(false);
-    }
   }
 
   async function handleAddSubmit(event: SyntheticEvent<HTMLFormElement>): Promise<void> {
@@ -239,84 +224,11 @@ export function PromotionsPage(): React.JSX.Element {
       lang={language === 'pt' ? 'pt-BR' : 'en'}
       className="min-h-screen w-full overflow-x-clip bg-background"
     >
-      <header className="app-header bg-blue-600 text-white shadow-md">
-        <div className="container mx-auto flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <h1 className="text-lg font-semibold tracking-tight sm:text-2xl">{copy.appTitle}</h1>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-3 sm:gap-5">
-            <nav
-              aria-label={language === 'pt' ? 'Menu principal' : 'Main menu'}
-              className="flex flex-wrap items-center gap-3 text-sm sm:gap-4 sm:text-base lg:text-lg"
-            >
-              {admin?.permissions.includes('INVESTMENTS') && (
-                <a href="/" className="text-white/90 hover:text-white hover:underline">
-                  {copy.investments}
-                </a>
-              )}
-              {admin?.permissions.includes('BILLS_CONTROL') && (
-                <a href="/bills-control" className="text-white/90 hover:text-white hover:underline">
-                  {copy.bills}
-                </a>
-              )}
-              {admin?.permissions.includes('BUDGET') && (
-                <a href="/budgets" className="text-white/90 hover:text-white hover:underline">
-                  {copy.budgets}
-                </a>
-              )}
-              {admin?.permissions.includes('CONCURSOS') && (
-                <a href="/concursos" className="text-white/90 hover:text-white hover:underline">
-                  {copy.concursos}
-                </a>
-              )}
-              <span aria-current="page" className="underline underline-offset-4">
-                {copy.promotions}
-              </span>
-            </nav>
-
-            <div className="flex items-center gap-2">
-              <ThemeToggle onHeader />
-              <label
-                title={`${copy.language}: ${language === 'pt' ? copy.portuguese : copy.english}`}
-                className="relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/30 text-white hover:bg-blue-700"
-              >
-                <Languages aria-hidden="true" className="h-4 w-4" />
-                <select
-                  aria-label={copy.language}
-                  value={language}
-                  onChange={(event) => {
-                    changeLanguage(event.target.value as PromotionsLanguage);
-                  }}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                >
-                  <option value="en" className="text-foreground">
-                    {copy.english}
-                  </option>
-                  <option value="pt" className="text-foreground">
-                    {copy.portuguese}
-                  </option>
-                </select>
-              </label>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="px-2 text-white hover:bg-white/15 hover:text-white sm:px-3"
-                onClick={() => void handleLogout()}
-                disabled={isLoggingOut}
-                aria-label={copy.signOut}
-              >
-                {isLoggingOut ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <LogOut className="h-4 w-4 sm:mr-2" />
-                    <span className="hidden sm:inline">{admin?.username}</span>
-                    <span className="sr-only sm:not-sr-only sm:ml-1">{copy.signOut}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        activePage="promotions"
+        language={language}
+        onLanguageChange={changeLanguage}
+      />
 
       <main className="container mx-auto grid gap-6 px-4 py-6 sm:py-8">
         {/* Page title & Check All action */}

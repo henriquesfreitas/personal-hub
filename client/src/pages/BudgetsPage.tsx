@@ -1,8 +1,8 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { Check, Languages, Loader2, LogOut, Pencil, Plus, Save, Trash2, Wallet } from 'lucide-react';
+import { Check, Loader2, Pencil, Plus, Save, Trash2, Wallet } from 'lucide-react';
+import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/contexts/auth-context';
 import {
   useBudget,
@@ -147,7 +147,7 @@ function ItemForm({
 }
 
 export function BudgetsPage(): React.JSX.Element {
-  const { admin, logout } = useAuth();
+  const { admin } = useAuth();
   const { data: budgets = [], isLoading, isError, refetch } = useBudgets();
   const isBudgetAdmin = admin?.permissions.includes('ADMIN') ?? false;
   const { data: budgetUsers = [], isLoading: usersLoading, isError: usersError, refetch: refetchUsers } = useBudgetUsers(isBudgetAdmin);
@@ -158,7 +158,6 @@ export function BudgetsPage(): React.JSX.Element {
   const [editedBudgetName, setEditedBudgetName] = useState('');
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
   const [language, setLanguage] = useState<BudgetLanguage>(initialLanguage);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const strings = copy[language];
   const selectedUser = budgetUsers.find((user) => user.id === selectedUserId) ?? null;
   const visibleBudgets = isBudgetAdmin ? selectedUser?.budgets ?? [] : budgets;
@@ -250,15 +249,6 @@ export function BudgetsPage(): React.JSX.Element {
     }
   }
 
-  async function handleLogout(): Promise<void> {
-    setIsLoggingOut(true);
-    try {
-      await logout();
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }
-
   function changeLanguage(next: BudgetLanguage): void {
     setLanguage(next);
     try {
@@ -278,32 +268,11 @@ export function BudgetsPage(): React.JSX.Element {
 
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full overflow-x-clip bg-background">
-      <header className="app-header bg-blue-600 text-white shadow-md">
-        <div className="container mx-auto flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <h1 className="text-lg font-semibold tracking-tight sm:text-2xl">Finance Investment Manager</h1>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-3 sm:gap-5">
-            <nav aria-label={language === 'pt' ? 'Menu principal' : 'Main menu'} className="flex items-center gap-3 text-sm sm:gap-4 sm:text-base lg:text-lg">
-            {admin?.permissions.includes('INVESTMENTS') && <a href="/" className="text-white/90 hover:text-white hover:underline">{strings.investments}</a>}
-            {admin?.permissions.includes('BILLS_CONTROL') && <a href="/bills-control" className="text-white/90 hover:text-white hover:underline">{strings.bills}</a>}
-            <span aria-current="page" className="underline underline-offset-4">{strings.budgets}</span>
-            {admin?.permissions.includes('CONCURSOS') && <a href="/concursos" className="text-white/90 hover:text-white hover:underline">{strings.concursos}</a>}
-            {admin?.permissions.includes('PROMOTIONS') && <a href="/promotions" className="text-white/90 hover:text-white hover:underline">{strings.promotions}</a>}
-          </nav>
-          <div className="flex items-center gap-2">
-            <ThemeToggle onHeader />
-            <label title={strings.language} className="relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/30 text-white hover:bg-blue-700">
-              <Languages aria-hidden="true" className="h-4 w-4" />
-              <select aria-label={strings.language} value={language} onChange={(event) => changeLanguage(event.target.value as BudgetLanguage)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
-                <option value="en">English</option><option value="pt">Português (Brasil)</option>
-              </select>
-            </label>
-            <Button variant="ghost" size="sm" className="px-2 text-white hover:bg-white/15 hover:text-white sm:px-3" onClick={() => void handleLogout()} disabled={isLoggingOut} aria-label={strings.signOut}>
-              {isLoggingOut ? <Loader2 className="h-4 w-4 animate-spin" /> : <><LogOut className="h-4 w-4 sm:mr-2" /><span className="hidden sm:inline">{admin?.username}</span><span className="sr-only sm:not-sr-only sm:ml-1">{strings.signOut}</span></>}
-            </Button>
-          </div>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        activePage="budgets"
+        language={language}
+        onLanguageChange={changeLanguage}
+      />
 
       <main className="container mx-auto grid gap-6 px-4 py-6 sm:py-8">
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
