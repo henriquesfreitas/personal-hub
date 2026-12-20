@@ -1,4 +1,8 @@
-import type { PromotionFetchStatus, PromotionStore } from '@/types/promotion';
+import type {
+  PromotionCouponSource,
+  PromotionFetchStatus,
+  PromotionStore,
+} from '@/types/promotion';
 import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from './language';
 
 export type PromotionsLanguage = AppLanguage;
@@ -57,6 +61,27 @@ export const promotionsCopy = {
     pageSubtitle: 'Track product links (Amazon BR, Magalu, and more) and receive daily Telegram alerts when target prices are reached.',
     checkAllNow: 'Check all now',
     checkingAll: 'Checking all...',
+    checkCouponsNow: 'Check coupons',
+    checkingCoupons: 'Checking coupons...',
+    checkedCouponsToast: (matched: number, totalFound: number) =>
+      matched > 0
+        ? `Found ${String(matched)} possible coupon match(es) from ${String(totalFound)} store coupon(s)`
+        : `Checked ${String(totalFound)} store coupon(s) — no plausible matches found`,
+    couponsSectionTitle: (count: number) =>
+      count === 1
+        ? '1 possible coupon (verify at checkout)'
+        : `${String(count)} possible coupons (verify at checkout)`,
+    couponCopyCode: 'Copy code',
+    couponCodeCopied: (code: string) => `Copied coupon ${code}`,
+    couponLinkOnly: 'Link / on-page',
+    couponEstPrice: 'Est.',
+    couponReachesTarget: 'Reaches target (est.)',
+    couponOpenSource: 'Open coupon',
+    couponSources: {
+      MELHORES_CARTOES: 'Melhores Cartões',
+      PELANDO: 'Pelando',
+      STORE_PAGE: 'Product page',
+    } as Record<PromotionCouponSource, string>,
     activeSummary: (active: number, reached: number, blocked: number) =>
       `${String(active)} active · ${String(reached)} target reached${blocked > 0 ? ` · ${String(blocked)} restricted` : ''}`,
     reachedBannerTitle: (count: number) =>
@@ -151,6 +176,27 @@ export const promotionsCopy = {
     pageSubtitle: 'Acompanhe links de produtos (Amazon BR, Magalu e outras lojas) e receba alertas diários no Telegram quando o preço alvo for atingido.',
     checkAllNow: 'Verificar todos agora',
     checkingAll: 'Verificando todos...',
+    checkCouponsNow: 'Buscar cupons',
+    checkingCoupons: 'Buscando cupons...',
+    checkedCouponsToast: (matched: number, totalFound: number) =>
+      matched > 0
+        ? `${String(matched)} possível(is) cupom(ns) encontrado(s) entre ${String(totalFound)} da loja`
+        : `${String(totalFound)} cupom(ns) verificado(s) — nenhum compatível encontrado`,
+    couponsSectionTitle: (count: number) =>
+      count === 1
+        ? '1 possível cupom (confirmar no checkout)'
+        : `${String(count)} possíveis cupons (confirmar no checkout)`,
+    couponCopyCode: 'Copiar código',
+    couponCodeCopied: (code: string) => `Cupom ${code} copiado`,
+    couponLinkOnly: 'Link / na página',
+    couponEstPrice: 'Est.',
+    couponReachesTarget: 'Atinge o alvo (est.)',
+    couponOpenSource: 'Abrir cupom',
+    couponSources: {
+      MELHORES_CARTOES: 'Melhores Cartões',
+      PELANDO: 'Pelando',
+      STORE_PAGE: 'Página do produto',
+    } as Record<PromotionCouponSource, string>,
     activeSummary: (active: number, reached: number, blocked: number) =>
       `${String(active)} ativos · ${String(reached)} no alvo${blocked > 0 ? ` · ${String(blocked)} com restrição` : ''}`,
     reachedBannerTitle: (count: number) =>

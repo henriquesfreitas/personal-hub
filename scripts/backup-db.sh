@@ -66,7 +66,7 @@ psql_query_csv() {
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A -F '|'
 }
 
-backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs promotion_watches promotion_price_checks corporate_events corporate_event_check_runs corporate_event_check_source_logs streaming_titles streaming_config streaming_sync_runs streaming_sync_source_logs)
+backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs promotion_watches promotion_price_checks promotion_coupon_matches corporate_events corporate_event_check_runs corporate_event_check_source_logs streaming_titles streaming_config streaming_sync_runs streaming_sync_source_logs)
 
 # ── send_email <subject> <html_body> ─────────────────────────────────────────
 send_email() {
@@ -249,6 +249,7 @@ LATEST_CHANGE=$(psql_query '
     || (SELECT md5(COALESCE(string_agg(to_jsonb(cs)::text, '"'"''"'"' ORDER BY cs.id), '"'"''"'"')) FROM concurso_search_source_logs AS cs) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(pw)::text, '"'"''"'"' ORDER BY pw.id), '"'"''"'"')) FROM promotion_watches AS pw) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(pc)::text, '"'"''"'"' ORDER BY pc.id), '"'"''"'"')) FROM promotion_price_checks AS pc) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(pcm)::text, '"'"''"'"' ORDER BY pcm.id), '"'"''"'"')) FROM promotion_coupon_matches AS pcm) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(ce)::text, '"'"''"'"' ORDER BY ce.id), '"'"''"'"')) FROM corporate_events AS ce) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(cer)::text, '"'"''"'"' ORDER BY cer.id), '"'"''"'"')) FROM corporate_event_check_runs AS cer) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(ces)::text, '"'"''"'"' ORDER BY ces.id), '"'"''"'"')) FROM corporate_event_check_source_logs AS ces) || '"'"'|'"'"'
@@ -286,6 +287,8 @@ LATEST_CHANGE=$(psql_query '
     SELECT MAX("updatedAt") AS latest FROM promotion_watches
     UNION ALL
     SELECT MAX("checkedAt") AS latest FROM promotion_price_checks
+    UNION ALL
+    SELECT MAX("updatedAt") AS latest FROM promotion_coupon_matches
     UNION ALL
     SELECT MAX("updatedAt") AS latest FROM corporate_events
     UNION ALL
@@ -382,6 +385,7 @@ ACTIVITY_COUNTS=$(psql_query_csv '
     UNION ALL SELECT '"'"'concurso_search_source_logs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM concurso_search_source_logs
     UNION ALL SELECT '"'"'promotion_watches'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM promotion_watches
     UNION ALL SELECT '"'"'promotion_price_checks'"'"', COUNT(*) FILTER (WHERE "checkedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM promotion_price_checks
+    UNION ALL SELECT '"'"'promotion_coupon_matches'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM promotion_coupon_matches
     UNION ALL SELECT '"'"'corporate_events'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM corporate_events
     UNION ALL SELECT '"'"'corporate_event_check_runs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM corporate_event_check_runs
     UNION ALL SELECT '"'"'corporate_event_check_source_logs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM corporate_event_check_source_logs

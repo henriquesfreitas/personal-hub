@@ -9,6 +9,7 @@ import {
   archivePromotion,
   checkAllPromotions,
   checkPromotion,
+  checkPromotionCoupons,
   createPromotion,
   deletePromotion,
   fetchPromotionHistory,
@@ -19,6 +20,7 @@ import {
 } from '../services/promotion-api-client';
 import type {
   CheckAllPromotionsResponse,
+  CheckPromotionCouponsResponse,
   CheckPromotionResponse,
   CreatePromotionData,
   PromotionPriceCheck,
@@ -93,6 +95,20 @@ export function useCheckAllPromotions(): UseMutationResult<
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => checkAllPromotions(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+    },
+  });
+}
+
+export function useCheckPromotionCoupons(): UseMutationResult<
+  CheckPromotionCouponsResponse,
+  Error,
+  void
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => checkPromotionCoupons(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
     },

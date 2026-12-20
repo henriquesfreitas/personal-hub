@@ -3,6 +3,15 @@ import { resolve } from 'node:path';
 import { createPrismaClient } from '../lib/create-prisma-client.js';
 import { deliverTargetPriceAlerts } from '../services/target-price-alert-delivery-service.js';
 import {
+  createPromotionCouponService,
+  type PromotionCouponService,
+} from '../services/promotion-coupon-service.js';
+import type {
+  CouponSourceFetchLog,
+  CouponSyncWatchAlert,
+  PromotionCouponMatchDto,
+} from '../services/promotion-coupon-types.js';
+import {
   createPromotionService,
   type PromotionCheckResult,
   type PromotionService,
@@ -17,6 +26,13 @@ export interface PromotionAlertEntry {
 
 export interface PromotionCheckIssueEntry {
   watch: PromotionWatchDto;
+  status: 'BLOCKED' | 'ERROR';
+  errorMessage: string | null;
+}
+
+export interface PromotionCouponSourceIssueEntry {
+  source: CouponSourceFetchLog['source'];
+  target: string;
   status: 'BLOCKED' | 'ERROR';
   errorMessage: string | null;
 }
@@ -40,6 +56,44 @@ function formatStoreLabel(store: PromotionWatchDto['store']): string {
   if (store === 'AMAZON_BR') return 'Amazon BR';
   if (store === 'MAGALU') return 'Magalu';
   return 'Other';
+}
+
+function formatCouponSourceLabel(source: PromotionCouponMatchDto['source']): string {
+  if (source === 'MELHORES_CARTOES') return 'Melhores Cartões';
+  if (source === 'PELANDO') return 'Pelando';
+  return 'Product page';
+}
+
+function formatCouponLineBlock(entry: CouponSyncWatchAlert): string[] {
+  const { coupon } = entry;
+  const codePart = coupon.code ? `Code: ${coupon.code}` : 'Link / on-page coupon';
+  const estPart =
+    coupon.estimatedPrice !== null
+      ? `Est. ${formatCurrency(coupon.estimatedPrice)}${coupon.reachesTarget ? ' (reaches target!)' : ''}`
+      : 'Est. price N/A';
+  const currentPart =
+    entry.watchCurrentPrice !== null
+      ? `current ${formatCurrency(entry.watchCurrentPrice)}, target ${formatCurrency(entry.watchTargetPrice)}`
+      : `target ${formatCurrency(entry.watchTargetPrice)}`;
+  const lines = [
+    `• ${entry.watchName} [${formatStoreLabel(entry.watchStore)}] — ${codePart} (${formatCouponSourceLabel(coupon.source)})`,
+    `  ${coupon.title}`,
+    `  ${estPart} (${currentPart}) — verify at checkout`,
+  ];
+  if (coupon.aiReason) {
+    lines.push(`  Note: ${coupon.aiReason}`);
+  }
+  lines.push(`  Product: ${entry.watchUrl}`);
+  if (coupon.sourceUrl !== entry.watchUrl) {
+    lines.push(`  Coupon: ${coupon.sourceUrl}`);
+  }
+  return lines;
+}
+
+function formatCouponSourceIssueBlock(issue: PromotionCouponSourceIssueEntry): string[] {
+  const label = issue.source === 'MELHORES_CARTOES' ? 'Melhores Cartões' : 'Pelando';
+  const details = issue.errorMessage ? ` — ${issue.errorMessage}` : '';
+  return [`• ${label} (${issue.target}): ${issue.status}${details}`];
 }
 
 function formatBrasiliaTimestamp(date: Date = new Date()): string {
@@ -97,6 +151,8 @@ export function buildPromotionAlertText(
   alerts: PromotionAlertEntry[],
   issues: PromotionCheckIssueEntry[] = [],
   now: Date = new Date(),
+  couponAlerts: CouponSyncWatchAlert[] = [],
+  couponSourceIssues: PromotionCouponSourceIssueEntry[] = [],
 ): string {
   const checkedAt = formatBrasiliaTimestamp(now);
   const lines: string[] = [];
@@ -115,17 +171,31 @@ export function buildPromotionAlertText(
         ];
       }),
     );
+  } else if (couponAlerts.length > 0) {
+    lines.push(`🏷️ Finance Manager — possible coupons found (${checkedAt} Brasília time)`);
   } else {
     lines.push(`⚠️ Finance Manager — promotion check errors (${checkedAt} Brasília time)`);
   }
 
-  if (issues.length > 0) {
+  if (couponAlerts.length > 0) {
     lines.push(
       '',
       alerts.length > 0
-        ? `⚠️ Check errors / blocked (${String(issues.length)}):`
-        : `Check errors / blocked (${String(issues.length)}):`,
+        ? `🏷️ Possible coupons (${String(couponAlerts.length)} — unverified at checkout):`
+        : `Possible coupons (${String(couponAlerts.length)} — unverified at checkout):`,
+      ...couponAlerts.flatMap((entry) => formatCouponLineBlock(entry)),
+    );
+  }
+
+  const totalIssues = issues.length + couponSourceIssues.length;
+  if (totalIssues > 0) {
+    lines.push(
+      '',
+      alerts.length > 0 || couponAlerts.length > 0
+        ? `⚠️ Check errors / blocked (${String(totalIssues)}):`
+        : `Check errors / blocked (${String(totalIssues)}):`,
       ...issues.flatMap((issue) => formatIssueLineBlock(issue)),
+      ...couponSourceIssues.flatMap((issue) => formatCouponSourceIssueBlock(issue)),
     );
   }
 
@@ -172,6 +242,19 @@ export function buildPromotionStdoutSummary(
         `  Now ${priceText} (target ${formatCurrency(watch.targetPrice)})`,
         `  ${watch.url}`,
       );
+    }
+  }
+
+  const watchesWithCoupons = active.filter((watch) => watch.coupons.length > 0);
+  if (watchesWithCoupons.length > 0) {
+    lines.push('', `Possible coupons (${String(watchesWithCoupons.length)} product(s)):`);
+    for (const watch of watchesWithCoupons) {
+      const couponLabels = watch.coupons.slice(0, 3).map((coupon) => {
+        const code = coupon.code ?? 'link/page';
+        const est = coupon.estimatedPrice !== null ? ` -> est. ${formatCurrency(coupon.estimatedPrice)}` : '';
+        return `${code}${est}`;
+      });
+      lines.push(`• ${watch.name}: ${couponLabels.join('; ')}`);
     }
   }
 
@@ -228,19 +311,23 @@ async function sendTelegramText(
 async function sendPromotionAlertTelegram(
   alerts: PromotionAlertEntry[],
   issues: PromotionCheckIssueEntry[],
+  couponAlerts: CouponSyncWatchAlert[],
+  couponSourceIssues: PromotionCouponSourceIssueEntry[],
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
-  const text = buildPromotionAlertText(alerts, issues);
+  const text = buildPromotionAlertText(alerts, issues, new Date(), couponAlerts, couponSourceIssues);
   await sendTelegramText(text, env, fetchFn);
   console.log(
-    `[promotion-alerts] Telegram accepted the message (${String(alerts.length)} alert(s), ${String(issues.length)} issue(s)).`,
+    `[promotion-alerts] Telegram accepted the message (${String(alerts.length)} price alert(s), ${String(couponAlerts.length)} coupon alert(s), ${String(issues.length + couponSourceIssues.length)} issue(s)).`,
   );
 }
 
 async function sendPromotionAlertEmail(
   alerts: PromotionAlertEntry[],
   issues: PromotionCheckIssueEntry[],
+  couponAlerts: CouponSyncWatchAlert[],
+  couponSourceIssues: PromotionCouponSourceIssueEntry[],
   telegramError: unknown,
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
@@ -267,8 +354,29 @@ async function sendPromotionAlertEmail(
     })
     .join('');
 
-  const issueRows = issues
-    .map(
+  const couponRows = couponAlerts
+    .map((entry) => {
+      const { coupon } = entry;
+      const codeText = coupon.code ? `<code>${escapeHtml(coupon.code)}</code>` : 'Link / on-page';
+      const estText =
+        coupon.estimatedPrice !== null ? formatCurrency(coupon.estimatedPrice) : 'N/A';
+      return `<tr>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">
+          <a href="${escapeHtml(entry.watchUrl)}" style="color:#2563eb;text-decoration:none;font-weight:bold">${escapeHtml(entry.watchName)}</a>
+          <div style="color:#6b7280;font-size:12px">${escapeHtml(formatStoreLabel(entry.watchStore))} · ${escapeHtml(formatCouponSourceLabel(coupon.source))}</div>
+          ${coupon.aiReason ? `<div style="color:#374151;font-size:12px">${escapeHtml(coupon.aiReason)}</div>` : ''}
+        </td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">
+          <div><strong>${codeText}</strong></div>
+          <div style="color:#6b7280;font-size:12px"><a href="${escapeHtml(coupon.sourceUrl)}" style="color:#2563eb">${escapeHtml(coupon.title)}</a></div>
+        </td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">${estText}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const issueRows = [
+    ...issues.map(
       ({ watch, status, errorMessage }) => `<tr>
         <td style="padding:10px;border-bottom:1px solid #e5e7eb">
           <a href="${escapeHtml(watch.url)}" style="color:#2563eb;text-decoration:none;font-weight:bold">${escapeHtml(watch.name)}</a>
@@ -277,31 +385,48 @@ async function sendPromotionAlertEmail(
         <td style="padding:10px;border-bottom:1px solid #e5e7eb;color:#b45309;font-weight:bold">${escapeHtml(status)}</td>
         <td style="padding:10px;border-bottom:1px solid #e5e7eb">${escapeHtml(errorMessage ?? 'Check failed')}</td>
       </tr>`,
-    )
-    .join('');
+    ),
+    ...couponSourceIssues.map(
+      ({ source, target, status, errorMessage }) => `<tr>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">
+          <strong>${escapeHtml(source === 'MELHORES_CARTOES' ? 'Melhores Cartões' : 'Pelando')}</strong>
+          <div style="color:#6b7280;font-size:12px">${escapeHtml(target)}</div>
+        </td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb;color:#b45309;font-weight:bold">${escapeHtml(status)}</td>
+        <td style="padding:10px;border-bottom:1px solid #e5e7eb">${escapeHtml(errorMessage ?? 'Coupon source check failed')}</td>
+      </tr>`,
+    ),
+  ].join('');
 
+  const totalIssues = issues.length + couponSourceIssues.length;
   const checkedAt = formatBrasiliaTimestamp();
   const telegramErrorMessage =
     telegramError instanceof Error ? telegramError.message : String(telegramError);
 
   const heading =
-    alerts.length > 0 && issues.length > 0
+    alerts.length > 0 && totalIssues > 0
       ? 'Finance Manager — promotion price alert &amp; check errors'
       : alerts.length > 0
         ? 'Finance Manager — promotion price alert'
-        : 'Finance Manager — promotion check errors';
+        : couponAlerts.length > 0
+          ? 'Finance Manager — possible coupons found'
+          : 'Finance Manager — promotion check errors';
 
   const subject =
-    alerts.length > 0 && issues.length > 0
+    alerts.length > 0 && totalIssues > 0
       ? '[Finance Manager] Promotion price alert & check errors (Telegram delivery failed)'
       : alerts.length > 0
         ? '[Finance Manager] Promotion price alert (Telegram delivery failed)'
-        : '[Finance Manager] Promotion check errors (Telegram delivery failed)';
+        : couponAlerts.length > 0
+          ? '[Finance Manager] Possible promotion coupons found (Telegram delivery failed)'
+          : '[Finance Manager] Promotion check errors (Telegram delivery failed)';
 
   const intro =
     alerts.length > 0
       ? `Checked ${escapeHtml(checkedAt)} (Brasília time). These tracked products reached your target price:`
-      : `Checked ${escapeHtml(checkedAt)} (Brasília time). One or more active promotion checks failed or were blocked:`;
+      : couponAlerts.length > 0
+        ? `Checked ${escapeHtml(checkedAt)} (Brasília time). Possible coupons were found for your tracked products (verify eligibility at checkout):`
+        : `Checked ${escapeHtml(checkedAt)} (Brasília time). One or more active promotion checks failed or were blocked:`;
 
   const alertsSection =
     alerts.length > 0
@@ -313,12 +438,23 @@ async function sendPromotionAlertEmail(
         </table>`
       : '';
 
+  const couponsSection =
+    couponAlerts.length > 0
+      ? `${alerts.length > 0 ? '<h3 style="margin-top:20px">Possible coupons (unverified at checkout)</h3>' : ''}
+        <table style="border-collapse:collapse;width:100%;text-align:left">
+          <thead><tr style="background:#ecfdf5">
+            <th style="padding:10px">Product</th><th style="padding:10px">Coupon</th><th style="padding:10px">Est. price</th>
+          </tr></thead>
+          <tbody>${couponRows}</tbody>
+        </table>`
+      : '';
+
   const issuesSection =
-    issues.length > 0
-      ? `${alerts.length > 0 ? '<h3 style="margin-top:20px;color:#b45309">Check errors / blocked</h3>' : ''}
+    totalIssues > 0
+      ? `${alerts.length > 0 || couponAlerts.length > 0 ? '<h3 style="margin-top:20px;color:#b45309">Check errors / blocked</h3>' : ''}
         <table style="border-collapse:collapse;width:100%;text-align:left">
           <thead><tr style="background:#fef3c7">
-            <th style="padding:10px">Product</th><th style="padding:10px">Status</th><th style="padding:10px">Details</th>
+            <th style="padding:10px">Item</th><th style="padding:10px">Status</th><th style="padding:10px">Details</th>
           </tr></thead>
           <tbody>${issueRows}</tbody>
         </table>`
@@ -334,6 +470,7 @@ async function sendPromotionAlertEmail(
     <p>${intro}</p>
     <p>Telegram could not deliver this notification, so it is being sent by email instead. Error: ${escapeHtml(telegramErrorMessage)}</p>
     ${alertsSection}
+    ${couponsSection}
     ${issuesSection}
     ${cooldownNote}
   </body></html>`;
@@ -362,6 +499,7 @@ async function sendPromotionAlertEmail(
 export interface PromotionAlertsJobOptions {
   printOnly?: boolean;
   service: PromotionService;
+  couponService?: PromotionCouponService;
   env?: NodeJS.ProcessEnv;
   fetchFn?: typeof fetch;
   log?: (message: string) => void;
@@ -371,6 +509,7 @@ export interface PromotionAlertsJobOptions {
 export interface PromotionAlertsJobSummary {
   checkedCount: number;
   alertedCount: number;
+  couponAlertsCount: number;
   blockedCount: number;
   errorCount: number;
   delivery: 'none' | 'stdout' | 'telegram' | 'email-fallback';
@@ -383,6 +522,7 @@ export async function runPromotionPriceAlertsJob(
   const {
     printOnly = false,
     service,
+    couponService,
     env = process.env,
     fetchFn = fetch,
     sendErrorEmail = sendJobErrorEmail,
@@ -407,6 +547,7 @@ export async function runPromotionPriceAlertsJob(
       return {
         checkedCount: 0,
         alertedCount: watches.filter((watch) => watch.isTargetReached).length,
+        couponAlertsCount: watches.reduce((acc, watch) => acc + watch.coupons.length, 0),
         blockedCount: watches.filter((watch) => watch.status === 'ACTIVE' && watch.lastFetchStatus === 'BLOCKED').length,
         errorCount: watches.filter((watch) => watch.status === 'ACTIVE' && watch.lastFetchStatus === 'ERROR').length,
         delivery: 'stdout',
@@ -426,8 +567,6 @@ export async function runPromotionPriceAlertsJob(
         status: entry.check.status,
         errorMessage: entry.check.errorMessage,
       }));
-    const blockedCount = issues.filter((issue) => issue.status === 'BLOCKED').length;
-    const errorCount = issues.filter((issue) => issue.status === 'ERROR').length;
     const alerts: PromotionAlertEntry[] = results
       .filter(
         (entry): entry is PromotionCheckResult & {
@@ -442,15 +581,49 @@ export async function runPromotionPriceAlertsJob(
         reason: entry.alertEvaluation.reason,
       }));
 
+    let couponAlerts: CouponSyncWatchAlert[] = [];
+    let couponSourceIssues: PromotionCouponSourceIssueEntry[] = [];
+
+    if (couponService && results.length > 0) {
+      const couponSummary = await couponService.syncCouponsForActiveWatches();
+      couponAlerts = couponSummary.unnotifiedMatches;
+      couponSourceIssues = couponSummary.sourceLogs
+        .filter(
+          (entry): entry is CouponSourceFetchLog & { status: 'BLOCKED' | 'ERROR' } =>
+            entry.status === 'BLOCKED' || entry.status === 'ERROR',
+        )
+        .map((entry) => ({
+          source: entry.source,
+          target: entry.target,
+          status: entry.status,
+          errorMessage: entry.errorMessage,
+        }));
+
+      log(
+        `[promotion-alerts] Checked ${String(couponSummary.checkedSources)} coupon source(s); found ${String(couponSummary.couponsFound)} store coupon(s); ${String(couponSummary.matchedCount)} plausible match(es) (${String(couponAlerts.length)} unnotified); AI=${couponSummary.aiStatus}.`,
+      );
+      for (const limitation of couponSummary.limitations) {
+        log(`[promotion-alerts] Coupon limitation: ${limitation}`);
+      }
+    }
+
+    const blockedCount =
+      issues.filter((issue) => issue.status === 'BLOCKED').length +
+      couponSourceIssues.filter((issue) => issue.status === 'BLOCKED').length;
+    const errorCount =
+      issues.filter((issue) => issue.status === 'ERROR').length +
+      couponSourceIssues.filter((issue) => issue.status === 'ERROR').length;
+
     log(
-      `[promotion-alerts] Checked ${String(results.length)} active watch(es); ${String(alerts.length)} alert(s) triggered; ${String(blockedCount)} blocked; ${String(errorCount)} error(s).`,
+      `[promotion-alerts] Checked ${String(results.length)} active watch(es); ${String(alerts.length)} price alert(s); ${String(couponAlerts.length)} coupon alert(s); ${String(blockedCount)} blocked; ${String(errorCount)} error(s).`,
     );
 
-    if (alerts.length === 0 && issues.length === 0) {
-      log('[promotion-alerts] No new promotion alerts or check errors; no notification sent.');
+    if (alerts.length === 0 && couponAlerts.length === 0 && issues.length === 0 && couponSourceIssues.length === 0) {
+      log('[promotion-alerts] No new promotion alerts, coupons, or check errors; no notification sent.');
       return {
         checkedCount: results.length,
         alertedCount: 0,
+        couponAlertsCount: 0,
         blockedCount: 0,
         errorCount: 0,
         delivery: 'none',
@@ -458,10 +631,18 @@ export async function runPromotionPriceAlertsJob(
     }
 
     const delivery = await deliverTargetPriceAlerts(
-      () => sendPromotionAlertTelegram(alerts, issues, env, fetchFn),
+      () => sendPromotionAlertTelegram(alerts, issues, couponAlerts, couponSourceIssues, env, fetchFn),
       async (telegramError) => {
         emailState.fallbackAttempted = true;
-        await sendPromotionAlertEmail(alerts, issues, telegramError, env, fetchFn);
+        await sendPromotionAlertEmail(
+          alerts,
+          issues,
+          couponAlerts,
+          couponSourceIssues,
+          telegramError,
+          env,
+          fetchFn,
+        );
       },
     );
 
@@ -475,6 +656,10 @@ export async function runPromotionPriceAlertsJob(
       );
     }
 
+    if (couponService && couponAlerts.length > 0) {
+      await couponService.markCouponsNotified(couponAlerts.map((entry) => entry.coupon.id));
+    }
+
     if (delivery === 'email-fallback') {
       console.log('[promotion-alerts] Telegram failed; Resend accepted the email fallback.');
     }
@@ -482,6 +667,7 @@ export async function runPromotionPriceAlertsJob(
     return {
       checkedCount: results.length,
       alertedCount: alerts.length,
+      couponAlertsCount: couponAlerts.length,
       blockedCount,
       errorCount,
       delivery,
@@ -517,8 +703,9 @@ async function main(): Promise<void> {
   const prisma = createPrismaClient();
   const printOnly = process.argv.includes('--stdout');
   try {
-    const service = createPromotionService({ db: prisma });
-    const summary = await runPromotionPriceAlertsJob({ printOnly, service });
+    const couponService = createPromotionCouponService({ db: prisma });
+    const service = createPromotionService({ db: prisma, couponService });
+    const summary = await runPromotionPriceAlertsJob({ printOnly, service, couponService });
     if (printOnly && summary.stdoutText) {
       console.log(summary.stdoutText);
     }

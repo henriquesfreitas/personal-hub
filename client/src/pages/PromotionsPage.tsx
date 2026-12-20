@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   Archive,
   BellRing,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   History,
   Loader2,
@@ -15,6 +17,7 @@ import {
   RotateCcw,
   ShoppingBag,
   Tag,
+  Ticket,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,6 +31,7 @@ import {
   useArchivePromotion,
   useCheckAllPromotions,
   useCheckPromotion,
+  useCheckPromotionCoupons,
   useCreatePromotion,
   useDeletePromotion,
   useMarkPromotionBought,
@@ -86,6 +90,7 @@ export function PromotionsPage(): React.JSX.Element {
   const [editingWatch, setEditingWatch] = useState<PromotionWatch | null>(null);
   const [buyingWatch, setBuyingWatch] = useState<PromotionWatch | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [copiedCodeKey, setCopiedCodeKey] = useState<string | null>(null);
   const [showBought, setShowBought] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -96,6 +101,7 @@ export function PromotionsPage(): React.JSX.Element {
   const updateMutation = useUpdatePromotion();
   const checkMutation = useCheckPromotion();
   const checkAllMutation = useCheckAllPromotions();
+  const checkCouponsMutation = useCheckPromotionCoupons();
   const markBoughtMutation = useMarkPromotionBought();
   const archiveMutation = useArchivePromotion();
   const restoreMutation = useRestorePromotion();
@@ -169,6 +175,36 @@ export function PromotionsPage(): React.JSX.Element {
       toast.success(copy.checkedAllToast(result.checkedCount));
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : copy.actionError);
+    }
+  }
+
+  async function handleCheckCoupons(): Promise<void> {
+    try {
+      const result = await checkCouponsMutation.mutateAsync();
+      toast.success(copy.checkedCouponsToast(result.matchedCount, result.couponsFound));
+      const failedSources = result.sourceLogs.filter((log) => log.status !== 'OK');
+      if (failedSources.length > 0) {
+        toast.warning(
+          failedSources
+            .map((log) => `${copy.couponSources[log.source]}: ${log.errorMessage ?? log.status}`)
+            .join(' · '),
+        );
+      }
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : copy.actionError);
+    }
+  }
+
+  async function handleCopyCouponCode(matchId: string, code: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeKey(matchId);
+      toast.success(copy.couponCodeCopied(code));
+      setTimeout(() => {
+        setCopiedCodeKey((prev) => (prev === matchId ? null : prev));
+      }, 2_000);
+    } catch {
+      toast.error(copy.actionError);
     }
   }
 
@@ -246,6 +282,24 @@ export function PromotionsPage(): React.JSX.Element {
             <span className="text-xs font-medium text-muted-foreground">
               {copy.activeSummary(activeWatches.length, reachedCount, blockedCount)}
             </span>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleCheckCoupons()}
+              disabled={checkCouponsMutation.isPending || activeWatches.length === 0}
+            >
+              {checkCouponsMutation.isPending ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  {copy.checkingCoupons}
+                </>
+              ) : (
+                <>
+                  <Ticket className="mr-2 h-4 w-4" />
+                  {copy.checkCouponsNow}
+                </>
+              )}
+            </Button>
             <Button
               type="button"
               onClick={() => void handleCheckAll()}
@@ -499,6 +553,87 @@ export function PromotionsPage(): React.JSX.Element {
                         )}
                         {watch.lastFetchStatus === 'ERROR' && watch.lastFetchError && (
                           <p className="text-xs text-destructive">{watch.lastFetchError}</p>
+                        )}
+
+                        {watch.coupons && watch.coupons.length > 0 && (
+                          <div className="mt-2 rounded-md border border-dashed border-primary/30 bg-primary/5 p-3 space-y-2">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                              <Ticket className="h-3.5 w-3.5 shrink-0" />
+                              <span>{copy.couponsSectionTitle(watch.coupons.length)}</span>
+                            </div>
+                            <ul className="space-y-2">
+                              {watch.coupons.map((coupon) => {
+                                const isCopied = copiedCodeKey === coupon.id;
+                                const couponCode = coupon.code;
+                                return (
+                                  <li
+                                    key={coupon.id}
+                                    className="flex flex-col gap-1.5 rounded border bg-background/80 p-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                  >
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {couponCode ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleCopyCouponCode(coupon.id, couponCode)
+                                            }
+                                            className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary hover:bg-primary/20"
+                                            title={copy.couponCopyCode}
+                                          >
+                                            <span>{couponCode}</span>
+                                            {isCopied ? (
+                                              <Check className="h-3 w-3" />
+                                            ) : (
+                                              <Copy className="h-3 w-3" />
+                                            )}
+                                          </button>
+                                        ) : (
+                                          <Badge variant="outline" className="text-[11px]">
+                                            {copy.couponLinkOnly}
+                                          </Badge>
+                                        )}
+                                        <Badge variant="secondary" className="text-[11px]">
+                                          {copy.couponSources[coupon.source]}
+                                        </Badge>
+                                        {coupon.estimatedPrice !== null && (
+                                          <Badge
+                                            variant={coupon.reachesTarget ? 'default' : 'outline'}
+                                            className={
+                                              coupon.reachesTarget
+                                                ? 'bg-emerald-600 text-white hover:bg-emerald-600 text-[11px]'
+                                                : 'text-[11px]'
+                                            }
+                                          >
+                                            {copy.couponEstPrice}{' '}
+                                            {formatCurrency(coupon.estimatedPrice, language)}
+                                            {coupon.reachesTarget
+                                              ? ` · ${copy.couponReachesTarget}`
+                                              : ''}
+                                          </Badge>
+                                        )}
+                                      </div>
+                                      <a
+                                        href={coupon.sourceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                                        title={copy.couponOpenSource}
+                                      >
+                                        <span>{coupon.title}</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                      </a>
+                                      {coupon.aiReason && (
+                                        <p className="text-[11px] text-muted-foreground">
+                                          {coupon.aiReason}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
                         )}
                       </div>
 

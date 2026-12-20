@@ -70,6 +70,7 @@ export function createApp(): Application {
   if (process.env['NODE_ENV'] !== 'production') {
     app.post('/api/test/reset', async (_req: Request, res: Response) => {
       // Comments and orders must be deleted before investments (ON DELETE RESTRICT)
+      await prisma.promotionCouponMatch.deleteMany({});
       await prisma.promotionPriceCheck.deleteMany({});
       await prisma.promotionWatch.deleteMany({});
       await prisma.concursoSearchSourceLog.deleteMany({});

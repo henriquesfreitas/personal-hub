@@ -27,6 +27,9 @@ if docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml exec -T \
   -e RESEND_API_KEY \
   -e TELEGRAM_BOT_TOKEN \
   -e TELEGRAM_CHAT_ID \
+  -e GEMINI_API_KEY \
+  -e GEMINI_MODEL \
+  -e GEMINI_FALLBACK_MODEL \
   -e SERPAPI_API_KEY \
   -e SCRAPER_API_KEY \
   -e PROMO_FETCH_MODE \

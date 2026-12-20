@@ -6,6 +6,8 @@ import {
   type DnsLookupFn,
 } from './promotion-url-service.js';
 import { parseBrlPrice, parseStoreHtml } from './promotion-price-parsers.js';
+import { extractAmazonOnPageCoupon } from './promotion-coupon-parsers.js';
+import type { OnPageCouponInfo } from './promotion-coupon-types.js';
 
 export interface PriceFetchTarget {
   url: string;
@@ -20,6 +22,7 @@ export interface PriceFetchOutcome {
   errorMessage: string | null;
   resolvedStore?: PromotionStore;
   resolvedExternalId?: string | null;
+  onPageCoupon?: OnPageCouponInfo | null;
 }
 
 export interface PriceFetcherDeps {
@@ -158,11 +161,16 @@ async function fetchDirect(
 
     const html = await readBoundedText(response, MAX_BODY_BYTES);
     const parsed = parseStoreHtml(resolvedStore, response.status, html);
+    const onPageCoupon =
+      parsed.status === 'OK' && resolvedStore === 'AMAZON_BR'
+        ? extractAmazonOnPageCoupon(html)
+        : null;
     return {
       ...parsed,
       provider: 'direct',
       resolvedStore,
       resolvedExternalId,
+      onPageCoupon,
     };
   } catch (error: unknown) {
     const raw = error instanceof Error ? error.message : String(error);
@@ -302,10 +310,15 @@ async function fetchViaScraperApi(
 
     const html = await readBoundedText(response, MAX_BODY_BYTES);
     const parsed = parseStoreHtml(target.store, response.status, html);
+    const onPageCoupon =
+      parsed.status === 'OK' && target.store === 'AMAZON_BR'
+        ? extractAmazonOnPageCoupon(html)
+        : null;
     return {
       ...parsed,
       provider: 'scraperapi',
       errorMessage: parsed.errorMessage ? sanitizeErrorMessage(parsed.errorMessage, [apiKey]) : null,
+      onPageCoupon,
     };
   } catch (error: unknown) {
     const raw = error instanceof Error ? error.message : String(error);

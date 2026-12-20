@@ -58,6 +58,31 @@ const sampleWatches: PromotionWatch[] = [
     createdAt: '2026-12-12T10:00:00.000Z',
     updatedAt: '2026-12-13T12:00:00.000Z',
     isTargetReached: true,
+    coupons: [
+      {
+        id: 'match-1',
+        watchId: 'w-1',
+        fingerprint: 'amazon:code:TECH10',
+        source: 'MELHORES_CARTOES',
+        sourceUrl: 'https://www.amazon.com.br/promo',
+        code: 'TECH10',
+        title: '10% OFF em eletrônicos no app',
+        description: null,
+        discountType: 'PERCENTAGE',
+        discountValue: 10,
+        minSpend: 300,
+        maxDiscount: null,
+        estimatedPrice: 494.91,
+        reachesTarget: true,
+        confidence: 'HIGH',
+        aiReason: 'Válido para eletrônicos; confirmar no checkout.',
+        expiresAt: null,
+        isActive: true,
+        firstSeenAt: '2026-12-13T12:00:00.000Z',
+        lastSeenAt: '2026-12-13T12:00:00.000Z',
+        notifiedAt: null,
+      },
+    ],
   },
   {
     id: 'w-2',
@@ -208,5 +233,35 @@ describe('PromotionsPage', () => {
     fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'pt' } });
     expect(screen.getByText('Alertas de Promoções')).toBeInTheDocument();
     expect(screen.getByText('Verificar todos agora')).toBeInTheDocument();
+    expect(screen.getByText('Buscar cupons')).toBeInTheDocument();
+  });
+
+  it('displays possible coupons on active watches and triggers on-demand coupon check', async () => {
+    const checkCouponsSpy = vi.spyOn(promoApi, 'checkPromotionCoupons').mockResolvedValue({
+      checkedSources: 2,
+      couponsFound: 8,
+      matchedCount: 1,
+      newMatchesCount: 1,
+      aiStatus: 'OK',
+      aiModel: 'gemini-3.5-flash-lite',
+      limitations: [],
+      sourceLogs: [],
+      watches: sampleWatches,
+    });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('TECH10')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('10% OFF em eletrônicos no app')).toBeInTheDocument();
+    expect(screen.getByText('Melhores Cartões')).toBeInTheDocument();
+    expect(screen.getByText(/1 possible coupon/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Check coupons/i }));
+    await waitFor(() => {
+      expect(checkCouponsSpy).toHaveBeenCalledOnce();
+    });
   });
 });

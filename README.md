@@ -109,6 +109,7 @@ Base URL: `http://localhost:3000`
 | `PUT` | `/api/promotions/:id` | Update a promotion watch |
 | `POST` | `/api/promotions/:id/check` | Run an on-demand price check for one active watch |
 | `POST` | `/api/promotions/check-all` | Run on-demand price checks for all active watches |
+| `POST` | `/api/promotions/check-coupons` | Scrape Melhores Cartões & Pelando and match plausible coupons via Gemini |
 | `GET` | `/api/promotions/:id/history` | List price check history for a watch |
 | `POST` | `/api/promotions/:id/bought` | Mark a watch as bought (stops daily checks) |
 | `POST` | `/api/promotions/:id/archive` | Archive a watch (stops daily checks) |
@@ -165,7 +166,7 @@ See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, column
 
 ### Backup Change-Detection Inventory
 
-`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, `corporate_event_check_source_logs`, `streaming_titles`, `streaming_config`, `streaming_sync_runs`, and `streaming_sync_source_logs`.
+`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `promotion_coupon_matches`, `corporate_events`, `corporate_event_check_runs`, `corporate_event_check_source_logs`, `streaming_titles`, `streaming_config`, `streaming_sync_runs`, and `streaming_sync_source_logs`.
 
 ## Troubleshooting
 

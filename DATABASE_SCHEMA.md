@@ -15,6 +15,7 @@ erDiagram
     BUDGETS ||--o{ BUDGET_ITEMS : contains
     CONCURSO_SEARCH_RUNS ||--o{ CONCURSO_SEARCH_SOURCE_LOGS : records
     PROMOTION_WATCHES ||--o{ PROMOTION_PRICE_CHECKS : records
+    PROMOTION_WATCHES ||--o{ PROMOTION_COUPON_MATCHES : "matches coupons"
     CORPORATE_EVENT_CHECK_RUNS ||--o{ CORPORATE_EVENT_CHECK_SOURCE_LOGS : records
     STREAMING_SYNC_RUNS ||--o{ STREAMING_SYNC_SOURCE_LOGS : records
 
@@ -228,6 +229,31 @@ erDiagram
         varchar provider
         varchar errorMessage "nullable"
         datetime checkedAt
+    }
+    PROMOTION_COUPON_MATCHES {
+        uuid id PK
+        uuid watchId FK
+        varchar fingerprint "UK(watchId,fingerprint)"
+        PromotionCouponSource source
+        varchar sourceUrl
+        varchar code "nullable"
+        varchar title
+        varchar description "nullable"
+        PromotionCouponDiscountType discountType
+        decimal discountValue "nullable"
+        decimal minSpend "nullable"
+        decimal maxDiscount "nullable"
+        decimal estimatedPrice "nullable"
+        boolean reachesTarget
+        varchar confidence
+        varchar aiReason "nullable"
+        datetime expiresAt "nullable"
+        boolean isActive
+        datetime firstSeenAt
+        datetime lastSeenAt
+        datetime notifiedAt "nullable"
+        datetime createdAt
+        datetime updatedAt
     }
     CORPORATE_EVENTS {
         uuid id PK
@@ -644,6 +670,36 @@ The table has a composite index on (`status`, `createdAt`).
 
 The table has a composite index on (`watchId`, `checkedAt`).
 
+### `promotion_coupon_matches` (`PromotionCouponMatch`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `watchId` | UUID | Required foreign key to `promotion_watches.id`; cascades on watch deletion |
+| `fingerprint` | VARCHAR(255) | Required; unique per `watchId` deduplication key across coupon sources |
+| `source` | `PromotionCouponSource` | Required (`MELHORES_CARTOES`, `PELANDO`, or `STORE_PAGE`) |
+| `sourceUrl` | VARCHAR(1000) | Required; coupon or deal page URL |
+| `code` | VARCHAR(100) | Nullable; normalized uppercase coupon code (`null` for link-only or on-page clip-on coupons) |
+| `title` | VARCHAR(300) | Required; coupon headline |
+| `description` | VARCHAR(1000) | Nullable; coupon conditions and rules |
+| `discountType` | `PromotionCouponDiscountType` | Required; defaults to `UNKNOWN` (`PERCENTAGE`, `FIXED`, or `UNKNOWN`) |
+| `discountValue` | NUMERIC(18, 2) | Nullable; percentage value or BRL amount |
+| `minSpend` | NUMERIC(18, 2) | Nullable; minimum purchase threshold in BRL |
+| `maxDiscount` | NUMERIC(18, 2) | Nullable; maximum discount cap in BRL |
+| `estimatedPrice` | NUMERIC(18, 2) | Nullable; estimated discounted price (unverified at checkout) |
+| `reachesTarget` | BOOLEAN | Required; defaults to `false`; true when `estimatedPrice <= watch.targetPrice` |
+| `confidence` | VARCHAR(20) | Required (`HIGH`, `MEDIUM`, `LOW`, `KEYWORD_ONLY`, or `ON_PAGE`) |
+| `aiReason` | VARCHAR(500) | Nullable; concise summary of plausibility and caveats |
+| `expiresAt` | TIMESTAMP | Nullable; expiration timestamp when provided by source |
+| `isActive` | BOOLEAN | Required; defaults to `true`; set to `false` when expired or removed on a clean source sync |
+| `firstSeenAt` | TIMESTAMP | Required; defaults to current time |
+| `lastSeenAt` | TIMESTAMP | Required; defaults to current time |
+| `notifiedAt` | TIMESTAMP | Nullable; set only after Telegram or Resend delivery succeeds |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+The table has a unique constraint on (`watchId`, `fingerprint`) and a composite index on (`watchId`, `isActive`, `lastSeenAt`).
+
 ### `corporate_events` (`CorporateEvent`)
 
 | Column | PostgreSQL type | Constraints and behavior |
@@ -806,7 +862,6 @@ The table has indexes on (`mediaType`, `isViewed`, `imdbRating`), (`inWatchlist`
 
 The table has a composite index on (`runId`, `sourceKey`).
 
-
 ## Enums
 
 | Enum | Values |
@@ -827,6 +882,8 @@ The table has a composite index on (`runId`, `sourceKey`).
 | `PromotionStore` | `AMAZON_BR`, `MAGALU`, `OTHER` |
 | `PromotionStatus` | `ACTIVE`, `BOUGHT`, `ARCHIVED` |
 | `PromotionFetchStatus` | `NEVER_CHECKED`, `OK`, `OUT_OF_STOCK`, `BLOCKED`, `ERROR` |
+| `PromotionCouponSource` | `MELHORES_CARTOES`, `PELANDO`, `STORE_PAGE` |
+| `PromotionCouponDiscountType` | `PERCENTAGE`, `FIXED`, `UNKNOWN` |
 | `CorporateEventType` | `SPLIT`, `REVERSE_SPLIT`, `BONUS`, `INCORPORATION`, `TICKER_CHANGE`, `VOTING`, `MATERIAL_FACT`, `SUBSCRIPTION`, `SPIN_OFF`, `OPA_DELISTING`, `AMORTIZATION`, `OTHER` |
 | `CorporateEventStatus` | `PENDING`, `APPROVED`, `DISMISSED` |
 | `CorporateEventRunTrigger` | `SCHEDULED`, `MANUAL_UI`, `TELEGRAM` |

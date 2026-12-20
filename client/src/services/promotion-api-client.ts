@@ -1,6 +1,7 @@
 import { request } from './api-client';
 import type {
   CheckAllPromotionsResponse,
+  CheckPromotionCouponsResponse,
   CheckPromotionResponse,
   CreatePromotionData,
   PromotionPriceCheck,
@@ -40,6 +41,12 @@ export function checkPromotion(id: string): Promise<CheckPromotionResponse> {
 
 export function checkAllPromotions(): Promise<CheckAllPromotionsResponse> {
   return request<CheckAllPromotionsResponse>('/api/promotions/check-all', {
+    method: 'POST',
+  });
+}
+
+export function checkPromotionCoupons(): Promise<CheckPromotionCouponsResponse> {
+  return request<CheckPromotionCouponsResponse>('/api/promotions/check-coupons', {
     method: 'POST',
   });
 }

@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
 import { requirePermission } from '../middleware/permission-middleware.js';
 import { createPromotionRouter } from '../routes/promotion-routes.js';
+import type { PromotionCouponService } from '../services/promotion-coupon-service.js';
 import { createPromotionService } from '../services/promotion-service.js';
 
 function makeWatchRow(overrides: Record<string, unknown> = {}) {
@@ -60,6 +61,7 @@ function buildApp(
     provider: 'direct',
     errorMessage: null,
   }),
+  couponService?: PromotionCouponService,
 ) {
   const app = express();
   app.use(express.json());
@@ -74,7 +76,7 @@ function buildApp(
     fetchPrice,
     delayMs: 0,
   });
-  app.use('/api', createPromotionRouter(service));
+  app.use('/api', createPromotionRouter(service, couponService));
   return app;
 }
 
@@ -179,5 +181,34 @@ describe('promotion routes', () => {
 
     const res = await request(buildApp(fakeDb)).delete('/api/promotions/missing-id');
     expect(res.status).toBe(404);
+  });
+
+  it('runs on-demand coupon check via POST /api/promotions/check-coupons', async () => {
+    const fakeDb = makeFakeDb();
+    fakeDb.promotionWatch.findMany.mockResolvedValueOnce([makeWatchRow()]);
+
+    const couponService: PromotionCouponService = {
+      syncCouponsForActiveWatches: vi.fn().mockResolvedValue({
+        checkedSources: 2,
+        couponsFound: 10,
+        matchedCount: 1,
+        newMatchesCount: 1,
+        aiStatus: 'OK',
+        aiModel: 'gemini-3.5-flash-lite',
+        limitations: [],
+        sourceLogs: [],
+        unnotifiedMatches: [],
+      }),
+      markCouponsNotified: vi.fn().mockResolvedValue(undefined),
+      syncOnPageCouponForWatch: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const res = await request(buildApp(fakeDb, undefined, couponService)).post(
+      '/api/promotions/check-coupons',
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.matchedCount).toBe(1);
+    expect(res.body.couponsFound).toBe(10);
+    expect(res.body.watches).toHaveLength(1);
   });
 });

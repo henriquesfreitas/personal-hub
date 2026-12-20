@@ -392,30 +392,43 @@ enum PromotionFetchStatus {
   ERROR
 }
 
+enum PromotionCouponSource {
+  MELHORES_CARTOES
+  PELANDO
+  STORE_PAGE
+}
+
+enum PromotionCouponDiscountType {
+  PERCENTAGE
+  FIXED
+  UNKNOWN
+}
+
 model PromotionWatch {
-  id                String                @id @default(uuid())
-  name              String                @db.VarChar(200)
-  url               String                @db.VarChar(2048)
-  store             PromotionStore        @default(OTHER)
-  externalId        String?               @db.VarChar(100)
-  targetPrice       Decimal               @db.Decimal(18, 2)
-  currentPrice      Decimal?              @db.Decimal(18, 2)
-  lowestPrice       Decimal?              @db.Decimal(18, 2)
+  id                String                 @id @default(uuid())
+  name              String                 @db.VarChar(200)
+  url               String                 @db.VarChar(2048)
+  store             PromotionStore         @default(OTHER)
+  externalId        String?                @db.VarChar(100)
+  targetPrice       Decimal                @db.Decimal(18, 2)
+  currentPrice      Decimal?               @db.Decimal(18, 2)
+  lowestPrice       Decimal?               @db.Decimal(18, 2)
   lowestPriceAt     DateTime?
   lastCheckedAt     DateTime?
-  lastFetchStatus   PromotionFetchStatus  @default(NEVER_CHECKED)
-  lastFetchProvider String?               @db.VarChar(50)
-  lastFetchError    String?               @db.VarChar(500)
-  lastAlertedPrice  Decimal?              @db.Decimal(18, 2)
+  lastFetchStatus   PromotionFetchStatus   @default(NEVER_CHECKED)
+  lastFetchProvider String?                @db.VarChar(50)
+  lastFetchError    String?                @db.VarChar(500)
+  lastAlertedPrice  Decimal?               @db.Decimal(18, 2)
   lastAlertedAt     DateTime?
-  notes             String?               @db.VarChar(1000)
-  status            PromotionStatus       @default(ACTIVE)
+  notes             String?                @db.VarChar(1000)
+  status            PromotionStatus        @default(ACTIVE)
   boughtAt          DateTime?
-  boughtPrice       Decimal?              @db.Decimal(18, 2)
+  boughtPrice       Decimal?               @db.Decimal(18, 2)
   archivedAt        DateTime?
-  createdAt         DateTime              @default(now())
-  updatedAt         DateTime              @updatedAt
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
   checks            PromotionPriceCheck[]
+  coupons           PromotionCouponMatch[]
 
   @@index([status, createdAt])
   @@map("promotion_watches")
@@ -433,6 +446,37 @@ model PromotionPriceCheck {
 
   @@index([watchId, checkedAt])
   @@map("promotion_price_checks")
+}
+
+model PromotionCouponMatch {
+  id             String                      @id @default(uuid())
+  watchId        String
+  watch          PromotionWatch              @relation(fields: [watchId], references: [id], onDelete: Cascade)
+  fingerprint    String                      @db.VarChar(255)
+  source         PromotionCouponSource
+  sourceUrl      String                      @db.VarChar(1000)
+  code           String?                     @db.VarChar(100)
+  title          String                      @db.VarChar(300)
+  description    String?                     @db.VarChar(1000)
+  discountType   PromotionCouponDiscountType @default(UNKNOWN)
+  discountValue  Decimal?                    @db.Decimal(18, 2)
+  minSpend       Decimal?                    @db.Decimal(18, 2)
+  maxDiscount    Decimal?                    @db.Decimal(18, 2)
+  estimatedPrice Decimal?                    @db.Decimal(18, 2)
+  reachesTarget  Boolean                     @default(false)
+  confidence     String                      @db.VarChar(20)
+  aiReason       String?                     @db.VarChar(500)
+  expiresAt      DateTime?
+  isActive       Boolean                     @default(true)
+  firstSeenAt    DateTime                    @default(now())
+  lastSeenAt     DateTime                    @default(now())
+  notifiedAt     DateTime?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@unique([watchId, fingerprint])
+  @@index([watchId, isActive, lastSeenAt])
+  @@map("promotion_coupon_matches")
 }
 
 enum CorporateEventType {

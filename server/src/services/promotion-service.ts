@@ -1,5 +1,6 @@
 import type {
   PrismaClient,
+  PromotionCouponMatch,
   PromotionFetchStatus,
   PromotionPriceCheck,
   PromotionStatus,
@@ -10,6 +11,12 @@ import {
   evaluatePromotionAlert,
   type PromotionAlertEvaluation,
 } from './promotion-alert-service.js';
+import {
+  createPromotionCouponService,
+  serializeCouponMatch,
+  type PromotionCouponService,
+} from './promotion-coupon-service.js';
+import type { PromotionCouponMatchDto } from './promotion-coupon-types.js';
 import {
   fetchProductPrice,
   type PriceFetchOutcome,
@@ -56,6 +63,7 @@ export interface PromotionWatchDto {
   createdAt: string;
   updatedAt: string;
   isTargetReached: boolean;
+  coupons: PromotionCouponMatchDto[];
 }
 
 export interface PromotionCheckResult {
@@ -118,7 +126,9 @@ export function serializePriceCheck(row: PromotionPriceCheck): PromotionPriceChe
   };
 }
 
-export function serializeWatch(row: PromotionWatch): PromotionWatchDto {
+export function serializeWatch(
+  row: PromotionWatch & { coupons?: PromotionCouponMatch[] },
+): PromotionWatchDto {
   const targetPrice = toNumberOrNull(row.targetPrice) ?? 0;
   const currentPrice = toNumberOrNull(row.currentPrice);
   const isTargetReached =
@@ -151,12 +161,14 @@ export function serializeWatch(row: PromotionWatch): PromotionWatchDto {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     isTargetReached,
+    coupons: Array.isArray(row.coupons) ? row.coupons.map(serializeCouponMatch) : [],
   };
 }
 
 export interface PromotionServiceDeps {
   db: PrismaClient;
   fetchPrice?: (target: PriceFetchTarget) => Promise<PriceFetchOutcome>;
+  couponService?: PromotionCouponService;
   delayMs?: number;
   now?: () => Date;
 }
@@ -186,10 +198,24 @@ export interface PromotionService {
 export function createPromotionService(deps: PromotionServiceDeps): PromotionService {
   const { db } = deps;
   const fetchPrice = deps.fetchPrice ?? ((target: PriceFetchTarget) => fetchProductPrice(target));
+  const couponService =
+    deps.couponService ??
+    createPromotionCouponService({ db, ...(deps.now ? { now: deps.now } : {}) });
   const delayMs = deps.delayMs ?? 1_000;
   const nowFn = deps.now ?? (() => new Date());
 
   let batchCheckRunning = false;
+
+  const activeCouponsInclude = {
+    coupons: {
+      where: { isActive: true },
+      orderBy: [
+        { reachesTarget: 'desc' as const },
+        { estimatedPrice: 'asc' as const },
+        { lastSeenAt: 'desc' as const },
+      ],
+    },
+  };
 
   async function runCheckForRow(existing: PromotionWatch): Promise<PromotionCheckResult> {
     const checkedAt = nowFn();
@@ -242,8 +268,31 @@ export function createPromotionService(deps: PromotionServiceDeps): PromotionSer
           lastFetchError: outcome.errorMessage,
           ...(alertEvaluation.shouldResetAlertState ? { lastAlertedPrice: null } : {}),
         },
+        include: activeCouponsInclude,
       }),
     ]);
+
+    if (outcome.status === 'OK' && outcome.onPageCoupon !== undefined) {
+      await couponService.syncOnPageCouponForWatch(
+        updatedWatch,
+        fetchedPrice,
+        outcome.onPageCoupon,
+        checkedAt,
+      );
+      if (typeof (db as { promotionCouponMatch?: unknown }).promotionCouponMatch !== 'undefined') {
+        const refreshed = await db.promotionWatch.findUnique({
+          where: { id: existing.id },
+          include: activeCouponsInclude,
+        });
+        if (refreshed) {
+          return {
+            watch: serializeWatch(refreshed),
+            check: serializePriceCheck(checkRow),
+            alertEvaluation,
+          };
+        }
+      }
+    }
 
     return {
       watch: serializeWatch(updatedWatch),
@@ -256,6 +305,7 @@ export function createPromotionService(deps: PromotionServiceDeps): PromotionSer
     async listWatches(): Promise<PromotionWatchDto[]> {
       const rows = await db.promotionWatch.findMany({
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        include: activeCouponsInclude,
       });
       return rows.map(serializeWatch);
     },

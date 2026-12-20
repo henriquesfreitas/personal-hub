@@ -5,6 +5,7 @@ import {
   buildPromotionStdoutSummary,
   runPromotionPriceAlertsJob,
 } from '../jobs/promotion-price-alerts.js';
+import type { PromotionCouponService } from '../services/promotion-coupon-service.js';
 import type { PromotionService, PromotionWatchDto } from '../services/promotion-service.js';
 
 function makeWatchDto(overrides: Partial<PromotionWatchDto> = {}): PromotionWatchDto {
@@ -32,6 +33,7 @@ function makeWatchDto(overrides: Partial<PromotionWatchDto> = {}): PromotionWatc
     createdAt: '2026-12-13T10:00:00.000Z',
     updatedAt: '2026-12-13T12:00:00.000Z',
     isTargetReached: true,
+    coupons: [],
     ...overrides,
   };
 }
@@ -464,5 +466,109 @@ describe('promotion-price-alerts job', () => {
     ).rejects.toThrow('DB connection lost');
 
     expect(sendErrorEmail).toHaveBeenCalledOnce();
+  });
+
+  it('sends Telegram alert for newly matched coupons and marks them notified only after delivery succeeds', async () => {
+    const watch = makeWatchDto({ currentPrice: 650, targetPrice: 600, isTargetReached: false });
+    const service = makeMockService({
+      checkAllActiveWatches: vi.fn().mockResolvedValue([
+        {
+          watch,
+          check: {
+            id: 'c-1',
+            watchId: watch.id,
+            price: 650,
+            status: 'OK',
+            provider: 'direct',
+            errorMessage: null,
+            checkedAt: '2026-12-20T12:15:00.000Z',
+          },
+          alertEvaluation: {
+            shouldAlert: false,
+            reason: 'NONE',
+            nextLastAlertedPrice: null,
+            shouldResetAlertState: false,
+          },
+        },
+      ]),
+    });
+
+    const couponService: PromotionCouponService = {
+      syncCouponsForActiveWatches: vi.fn().mockResolvedValue({
+        checkedSources: 2,
+        couponsFound: 5,
+        matchedCount: 1,
+        newMatchesCount: 1,
+        aiStatus: 'OK',
+        aiModel: 'gemini-3.5-flash-lite',
+        limitations: [],
+        sourceLogs: [
+          {
+            source: 'MELHORES_CARTOES',
+            target: 'https://www.melhorescartoes.com.br/cupom-desconto.html',
+            storeKey: null,
+            status: 'OK',
+            couponsFound: 5,
+            provider: 'direct',
+            errorMessage: null,
+          },
+        ],
+        unnotifiedMatches: [
+          {
+            watchId: watch.id,
+            watchName: watch.name,
+            watchStore: watch.store,
+            watchUrl: watch.url,
+            watchCurrentPrice: 650,
+            watchTargetPrice: 600,
+            coupon: {
+              id: 'match-1',
+              watchId: watch.id,
+              fingerprint: 'amazon:code:TECH10',
+              source: 'MELHORES_CARTOES',
+              sourceUrl: 'https://www.amazon.com.br/promo',
+              code: 'TECH10',
+              title: '10% OFF em eletrônicos',
+              description: null,
+              discountType: 'PERCENTAGE',
+              discountValue: 10,
+              minSpend: 300,
+              maxDiscount: null,
+              estimatedPrice: 585,
+              reachesTarget: true,
+              confidence: 'HIGH',
+              aiReason: 'Válido em eletrônicos no app.',
+              expiresAt: null,
+              isActive: true,
+              firstSeenAt: '2026-12-20T12:15:00.000Z',
+              lastSeenAt: '2026-12-20T12:15:00.000Z',
+              notifiedAt: null,
+            },
+          },
+        ],
+      }),
+      markCouponsNotified: vi.fn().mockResolvedValue(undefined),
+      syncOnPageCouponForWatch: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const fetchFn = vi.fn().mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
+    const summary = await runPromotionPriceAlertsJob({
+      service,
+      couponService,
+      env: { TELEGRAM_BOT_TOKEN: 'bot-token', TELEGRAM_CHAT_ID: '12345' },
+      fetchFn: fetchFn as unknown as typeof fetch,
+      log: () => undefined,
+    });
+
+    expect(summary.delivery).toBe('telegram');
+    expect(summary.couponAlertsCount).toBe(1);
+    expect(couponService.markCouponsNotified).toHaveBeenCalledWith(['match-1']);
+
+    const requestInit = fetchFn.mock.calls[0]?.[1] as { body: string };
+    const body = JSON.parse(requestInit.body) as { text: string };
+    expect(body.text).toContain('possible coupons found');
+    expect(body.text).toContain('TECH10');
+    expect(body.text).toContain('reaches target!');
+    expect(body.text).toContain('verify at checkout');
   });
 });

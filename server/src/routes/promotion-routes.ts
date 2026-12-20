@@ -2,6 +2,11 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma-client.js';
 import {
+  createPromotionCouponService,
+  PromotionCouponSyncInProgressError,
+  type PromotionCouponService,
+} from '../services/promotion-coupon-service.js';
+import {
   createPromotionService,
   PromotionCheckInProgressError,
   PromotionInvalidStateError,
@@ -27,7 +32,10 @@ function handleServiceError(res: Response, error: unknown): boolean {
     res.status(400).json({ error: error.message });
     return true;
   }
-  if (error instanceof PromotionCheckInProgressError) {
+  if (
+    error instanceof PromotionCheckInProgressError ||
+    error instanceof PromotionCouponSyncInProgressError
+  ) {
     res.status(409).json({ error: error.message });
     return true;
   }
@@ -36,6 +44,7 @@ function handleServiceError(res: Response, error: unknown): boolean {
 
 export function createPromotionRouter(
   service: PromotionService = createPromotionService({ db: prisma }),
+  couponService: PromotionCouponService = createPromotionCouponService({ db: prisma }),
 ): Router {
   const router = Router();
 
@@ -60,6 +69,27 @@ export function createPromotionRouter(
       res.json({
         checkedCount: results.length,
         watches: results.map((entry) => entry.watch),
+      });
+    } catch (error: unknown) {
+      if (handleServiceError(res, error)) return;
+      throw error;
+    }
+  });
+
+  router.post('/promotions/check-coupons', async (_req: Request, res: Response) => {
+    try {
+      const summary = await couponService.syncCouponsForActiveWatches();
+      const watches = await service.listWatches();
+      res.json({
+        checkedSources: summary.checkedSources,
+        couponsFound: summary.couponsFound,
+        matchedCount: summary.matchedCount,
+        newMatchesCount: summary.newMatchesCount,
+        aiStatus: summary.aiStatus,
+        aiModel: summary.aiModel,
+        limitations: summary.limitations,
+        sourceLogs: summary.sourceLogs,
+        watches,
       });
     } catch (error: unknown) {
       if (handleServiceError(res, error)) return;
