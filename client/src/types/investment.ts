@@ -66,6 +66,8 @@ export interface InvestmentRecord {
   treasuryProductId: string | null;
   /** Full display name from the treasury product catalog. Null for STOCK investments. */
   treasuryProductName: string | null;
+  /** Explicit watchlist opt-in for corporate events monitoring. */
+  monitorCorporateEvents?: boolean;
   createdAt: string;
   updatedAt: string;
 }

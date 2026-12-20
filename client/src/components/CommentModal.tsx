@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pencil, Trash2, Check, X, ChevronDown, ChevronRight, ListOrdered, Info } from 'lucide-react';
+import { BellRing, Pencil, Trash2, Check, X, ChevronDown, ChevronRight, ListOrdered, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -12,7 +12,14 @@ import { useComments, useCreateComment, useUpdateComment, useDeleteComment, useL
 import { useOrders } from '@/hooks/useOrders';
 import type { OrderListItem } from '@/types/order';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useInvestmentPriceHistory, useUpdateInvestmentRecommendation, useUpdateInvestmentSector } from '@/hooks/useInvestments';
+import {
+  useInvestmentPriceHistory,
+  useUpdateCorporateEventMonitoring,
+  useUpdateInvestmentRecommendation,
+  useUpdateInvestmentSector,
+} from '@/hooks/useInvestments';
+import type { AppLanguage } from '@/i18n/language';
+import { corporateEventsCopy } from '@/i18n/corporate-events';
 import { INVESTMENT_SECTORS } from '@/lib/investment-sectors';
 import { getRecommendationColorClass } from '@/lib/recommendation';
 import type { CommentItem } from '@/types/comment';
@@ -367,6 +374,9 @@ interface CommentModalProps {
   investment?: InvestmentListItem | ArchivedInvestmentItem | null;
   activeInvestments?: InvestmentListItem[];
   onOpenOrders?: (investmentId: string) => void;
+  pendingEventCount?: number;
+  onOpenCorporateEvents?: (investmentId: string) => void;
+  language?: AppLanguage;
 }
 
 /**
@@ -395,6 +405,9 @@ export function CommentModal({
   investment = null,
   activeInvestments = [],
   onOpenOrders,
+  pendingEventCount = 0,
+  onOpenCorporateEvents,
+  language = 'en',
 }: CommentModalProps): React.JSX.Element | null {
   const [showInvestmentDetails, setShowInvestmentDetails] = useState(false);
   useEffect(() => {
@@ -425,6 +438,15 @@ export function CommentModal({
         </DialogHeader>
 
         <div className="grid gap-5 py-2">
+          {investment && investment.type === 'STOCK' && investment.archivedAt === null && (
+            <CorporateEventsMonitoringRow
+              investment={investment}
+              pendingEventCount={pendingEventCount}
+              onOpenCorporateEvents={onOpenCorporateEvents}
+              language={language}
+            />
+          )}
+
           <TickerOrderHistory key={`${investmentId}-${open}`} investmentId={investmentId} ticker={displayTitle} />
           {investment && (
             <section className="rounded-lg border">
@@ -459,6 +481,93 @@ export function CommentModal({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface CorporateEventsMonitoringRowProps {
+  investment: InvestmentListItem | ArchivedInvestmentItem;
+  pendingEventCount: number;
+  onOpenCorporateEvents?: ((investmentId: string) => void) | undefined;
+  language: AppLanguage;
+}
+
+function CorporateEventsMonitoringRow({
+  investment,
+  pendingEventCount,
+  onOpenCorporateEvents,
+  language,
+}: CorporateEventsMonitoringRowProps): React.JSX.Element {
+  const copy = corporateEventsCopy[language];
+  const updateMonitoring = useUpdateCorporateEventMonitoring();
+  const [checked, setChecked] = useState(Boolean(investment.monitorCorporateEvents));
+
+  useEffect(() => {
+    setChecked(Boolean(investment.monitorCorporateEvents));
+  }, [investment.id, investment.monitorCorporateEvents]);
+
+  const quantity = Number(investment.position.quantity);
+  const targetBuyQty =
+    investment.targetBuyQuantity !== null ? Number(investment.targetBuyQuantity) : 0;
+  const isAutoOwned = quantity > 0;
+  const isAutoPlannedBuy = !isAutoOwned && targetBuyQty > 0;
+
+  function handleToggle(nextValue: boolean): void {
+    const prev = checked;
+    setChecked(nextValue);
+    updateMonitoring.mutate(
+      { id: investment.id, monitorCorporateEvents: nextValue },
+      {
+        onSuccess: () => toast.success(copy.toasts.monitoringUpdated(nextValue)),
+        onError: (err) => {
+          setChecked(prev);
+          toast.error(err.message);
+        },
+      },
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2.5 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-muted-foreground">
+          {copy.monitoring.sectionLabel}:
+        </span>
+        {isAutoOwned ? (
+          <span className="rounded-full bg-green-500/15 px-2.5 py-0.5 text-xs font-medium text-green-700 dark:text-green-400">
+            {copy.monitoring.autoOwned}
+          </span>
+        ) : isAutoPlannedBuy ? (
+          <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300">
+            {copy.monitoring.autoPlannedBuy}
+          </span>
+        ) : (
+          <label
+            className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium"
+            title={copy.monitoring.followHelper}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={updateMonitoring.isPending}
+              onChange={(e) => handleToggle(e.target.checked)}
+              aria-label={copy.monitoring.followToggle}
+            />
+            <span>{copy.monitoring.followToggle}</span>
+          </label>
+        )}
+      </div>
+
+      {pendingEventCount > 0 && onOpenCorporateEvents && (
+        <button
+          type="button"
+          onClick={() => onOpenCorporateEvents(investment.id)}
+          className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-500/30 dark:text-amber-200"
+        >
+          <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{copy.monitoring.pendingAlertsPill(pendingEventCount)}</span>
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
+  Bell,
   ChevronDown,
   Eye,
   GraduationCap,
@@ -33,7 +34,8 @@ export type AppHeaderLanguage = 'en' | 'pt';
 export interface InvestmentHeaderAction {
   id: string;
   label: string;
-  icon: 'allocation' | 'planned-buys' | 'planned-sells' | 'watchlist';
+  icon: 'allocation' | 'planned-buys' | 'planned-sells' | 'watchlist' | 'corporate-events';
+  badgeCount?: number;
   onSelect: () => void;
 }
 
@@ -67,6 +69,7 @@ const ACTION_ICONS: Record<InvestmentHeaderAction['icon'], LucideIcon> = {
   'planned-buys': TrendingUp,
   'planned-sells': TrendingDown,
   watchlist: Eye,
+  'corporate-events': Bell,
 };
 
 const HEADER_COPY = {
@@ -306,7 +309,12 @@ export function AppHeader({
                               className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
                             >
                               <ActionIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />
-                              <span>{action.label}</span>
+                              <span className="flex-1">{action.label}</span>
+                              {action.badgeCount !== undefined && action.badgeCount > 0 && (
+                                <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                  {action.badgeCount}
+                                </span>
+                              )}
                             </button>
                           );
                         })}
@@ -519,6 +527,11 @@ export function AppHeader({
                             <ActionIcon aria-hidden="true" className="h-4 w-4" />
                           </span>
                           <span className="flex-1 truncate">{action.label}</span>
+                          {action.badgeCount !== undefined && action.badgeCount > 0 && (
+                            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                              {action.badgeCount}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

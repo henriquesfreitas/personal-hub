@@ -22,6 +22,7 @@ import {
   createFixedIncomeInvestment,
   type CreateFixedIncomeInvestmentPayload,
   updateCurrentValue,
+  updateCorporateEventMonitoring,
 } from '../services/investment-api-client';
 import type {
   ArchivedInvestmentItem,
@@ -299,5 +300,22 @@ export function useUpdateCurrentValue(): UseMutationResult<
     mutationFn: ({ id, currentValue }: UpdateCurrentValueInput) =>
       updateCurrentValue(id, currentValue),
     onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+  });
+}
+
+/** Toggles watchlist corporate events monitoring for an active STOCK investment. */
+export function useUpdateCorporateEventMonitoring(): UseMutationResult<
+  InvestmentRecord,
+  Error,
+  { id: string; monitorCorporateEvents: boolean }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, monitorCorporateEvents }) =>
+      updateCorporateEventMonitoring(id, monitorCorporateEvents),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: ['corporate-events'] });
+    },
   });
 }

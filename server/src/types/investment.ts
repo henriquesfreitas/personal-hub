@@ -53,6 +53,8 @@ export interface InvestmentRecord {
   treasuryProductId: string | null;
   /** Display name from the treasury product catalog. Null for STOCK investments. */
   treasuryProductName: string | null;
+  /** Explicit watchlist opt-in for corporate events monitoring. */
+  monitorCorporateEvents: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -131,4 +133,9 @@ export interface UpdateTargetPricesInput {
 /** Validated recommendation score, or null to clear the recommendation. */
 export interface UpdateInvestmentRecommendationInput {
   recommendation: number | null;
+}
+
+/** Validated input for toggling explicit corporate events monitoring on a stock investment. */
+export interface UpdateCorporateEventMonitoringInput {
+  monitorCorporateEvents: boolean;
 }

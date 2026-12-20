@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, RefreshCw, Search } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { AppHeader, type InvestmentHeaderAction } from '@/components/AppHeader';
 import { AddInvestmentForm } from '@/components/AddInvestmentForm';
@@ -10,7 +11,16 @@ import { ArchiveSection } from '@/components/ArchiveSection';
 import { AllOrdersSection } from '@/components/AllOrdersSection';
 import { CommentModal } from '@/components/CommentModal';
 import { PortfolioAllocationDialog } from '@/components/PortfolioAllocationDialog';
+import { CorporateEventsBanner } from '@/components/CorporateEventsBanner';
+import { CorporateEventReviewDialog } from '@/components/CorporateEventReviewDialog';
+import { CorporateEventRunLogsDialog } from '@/components/CorporateEventRunLogsDialog';
 import { useActiveInvestments, useArchivedInvestments } from '@/hooks/useInvestments';
+import {
+  useCorporateEvents,
+  useTriggerCorporateEventCheck,
+} from '@/hooks/useCorporateEvents';
+import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
+import { corporateEventsCopy } from '@/i18n/corporate-events';
 import type { InvestmentListItem } from '@/types/investment';
 import { getInvestmentDisplayName } from '@/lib/investment-helpers';
 
@@ -28,8 +38,53 @@ import { getInvestmentDisplayName } from '@/lib/investment-helpers';
 export function HomePage(): React.JSX.Element {
   const { data: investments = [], isLoading, isError, refetch, pricesLoading } = useActiveInvestments();
   const { data: archivedInvestments = [] } = useArchivedInvestments();
+  const [language, setLanguage] = useState<AppLanguage>(() => getInitialAppLanguage());
   const [watchlistOpen, setWatchlistOpen] = useState(false);
   const [allocationDialogOpen, setAllocationDialogOpen] = useState(false);
+
+  // ── Corporate Events state ───────────────────────────────────────────────────
+  const { data: pendingEventsData } = useCorporateEvents({ status: 'PENDING' });
+  const triggerEventCheck = useTriggerCorporateEventCheck();
+  const [eventsDialogOpen, setEventsDialogOpen] = useState(false);
+  const [eventsFilterInvestmentId, setEventsFilterInvestmentId] = useState<string | null>(null);
+  const [runLogsDialogOpen, setRunLogsDialogOpen] = useState(false);
+
+  const pendingEvents = useMemo(
+    () => pendingEventsData?.items ?? [],
+    [pendingEventsData?.items],
+  );
+  const isCheckingEvents =
+    triggerEventCheck.isPending || Boolean(pendingEventsData?.activeRun);
+  const eventsCopy = corporateEventsCopy[language];
+
+  const pendingEventCountByInvestmentId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of pendingEvents) {
+      counts.set(item.investmentId, (counts.get(item.investmentId) ?? 0) + 1);
+    }
+    return counts;
+  }, [pendingEvents]);
+
+  function handleLanguageChange(nextLanguage: AppLanguage): void {
+    setLanguage(nextLanguage);
+    saveAppLanguage(nextLanguage);
+  }
+
+  function handleCheckCorporateEventsNow(): void {
+    triggerEventCheck.mutate(undefined, {
+      onSuccess: () => {
+        toast.success(eventsCopy.checkStartedToast);
+      },
+      onError: (err) => {
+        toast.error(err.message);
+      },
+    });
+  }
+
+  function handleOpenCorporateEventsForTicker(investmentId: string): void {
+    setEventsFilterInvestmentId(investmentId);
+    setEventsDialogOpen(true);
+  }
   const hasPlannedBuys = investments.some((investment) => investment.targetBuyQuantity !== null
     && Number.isFinite(Number(investment.targetBuyQuantity))
     && Number(investment.targetBuyQuantity) > 0);
@@ -129,6 +184,16 @@ export function HomePage(): React.JSX.Element {
 
   const investmentActions: InvestmentHeaderAction[] = [
     {
+      id: 'corporate-events',
+      label: eventsCopy.headerAction,
+      icon: 'corporate-events',
+      badgeCount: pendingEvents.length,
+      onSelect: () => {
+        setEventsFilterInvestmentId(null);
+        setEventsDialogOpen(true);
+      },
+    },
+    {
       id: 'portfolio-allocation',
       label: 'Portfolio Allocation',
       icon: 'allocation',
@@ -167,6 +232,8 @@ export function HomePage(): React.JSX.Element {
         id="top"
         activePage="investments"
         containerVariant="wide"
+        language={language}
+        onLanguageChange={handleLanguageChange}
         investmentActions={investmentActions}
         searchSlot={(
           <TickerSearch
@@ -181,6 +248,19 @@ export function HomePage(): React.JSX.Element {
         )}
       />
       <main className="mx-auto w-full max-w-[1720px] px-2 py-6 sm:px-3 sm:py-8 lg:px-4">
+        <CorporateEventsBanner
+          pendingEvents={pendingEvents}
+          isChecking={isCheckingEvents}
+          language={language}
+          onReviewAll={() => {
+            setEventsFilterInvestmentId(null);
+            setEventsDialogOpen(true);
+          }}
+          onSelectTicker={handleOpenCorporateEventsForTicker}
+          onCheckNow={handleCheckCorporateEventsNow}
+          onOpenRunHistory={() => setRunLogsDialogOpen(true)}
+        />
+
         <section className="mb-6 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="mb-3 text-lg font-semibold">Add Investment</h2>
           <AddInvestmentForm />
@@ -214,6 +294,9 @@ export function HomePage(): React.JSX.Element {
           onTickerClick={handleTickerClick}
           watchlistOpen={watchlistOpen}
           onToggleWatchlist={() => setWatchlistOpen((open) => !open)}
+          pendingEventCountByInvestmentId={pendingEventCountByInvestmentId}
+          onCorporateEventBadgeClick={handleOpenCorporateEventsForTicker}
+          language={language}
         />
       </section>
 
@@ -238,6 +321,34 @@ export function HomePage(): React.JSX.Element {
         investment={modalInvestment}
         activeInvestments={investments}
         onOpenOrders={handleOpenTickerOrders}
+        pendingEventCount={
+          commentInvestmentId ? (pendingEventCountByInvestmentId.get(commentInvestmentId) ?? 0) : 0
+        }
+        onOpenCorporateEvents={(invId) => {
+          handleCommentModalOpenChange(false);
+          handleOpenCorporateEventsForTicker(invId);
+        }}
+        language={language}
+      />
+
+      {/* ── Corporate events dialogs ─────────────────────────────────────────── */}
+      <CorporateEventReviewDialog
+        open={eventsDialogOpen}
+        onOpenChange={setEventsDialogOpen}
+        language={language}
+        filterInvestmentId={eventsFilterInvestmentId}
+        onClearFilter={() => setEventsFilterInvestmentId(null)}
+        isChecking={isCheckingEvents}
+        onCheckNow={handleCheckCorporateEventsNow}
+        onOpenRunHistory={() => setRunLogsDialogOpen(true)}
+      />
+
+      <CorporateEventRunLogsDialog
+        open={runLogsDialogOpen}
+        onOpenChange={setRunLogsDialogOpen}
+        language={language}
+        isChecking={isCheckingEvents}
+        onCheckNow={handleCheckCorporateEventsNow}
       />
 
       {/* ── Order modal ──────────────────────────────────────────────────────── */}

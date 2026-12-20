@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { PlusCircle, Archive, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, MessageSquareText } from 'lucide-react';
+import { PlusCircle, Archive, ArrowDown, ArrowUp, ArrowUpDown, BellRing, ChevronDown, ChevronRight, MessageSquareText } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -36,6 +36,8 @@ import { fetchInvestmentPriceHistory } from '@/services/investment-api-client';
 import { PortfolioVariationDialog } from '@/components/PortfolioVariationDialog';
 import { PortfolioPlanNotesDialog } from '@/components/PortfolioPlanNotesDialog';
 import { getInitialPortfolioPlanLanguage, portfolioPlanCopy } from '@/i18n/portfolio-plan';
+import type { AppLanguage } from '@/i18n/language';
+import { corporateEventsCopy } from '@/i18n/corporate-events';
 
 interface InvestmentTableProps {
   investments: InvestmentListItem[];
@@ -46,6 +48,9 @@ interface InvestmentTableProps {
   onTickerClick: (id: string, ticker: string, sector: string | null, recommendation: number | null) => void;
   watchlistOpen?: boolean;
   onToggleWatchlist?: () => void;
+  pendingEventCountByInvestmentId?: ReadonlyMap<string, number>;
+  onCorporateEventBadgeClick?: (investmentId: string) => void;
+  language?: AppLanguage;
 }
 
 type SortKey =
@@ -127,6 +132,9 @@ export function InvestmentTable({
   onTickerClick,
   watchlistOpen = false,
   onToggleWatchlist = () => undefined,
+  pendingEventCountByInvestmentId,
+  onCorporateEventBadgeClick,
+  language = 'en',
 }: InvestmentTableProps): React.JSX.Element {
   const [sort, setSort] = React.useState<SortState>({ key: null, direction: 'ascending' });
   const [variationDialogOpen, setVariationDialogOpen] = React.useState(false);
@@ -295,6 +303,9 @@ export function InvestmentTable({
                 onAddOrder={onAddOrder}
                 onArchive={onArchive}
                 onTickerClick={onTickerClick}
+                pendingEventCount={pendingEventCountByInvestmentId?.get(investment.id) ?? 0}
+                onCorporateEventBadgeClick={onCorporateEventBadgeClick}
+                language={language}
               />
             ))}
           </TableBody>
@@ -354,6 +365,9 @@ export function InvestmentTable({
                   onAddOrder={onAddOrder}
                   onArchive={onArchive}
                   onTickerClick={onTickerClick}
+                  pendingEventCount={pendingEventCountByInvestmentId?.get(investment.id) ?? 0}
+                  onCorporateEventBadgeClick={onCorporateEventBadgeClick}
+                  language={language}
                 />
               ))}
             </div>
@@ -403,6 +417,9 @@ export function InvestmentTable({
                     onAddOrder={onAddOrder}
                     onArchive={onArchive}
                     onTickerClick={onTickerClick}
+                    pendingEventCount={pendingEventCountByInvestmentId?.get(investment.id) ?? 0}
+                    onCorporateEventBadgeClick={onCorporateEventBadgeClick}
+                    language={language}
                   />
                 ))}
               </TableBody>
@@ -419,6 +436,9 @@ export function InvestmentTable({
                 onAddOrder={onAddOrder}
                 onArchive={onArchive}
                 onTickerClick={onTickerClick}
+                pendingEventCount={pendingEventCountByInvestmentId?.get(investment.id) ?? 0}
+                onCorporateEventBadgeClick={onCorporateEventBadgeClick}
+                language={language}
               />
             ))}
           </div>}
@@ -954,6 +974,9 @@ interface InvestmentRowProps {
   onAddOrder: (investment: InvestmentListItem) => void;
   onArchive: (investment: InvestmentListItem) => void;
   onTickerClick: (id: string, ticker: string, sector: string | null, recommendation: number | null) => void;
+  pendingEventCount?: number;
+  onCorporateEventBadgeClick?: ((investmentId: string) => void) | undefined;
+  language?: AppLanguage;
 }
 
 /** Returns true when the investment has no orders (position quantity is "0.00000000"). */
@@ -961,7 +984,18 @@ function hasNoOrders(investment: InvestmentListItem): boolean {
   return parseFloat(investment.position.quantity) === 0;
 }
 
-function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTotal, portfolioTotalInvested, onAddOrder, onArchive, onTickerClick }: InvestmentRowProps): React.JSX.Element {
+function InvestmentRow({
+  investment,
+  pricesLoading = false,
+  portfolioCurrentTotal,
+  portfolioTotalInvested,
+  onAddOrder,
+  onArchive,
+  onTickerClick,
+  pendingEventCount = 0,
+  onCorporateEventBadgeClick,
+  language = 'en',
+}: InvestmentRowProps): React.JSX.Element {
   const { mutate: saveTargetPrices, isPending: isSavingTargets } = useUpdateTargetPrices();
   const { mutate: saveCurrentValue, isPending: isSavingCurrentValue } = useUpdateCurrentValue();
 
@@ -1070,13 +1104,27 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
   return (
     <TableRow>
       <TableCell className="font-medium">
-        <button
-          onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
-          aria-label={`View comments for ${displayLabel}`}
-          className={`cursor-pointer underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline text-left ${getRecommendationColorClass(investment.recommendation)}`}
-        >
-          {displayLabel}
-        </button>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+            aria-label={`View comments for ${displayLabel}`}
+            className={`cursor-pointer underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline text-left ${getRecommendationColorClass(investment.recommendation)}`}
+          >
+            {displayLabel}
+          </button>
+          {pendingEventCount > 0 && onCorporateEventBadgeClick && (
+            <button
+              type="button"
+              onClick={() => onCorporateEventBadgeClick(investment.id)}
+              title={corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}
+              aria-label={`${displayLabel}: ${corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}`}
+              className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-500/30 dark:text-amber-300"
+            >
+              <BellRing className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>{pendingEventCount}</span>
+            </button>
+          )}
+        </div>
       </TableCell>
       <TableCell>
         {investment.sector
@@ -1354,7 +1402,17 @@ function CompactInvestmentRow({
   );
 }
 
-function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurrentTotal, onAddOrder, onArchive, onTickerClick }: InvestmentRowProps): React.JSX.Element {
+function MobileInvestmentCard({
+  investment,
+  pricesLoading = false,
+  portfolioCurrentTotal,
+  onAddOrder,
+  onArchive,
+  onTickerClick,
+  pendingEventCount = 0,
+  onCorporateEventBadgeClick,
+  language = 'en',
+}: InvestmentRowProps): React.JSX.Element {
   const { mutate: saveTargetPrices, isPending: isSavingTargets } = useUpdateTargetPrices();
   const { mutate: saveCurrentValue, isPending: isSavingCurrentValue } = useUpdateCurrentValue();
   const isManual = isManualPriceAsset(investment);
@@ -1396,6 +1454,18 @@ function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurr
             >
               {displayLabel}
             </button>
+            {pendingEventCount > 0 && onCorporateEventBadgeClick && (
+              <button
+                type="button"
+                onClick={() => onCorporateEventBadgeClick(investment.id)}
+                title={corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}
+                aria-label={`${displayLabel}: ${corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}`}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-800 hover:bg-amber-500/30 dark:text-amber-300"
+              >
+                <BellRing className="h-3 w-3" aria-hidden="true" />
+                <span>{pendingEventCount}</span>
+              </button>
+            )}
             <span
               title="Daily variation"
               className={`shrink-0 rounded-md bg-muted px-2 py-1 text-xs font-semibold tabular-nums ${investment.type === 'STOCK' && investment.quote ? profitColorClass(investment.quote.dailyChangePercent) : 'text-muted-foreground'}`}

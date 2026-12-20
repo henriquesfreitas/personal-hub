@@ -132,6 +132,19 @@ print("• Kindle Paperwhite [Amazon BR]")
 """
 
 
+FAKE_EVENTS_PROCESS = """
+import sys
+
+mode = sys.argv[1]
+if mode == "fail":
+    print("synthetic events failure", file=sys.stderr)
+    raise SystemExit(8)
+print("📋 Finance Manager — Eventos Corporativos Pendentes")
+print("🔔 Pendentes (1):")
+print("• ITUB3 [Desdobramento] (15/12/2026): Desdobramento 2:1")
+"""
+
+
 class FakeTelegramApi:
     def __init__(self) -> None:
         self.messages: list[str] = []
@@ -218,6 +231,7 @@ class TelegramUpdateBotTests(unittest.TestCase):
         price_mode: str = "ok",
         concursos_mode: str = "ok",
         promos_mode: str = "ok",
+        events_mode: str = "ok",
         git_monitor: FakeGitMonitor | None = None,
         restart_command_prefix: list[str] | None = None,
     ) -> TelegramUpdateBot:
@@ -251,6 +265,13 @@ class TelegramUpdateBotTests(unittest.TestCase):
                 "-c",
                 FAKE_PROMOS_PROCESS,
                 promos_mode,
+            ],
+            events_command_prefix=[
+                sys.executable,
+                "-u",
+                "-c",
+                FAKE_EVENTS_PROCESS,
+                events_mode,
             ],
             git_monitor=git_monitor if git_monitor is not None else self.git_monitor,
             restart_command_prefix=restart_command_prefix
@@ -294,6 +315,7 @@ class TelegramUpdateBotTests(unittest.TestCase):
         messages = self.message_snapshot()
         self.assertEqual(len(messages), 3)
         self.assertTrue(all("/update pull" in message for message in messages))
+        self.assertIn("/show events", messages[0])
 
     def test_pull_mode_reports_pull_only_and_success(self) -> None:
         self.bot.handle_message(self.message("/update pull"))
@@ -363,7 +385,10 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.bot.handle_message(self.message("/show balance"))
         self.assertEqual(
             self.message_snapshot(),
-            ["Usage: /show <price|concursos|promos>", "Usage: /show <price|concursos|promos>"],
+            [
+                "Usage: /show <price|concursos|promos|events>",
+                "Usage: /show <price|concursos|promos|events>",
+            ],
         )
 
     def test_show_concursos_returns_report(self) -> None:
@@ -395,6 +420,21 @@ class TelegramUpdateBotTests(unittest.TestCase):
         failure = next(message for message in self.message_snapshot() if "Promotions report failed" in message)
         self.assertIn("exit code 6", failure)
         self.assertIn("synthetic promos failure", failure)
+
+    def test_show_events_returns_report(self) -> None:
+        self.bot.handle_message(self.message("/show events"))
+        self.wait_for_idle()
+        messages = self.message_snapshot()
+        self.assertTrue(any("Loading pending corporate events" in message for message in messages))
+        self.assertTrue(any("ITUB3 [Desdobramento]" in message for message in messages))
+
+    def test_show_events_failure_includes_output_tail(self) -> None:
+        self.bot = self.make_bot(events_mode="fail")
+        self.bot.handle_message(self.message("/show events"))
+        self.wait_for_idle()
+        failure = next(message for message in self.message_snapshot() if "Corporate events report failed" in message)
+        self.assertIn("exit code 8", failure)
+        self.assertIn("synthetic events failure", failure)
 
     def test_show_price_is_refused_while_an_update_runs(self) -> None:
         self.bot.handle_message(self.message("/update frontend"))

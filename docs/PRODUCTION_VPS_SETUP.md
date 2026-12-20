@@ -89,6 +89,7 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | Price target alerts | 14:00 UTC Monday and Thursday (11:00 São Paulo time) |
 | IT Concursos search | 12:00 UTC Monday through Friday (09:00 São Paulo time) |
 | Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
+| Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
 | Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -116,7 +117,7 @@ The script `scripts/backup-db.sh` runs a PostgreSQL dump and uploads it to Cloud
 
 ### How it works
 
-- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, and `promotion_price_checks`
+- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, and `corporate_event_check_source_logs`
 - Compares per-table fingerprints against the last successful backup marker, so inserts, updates, and deletions identify the affected tables
 - If nothing changed, exits silently — no dump, no email
 - On change: runs `pg_dump | gzip`, uploads via `rclone`, and sends a success summary to Telegram
@@ -253,6 +254,7 @@ Send one of these commands in the private chat:
 /show price
 /show concursos
 /show promos
+/show events
 /update auto
 /update pull
 /update restart
@@ -275,7 +277,7 @@ By default (`AUTO_DEPLOY_ENABLED=true`), the Telegram bot service also polls `or
 - If a deploy fails, the failed commit SHA is recorded as attempted so the poller will not loop on the same broken commit; pushing a new fix commit automatically retries using the diff from the last successfully deployed commit, or you can retry manually with `/update auto`.
 - Set `AUTO_DEPLOY_ENABLED=false` in `.env` and restart the bot service to pause automatic polling while keeping `/update auto` available manually.
 
-`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. `/show concursos` prints the currently active (open and upcoming) IT concursos and the latest search run status without triggering a new scrape. `/show promos` prints the current promotion watches and alerts. Unlike the scheduled alerts, `/show` commands send reports to this chat only; they do not email, and do not depend on the cron schedule. Like the other commands, they work only from the authorized private chat and are refused while another operation is running. `/update auto` runs the same smart change-detection deployment and post-deploy tests on demand. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
+`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. `/show concursos` prints the currently active (open and upcoming) IT concursos and the latest search run status without triggering a new scrape. `/show promos` prints the current promotion watches and alerts. `/show events` prints currently pending corporate events and the latest monitor run status without triggering a new scrape. Unlike the scheduled alerts, `/show` commands send reports to this chat only; they do not email, and do not depend on the cron schedule. Like the other commands, they work only from the authorized private chat and are refused while another operation is running. `/update auto` runs the same smart change-detection deployment and post-deploy tests on demand. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
 
 To run the same tests manually on the VPS, use:
 

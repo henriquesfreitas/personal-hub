@@ -1,0 +1,381 @@
+import type { AppLanguage } from './language';
+import type { CorporateEventType } from '../types/corporate-event';
+
+export interface CorporateEventsCopy {
+  headerAction: string;
+  bannerTitle: (count: number) => string;
+  bannerRunning: string;
+  reviewSuggestions: string;
+  checkNow: string;
+  checking: string;
+  runHistory: string;
+  checkStartedToast: string;
+  dialogTitle: string;
+  dialogDescription: string;
+  filteredByTicker: (ticker: string) => string;
+  showAllTickers: string;
+  tabs: {
+    pending: string;
+    approved: string;
+    dismissed: string;
+  };
+  emptyTab: {
+    pending: string;
+    approved: string;
+    dismissed: string;
+  };
+  eventTypes: Record<CorporateEventType, string>;
+  eventDateLabel: string;
+  sourceLabel: string;
+  confidenceLabel: string;
+  openSource: string;
+  duplicateOrderWarning: (summary: string) => string;
+  missingBonusCostNotice: string;
+  archivedNotice: string;
+  controls: {
+    applyOrder: string;
+    orderType: string;
+    splitFactor: string;
+    bonusQuantity: string;
+    bonusUnitCost: string;
+    orderDate: string;
+    adjustTargets: string;
+    targetFactor: string;
+    renameTicker: string;
+    newTicker: string;
+    addComment: string;
+    commentLabel: string;
+  };
+  preview: {
+    title: string;
+    field: string;
+    before: string;
+    after: string;
+    ticker: string;
+    quantity: string;
+    averagePrice: string;
+    targetBuyPrice: string;
+    targetSellPrice: string;
+    targetBuyQuantity: string;
+    targetSellQuantity: string;
+    noMutationNote: string;
+  };
+  actions: {
+    approveAndApply: string;
+    applying: string;
+    dismiss: string;
+    reopen: string;
+  };
+  appliedSummary: {
+    title: string;
+    orderCreated: string;
+    targetsScaled: string;
+    tickerRenamed: string;
+    commentSaved: string;
+    commentOnly: string;
+  };
+  toasts: {
+    approved: (ticker: string) => string;
+    dismissed: string;
+    reopened: string;
+    monitoringUpdated: (enabled: boolean) => string;
+  };
+  runLogs: {
+    title: string;
+    description: string;
+    empty: string;
+    triggerScheduled: string;
+    triggerManual: string;
+    triggerTelegram: string;
+    tickersChecked: string;
+    rawEvents: string;
+    newAlerts: string;
+    aiModel: string;
+    telegramSent: string;
+    limitations: string;
+    sourceCol: string;
+    statusCol: string;
+    fetchedCol: string;
+    matchedCol: string;
+    durationCol: string;
+    notesCol: string;
+  };
+  monitoring: {
+    sectionLabel: string;
+    autoOwned: string;
+    autoPlannedBuy: string;
+    followToggle: string;
+    followHelper: string;
+    pendingAlertsPill: (count: number) => string;
+    rowBadgeTitle: (count: number) => string;
+  };
+}
+
+export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
+  en: {
+    headerAction: 'Corporate Events',
+    bannerTitle: (count) =>
+      count === 1
+        ? '1 pending corporate event awaiting review'
+        : `${String(count)} pending corporate events awaiting review`,
+    bannerRunning: 'Checking corporate events across Yahoo Finance, B3, CVM, and Fundos.NET…',
+    reviewSuggestions: 'Review Suggestions',
+    checkNow: 'Check Now',
+    checking: 'Checking…',
+    runHistory: 'Run History',
+    checkStartedToast: 'Corporate events check started.',
+    dialogTitle: 'Corporate Events & Approval Suggestions',
+    dialogDescription:
+      'Review detected splits, reverse splits, bonuses, ticker changes, assemblies, and material facts. All selected adjustments apply atomically.',
+    filteredByTicker: (ticker) => `Filtered by ${ticker}`,
+    showAllTickers: 'Show all tickers',
+    tabs: {
+      pending: 'Pending',
+      approved: 'Approved',
+      dismissed: 'Dismissed',
+    },
+    emptyTab: {
+      pending: 'No pending corporate event alerts right now.',
+      approved: 'No approved corporate events yet.',
+      dismissed: 'No dismissed corporate events.',
+    },
+    eventTypes: {
+      SPLIT: 'Split',
+      REVERSE_SPLIT: 'Reverse Split',
+      BONUS: 'Bonus',
+      INCORPORATION: 'Incorporation',
+      TICKER_CHANGE: 'Ticker Change',
+      VOTING: 'Assembly / Voting',
+      MATERIAL_FACT: 'Material Fact',
+      SUBSCRIPTION: 'Subscription',
+      SPIN_OFF: 'Spin-off',
+      OPA_DELISTING: 'OPA / Delisting',
+      AMORTIZATION: 'Amortization',
+      OTHER: 'Other Event',
+    },
+    eventDateLabel: 'Event date',
+    sourceLabel: 'Source',
+    confidenceLabel: 'Confidence',
+    openSource: 'Open source',
+    duplicateOrderWarning: (summary) =>
+      `A matching order already exists within ±5 days (${summary}). Order creation was unchecked by default to avoid duplicates.`,
+    missingBonusCostNotice:
+      'IRPF attributed unit cost (> 0) is required to create a BONUS order. Enter the unit cost below or uncheck order creation to approve comment-only.',
+    archivedNotice: 'This investment is archived and cannot be mutated via event approval.',
+    controls: {
+      applyOrder: 'Create adjustment order',
+      orderType: 'Order type',
+      splitFactor: 'Split factor',
+      bonusQuantity: 'Bonus quantity',
+      bonusUnitCost: 'Attributed unit cost (R$)',
+      orderDate: 'Order date',
+      adjustTargets: 'Scale buy/sell target prices & planned quantities',
+      targetFactor: 'Target scaling factor',
+      renameTicker: 'Rename ticker in-place (preserves orders & comments)',
+      newTicker: 'New ticker',
+      addComment: 'Save ticker comment on approval',
+      commentLabel: 'Comment text',
+    },
+    preview: {
+      title: 'Before → After Preview',
+      field: 'Field',
+      before: 'Before',
+      after: 'After',
+      ticker: 'Ticker',
+      quantity: 'Quantity',
+      averagePrice: 'Average price',
+      targetBuyPrice: 'Target buy price',
+      targetSellPrice: 'Target sell price',
+      targetBuyQuantity: 'Target buy qty',
+      targetSellQuantity: 'Target sell qty',
+      noMutationNote: 'No position, target, or ticker mutations selected (comment / record only).',
+    },
+    actions: {
+      approveAndApply: 'Approve & Apply',
+      applying: 'Applying…',
+      dismiss: 'Dismiss',
+      reopen: 'Reopen to Pending',
+    },
+    appliedSummary: {
+      title: 'Applied changes',
+      orderCreated: 'Order created',
+      targetsScaled: 'Targets scaled',
+      tickerRenamed: 'Ticker renamed',
+      commentSaved: 'Comment recorded',
+      commentOnly: 'Marked approved without portfolio mutation',
+    },
+    toasts: {
+      approved: (ticker) => `Corporate event approved and applied to ${ticker}.`,
+      dismissed: 'Corporate event dismissed.',
+      reopened: 'Corporate event reopened to pending.',
+      monitoringUpdated: (enabled) =>
+        enabled
+          ? 'Corporate events monitoring enabled for this watchlist ticker.'
+          : 'Corporate events monitoring disabled for this watchlist ticker.',
+    },
+    runLogs: {
+      title: 'Corporate Events Check History',
+      description: 'Recent scheduled and manual checks across Yahoo Finance, B3, CVM IPE, and Fundos.NET.',
+      empty: 'No corporate event checks have been executed yet.',
+      triggerScheduled: 'Scheduled',
+      triggerManual: 'Manual',
+      triggerTelegram: 'Telegram',
+      tickersChecked: 'Tickers',
+      rawEvents: 'Raw events',
+      newAlerts: 'New alerts',
+      aiModel: 'AI',
+      telegramSent: 'Telegram sent',
+      limitations: 'Warnings & limitations',
+      sourceCol: 'Source',
+      statusCol: 'Status',
+      fetchedCol: 'Fetched',
+      matchedCol: 'Matched',
+      durationCol: 'Duration',
+      notesCol: 'Notes',
+    },
+    monitoring: {
+      sectionLabel: 'Corporate Events Monitoring',
+      autoOwned: 'Auto-monitored (active position)',
+      autoPlannedBuy: 'Auto-monitored (planned buy)',
+      followToggle: 'Follow corporate events',
+      followHelper: 'Receive alerts for splits, bonuses, assemblies, and material facts even with 0 shares.',
+      pendingAlertsPill: (count) =>
+        count === 1 ? '1 pending event' : `${String(count)} pending events`,
+      rowBadgeTitle: (count) =>
+        count === 1 ? '1 pending corporate event — click to review' : `${String(count)} pending corporate events — click to review`,
+    },
+  },
+  pt: {
+    headerAction: 'Eventos Corporativos',
+    bannerTitle: (count) =>
+      count === 1
+        ? '1 evento corporativo pendente de revisão'
+        : `${String(count)} eventos corporativos pendentes de revisão`,
+    bannerRunning: 'Verificando eventos corporativos no Yahoo Finance, B3, CVM e Fundos.NET…',
+    reviewSuggestions: 'Revisar Sugestões',
+    checkNow: 'Verificar Agora',
+    checking: 'Verificando…',
+    runHistory: 'Histórico de Execuções',
+    checkStartedToast: 'Verificação de eventos corporativos iniciada.',
+    dialogTitle: 'Eventos Corporativos e Sugestões de Aprovação',
+    dialogDescription:
+      'Revise desdobramentos, grupamentos, bonificações, mudanças de ticker, assembleias e fatos relevantes. Todos os ajustes selecionados são aplicados atomicamente.',
+    filteredByTicker: (ticker) => `Filtrado por ${ticker}`,
+    showAllTickers: 'Mostrar todos os ativos',
+    tabs: {
+      pending: 'Pendentes',
+      approved: 'Aprovados',
+      dismissed: 'Dispensados',
+    },
+    emptyTab: {
+      pending: 'Nenhum evento corporativo pendente no momento.',
+      approved: 'Nenhum evento corporativo aprovado ainda.',
+      dismissed: 'Nenhum evento corporativo dispensado.',
+    },
+    eventTypes: {
+      SPLIT: 'Desdobramento',
+      REVERSE_SPLIT: 'Grupamento',
+      BONUS: 'Bonificação',
+      INCORPORATION: 'Incorporação',
+      TICKER_CHANGE: 'Mudança de Ticker',
+      VOTING: 'Assembleia / Votação',
+      MATERIAL_FACT: 'Fato Relevante',
+      SUBSCRIPTION: 'Subscrição',
+      SPIN_OFF: 'Cisão',
+      OPA_DELISTING: 'OPA / Deslistagem',
+      AMORTIZATION: 'Amortização',
+      OTHER: 'Outro Evento',
+    },
+    eventDateLabel: 'Data do evento',
+    sourceLabel: 'Fonte',
+    confidenceLabel: 'Confiança',
+    openSource: 'Abrir fonte',
+    duplicateOrderWarning: (summary) =>
+      `Já existe uma ordem semelhante em ±5 dias (${summary}). A criação da ordem foi desmarcada por padrão para evitar duplicidade.`,
+    missingBonusCostNotice:
+      'O custo atribuído IRPF (> 0) é obrigatório para lançar uma ordem de BONIFICAÇÃO. Preencha o custo unitário abaixo ou desmarque a ordem para aprovar apenas o comentário.',
+    archivedNotice: 'Este investimento está arquivado e não pode ser alterado pela aprovação.',
+    controls: {
+      applyOrder: 'Criar ordem de ajuste',
+      orderType: 'Tipo de ordem',
+      splitFactor: 'Fator do split',
+      bonusQuantity: 'Qtd. bonificada',
+      bonusUnitCost: 'Custo atribuído (R$)',
+      orderDate: 'Data da ordem',
+      adjustTargets: 'Ajustar preços-alvo e quantidades planejadas',
+      targetFactor: 'Fator de ajuste dos alvos',
+      renameTicker: 'Renomear ticker (preserva ordens e comentários)',
+      newTicker: 'Novo ticker',
+      addComment: 'Salvar comentário no ativo ao aprovar',
+      commentLabel: 'Texto do comentário',
+    },
+    preview: {
+      title: 'Prévia Antes → Depois',
+      field: 'Campo',
+      before: 'Antes',
+      after: 'Depois',
+      ticker: 'Ticker',
+      quantity: 'Quantidade',
+      averagePrice: 'Preço médio',
+      targetBuyPrice: 'Alvo de compra',
+      targetSellPrice: 'Alvo de venda',
+      targetBuyQuantity: 'Qtd. compra planejada',
+      targetSellQuantity: 'Qtd. venda planejada',
+      noMutationNote: 'Nenhuma alteração de posição, alvo ou ticker selecionada (apenas registro/comentário).',
+    },
+    actions: {
+      approveAndApply: 'Aprovar e Aplicar',
+      applying: 'Aplicando…',
+      dismiss: 'Dispensar',
+      reopen: 'Reabrir para Pendente',
+    },
+    appliedSummary: {
+      title: 'Alterações aplicadas',
+      orderCreated: 'Ordem criada',
+      targetsScaled: 'Alvos ajustados',
+      tickerRenamed: 'Ticker renomeado',
+      commentSaved: 'Comentário salvo',
+      commentOnly: 'Aprovado sem alteração na carteira',
+    },
+    toasts: {
+      approved: (ticker) => `Evento corporativo aprovado e aplicado em ${ticker}.`,
+      dismissed: 'Evento corporativo dispensado.',
+      reopened: 'Evento corporativo reaberto para pendente.',
+      monitoringUpdated: (enabled) =>
+        enabled
+          ? 'Monitoramento de eventos corporativos ativado para este ativo da watchlist.'
+          : 'Monitoramento de eventos corporativos desativado para este ativo da watchlist.',
+    },
+    runLogs: {
+      title: 'Histórico de Verificações de Eventos',
+      description: 'Execuções agendadas e manuais no Yahoo Finance, B3, CVM IPE e Fundos.NET.',
+      empty: 'Nenhuma verificação de eventos corporativos foi executada ainda.',
+      triggerScheduled: 'Agendada',
+      triggerManual: 'Manual',
+      triggerTelegram: 'Telegram',
+      tickersChecked: 'Ativos',
+      rawEvents: 'Brutos',
+      newAlerts: 'Novos alertas',
+      aiModel: 'IA',
+      telegramSent: 'Telegram enviado',
+      limitations: 'Avisos e limitações',
+      sourceCol: 'Fonte',
+      statusCol: 'Status',
+      fetchedCol: 'Buscados',
+      matchedCol: 'Encontrados',
+      durationCol: 'Duração',
+      notesCol: 'Observações',
+    },
+    monitoring: {
+      sectionLabel: 'Monitoramento de Eventos Corporativos',
+      autoOwned: 'Monitorado automaticamente (posição ativa)',
+      autoPlannedBuy: 'Monitorado automaticamente (compra planejada)',
+      followToggle: 'Acompanhar eventos corporativos',
+      followHelper: 'Receba alertas de splits, bonificações, assembleias e fatos relevantes mesmo com quantidade 0.',
+      pendingAlertsPill: (count) =>
+        count === 1 ? '1 evento pendente' : `${String(count)} eventos pendentes`,
+      rowBadgeTitle: (count) =>
+        count === 1 ? '1 evento corporativo pendente — clique para revisar' : `${String(count)} eventos corporativos pendentes — clique para revisar`,
+    },
+  },
+};

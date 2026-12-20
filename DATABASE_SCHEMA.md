@@ -9,11 +9,13 @@ erDiagram
     TREASURY_PRODUCTS o|--o{ INVESTMENTS : "catalog product"
     INVESTMENTS ||--o{ ORDERS : has
     INVESTMENTS ||--o{ COMMENTS : has
+    INVESTMENTS ||--o{ CORPORATE_EVENTS : tracks
     ADMIN_USERS ||--o{ ADMIN_SESSIONS : has
     ADMIN_USERS ||--o{ BUDGETS : owns
     BUDGETS ||--o{ BUDGET_ITEMS : contains
     CONCURSO_SEARCH_RUNS ||--o{ CONCURSO_SEARCH_SOURCE_LOGS : records
     PROMOTION_WATCHES ||--o{ PROMOTION_PRICE_CHECKS : records
+    CORPORATE_EVENT_CHECK_RUNS ||--o{ CORPORATE_EVENT_CHECK_SOURCE_LOGS : records
 
     TREASURY_PRODUCTS {
         uuid id PK
@@ -36,6 +38,9 @@ erDiagram
         varchar displayName "nullable"
         FixedIncomeType fixedIncomeType "nullable"
         uuid treasuryProductId FK "nullable"
+        boolean monitorCorporateEvents
+        varchar cvmCode "nullable"
+        varchar cnpj "nullable"
         datetime createdAt
         datetime updatedAt
     }
@@ -223,6 +228,64 @@ erDiagram
         varchar errorMessage "nullable"
         datetime checkedAt
     }
+    CORPORATE_EVENTS {
+        uuid id PK
+        uuid investmentId FK
+        varchar fingerprint UK
+        CorporateEventType type
+        CorporateEventStatus status
+        varchar title
+        varchar summary
+        date eventDate "nullable"
+        datetime announcedAt "nullable"
+        varchar sourceName
+        varchar sourceUrl "nullable"
+        varchar aiConfidence "nullable"
+        jsonb suggestedAction "nullable"
+        jsonb appliedAction "nullable"
+        string appliedOrderId "nullable"
+        string appliedCommentId "nullable"
+        datetime notifiedAt "nullable"
+        datetime resolvedAt "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    CORPORATE_EVENT_CHECK_RUNS {
+        uuid id PK
+        CorporateEventRunTrigger trigger
+        CorporateEventRunStatus status
+        datetime startedAt
+        datetime finishedAt "nullable"
+        int tickersCheckedCount
+        int sourcesCheckedCount
+        int sourcesSucceededCount
+        int rawEventsFetchedCount
+        int newAlertsCount
+        varchar aiProvider "nullable"
+        varchar aiModel "nullable"
+        CorporateEventAiStatus aiStatus
+        varchar aiErrorMessage "nullable"
+        string limitations "array"
+        varchar errorMessage "nullable"
+        boolean telegramNotified
+        varchar telegramError "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    CORPORATE_EVENT_CHECK_SOURCE_LOGS {
+        uuid id PK
+        uuid runId FK
+        varchar sourceKey
+        varchar sourceName
+        CorporateEventSourceStatus status
+        int httpStatus "nullable"
+        int itemsFetched
+        int eventsMatched
+        int durationMs
+        varchar warningMessage "nullable"
+        varchar errorMessage "nullable"
+        datetime createdAt
+    }
 ```
 
 `UK` marks a unique column, `PK` a primary key, and `FK` a foreign key. `nullable` marks optional columns. Prisma model names are mapped to the lowercase table names shown in the diagram.
@@ -258,6 +321,9 @@ erDiagram
 | `displayName` | VARCHAR(120) | Nullable; human-readable name for `FIXED_INCOME` investments |
 | `fixedIncomeType` | `FixedIncomeType` | Nullable; subtype for `FIXED_INCOME` investments |
 | `treasuryProductId` | UUID | Nullable foreign key to `treasury_products.id` |
+| `monitorCorporateEvents` | BOOLEAN | Required; defaults to `false`; explicit watchlist opt-in for corporate events monitoring |
+| `cvmCode` | VARCHAR(20) | Nullable; cached B3/CVM issuer code for CVM IPE matching |
+| `cnpj` | VARCHAR(20) | Nullable; cached issuer/fund CNPJ for FNET/CVM matching |
 | `createdAt` | TIMESTAMP | Required; defaults to current time |
 | `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
 
@@ -502,6 +568,77 @@ The table has a composite index on (`status`, `createdAt`).
 
 The table has a composite index on (`watchId`, `checkedAt`).
 
+### `corporate_events` (`CorporateEvent`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `investmentId` | UUID | Required foreign key to `investments.id`; delete restricted |
+| `fingerprint` | VARCHAR(255) | Required; unique deduplication key across sources |
+| `type` | `CorporateEventType` | Required |
+| `status` | `CorporateEventStatus` | Required; defaults to `PENDING` |
+| `title` | VARCHAR(300) | Required |
+| `summary` | VARCHAR(2000) | Required |
+| `eventDate` | DATE | Nullable; ex-date, assembly date, or effective date |
+| `announcedAt` | TIMESTAMP | Nullable; publication timestamp from source |
+| `sourceName` | VARCHAR(100) | Required |
+| `sourceUrl` | VARCHAR(1000) | Nullable |
+| `aiConfidence` | VARCHAR(20) | Nullable (`HIGH`, `MEDIUM`, `LOW`, `DETERMINISTIC`, or `KEYWORD_ONLY`) |
+| `suggestedAction` | JSONB | Nullable; structured order/target/rename/comment suggestion |
+| `appliedAction` | JSONB | Nullable; user-approved mutation snapshot |
+| `appliedOrderId` | TEXT | Nullable; created order ID if an order was applied |
+| `appliedCommentId` | TEXT | Nullable; created comment ID if a comment was saved |
+| `notifiedAt` | TIMESTAMP | Nullable; set only after Telegram or Resend delivery succeeds |
+| `resolvedAt` | TIMESTAMP | Nullable; timestamp when approved or dismissed |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+The table has composite indexes on (`status`, `createdAt`) and (`investmentId`, `status`).
+
+### `corporate_event_check_runs` (`CorporateEventCheckRun`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `trigger` | `CorporateEventRunTrigger` | Required |
+| `status` | `CorporateEventRunStatus` | Required; defaults to `RUNNING` |
+| `startedAt` | TIMESTAMP | Required; defaults to current time; indexed |
+| `finishedAt` | TIMESTAMP | Nullable |
+| `tickersCheckedCount` | INTEGER | Required; defaults to `0` |
+| `sourcesCheckedCount` | INTEGER | Required; defaults to `0` |
+| `sourcesSucceededCount` | INTEGER | Required; defaults to `0` |
+| `rawEventsFetchedCount` | INTEGER | Required; defaults to `0` |
+| `newAlertsCount` | INTEGER | Required; defaults to `0` |
+| `aiProvider` | VARCHAR(50) | Nullable |
+| `aiModel` | VARCHAR(150) | Nullable |
+| `aiStatus` | `CorporateEventAiStatus` | Required; defaults to `SKIPPED` |
+| `aiErrorMessage` | VARCHAR(1000) | Nullable |
+| `limitations` | TEXT[] | Required; defaults to empty array |
+| `errorMessage` | VARCHAR(1000) | Nullable |
+| `telegramNotified` | BOOLEAN | Required; defaults to `false` |
+| `telegramError` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+### `corporate_event_check_source_logs` (`CorporateEventCheckSourceLog`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `runId` | UUID | Required foreign key to `corporate_event_check_runs.id`; cascades on run deletion |
+| `sourceKey` | VARCHAR(80) | Required |
+| `sourceName` | VARCHAR(150) | Required |
+| `status` | `CorporateEventSourceStatus` | Required |
+| `httpStatus` | INTEGER | Nullable |
+| `itemsFetched` | INTEGER | Required; defaults to `0` |
+| `eventsMatched` | INTEGER | Required; defaults to `0` |
+| `durationMs` | INTEGER | Required; defaults to `0` |
+| `warningMessage` | VARCHAR(500) | Nullable |
+| `errorMessage` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+
+The table has a composite index on (`runId`, `sourceKey`).
+
 ## Enums
 
 | Enum | Values |
@@ -522,6 +659,12 @@ The table has a composite index on (`watchId`, `checkedAt`).
 | `PromotionStore` | `AMAZON_BR`, `MAGALU`, `OTHER` |
 | `PromotionStatus` | `ACTIVE`, `BOUGHT`, `ARCHIVED` |
 | `PromotionFetchStatus` | `NEVER_CHECKED`, `OK`, `OUT_OF_STOCK`, `BLOCKED`, `ERROR` |
+| `CorporateEventType` | `SPLIT`, `REVERSE_SPLIT`, `BONUS`, `INCORPORATION`, `TICKER_CHANGE`, `VOTING`, `MATERIAL_FACT`, `SUBSCRIPTION`, `SPIN_OFF`, `OPA_DELISTING`, `AMORTIZATION`, `OTHER` |
+| `CorporateEventStatus` | `PENDING`, `APPROVED`, `DISMISSED` |
+| `CorporateEventRunTrigger` | `SCHEDULED`, `MANUAL_UI`, `TELEGRAM` |
+| `CorporateEventRunStatus` | `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` |
+| `CorporateEventAiStatus` | `OK`, `PARTIAL`, `FAILED`, `SKIPPED` |
+| `CorporateEventSourceStatus` | `OK`, `WARNING`, `ERROR` |
 
 ## Updating this reference
 

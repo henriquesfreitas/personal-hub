@@ -202,3 +202,17 @@ export function updateCurrentValue(id: string, currentValue: number | null): Pro
     body: JSON.stringify({ currentValue }),
   });
 }
+
+/**
+ * Toggles explicit corporate events monitoring for an active STOCK investment.
+ * PATCH /api/investments/:id/corporate-event-monitoring
+ */
+export function updateCorporateEventMonitoring(
+  id: string,
+  monitorCorporateEvents: boolean,
+): Promise<InvestmentRecord> {
+  return request<InvestmentRecord>(`/api/investments/${id}/corporate-event-monitoring`, {
+    method: 'PATCH',
+    body: JSON.stringify({ monitorCorporateEvents }),
+  });
+}

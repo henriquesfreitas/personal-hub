@@ -6,6 +6,7 @@ import type {
   FixedIncomeType,
   UpdateTargetPricesInput,
   UpdateCurrentValueInput,
+  UpdateCorporateEventMonitoringInput,
 } from '../types/investment.js';
 
 /**
@@ -69,6 +70,18 @@ export const FIXED_INCOME_SECTOR_BY_TYPE: Record<FixedIncomeType, InvestmentSect
 };
 
 /**
+ * Canonical stock ticker normalization & validation schema.
+ * Shared by stock creation and corporate-event ticker renames.
+ */
+export const stockTickerSchema = z
+  .string({ error: 'ticker must be a string' })
+  .trim()
+  .min(1, 'ticker must not be empty')
+  .max(20, 'ticker must be at most 20 characters')
+  .regex(/^[A-Za-z0-9.\-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
+  .transform((v) => v.toUpperCase());
+
+/**
  * Zod schema for creating an investment (ticker + sector in v3).
  * Ticker is trimmed, validated, and uppercased at parse time so the DB
  * always stores canonical values (e.g. "itub3 " → "ITUB3").
@@ -79,13 +92,7 @@ export const FIXED_INCOME_SECTOR_BY_TYPE: Record<FixedIncomeType, InvestmentSect
  *   // → { ticker: 'ITUB3', sector: 'Bancos' }
  */
 export const createInvestmentSchema = z.object({
-  ticker: z
-    .string()
-    .trim()
-    .min(1, 'ticker must not be empty')
-    .max(20, 'ticker must be at most 20 characters')
-    .regex(/^[A-Za-z0-9.\-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
-    .transform((v) => v.toUpperCase()),
+  ticker: stockTickerSchema,
   sector: z.enum(CREATABLE_INVESTMENT_SECTORS as [InvestmentSector, ...InvestmentSector[]], {
     error: `sector must be one of: ${CREATABLE_INVESTMENT_SECTORS.join(', ')}`,
   }),
@@ -327,6 +334,30 @@ export function validateUpdateCurrentValueInput(raw: unknown):
   | { success: true; data: UpdateCurrentValueInput }
   | { success: false; errors: Record<string, string[]> } {
   const parsed = updateCurrentValueSchema.safeParse(raw);
+
+  if (parsed.success) {
+    return { success: true, data: parsed.data };
+  }
+
+  const errors: Record<string, string[]> = {};
+  for (const issue of parsed.error.issues) {
+    const field = issue.path.join('.') || '_root';
+    (errors[field] ??= []).push(issue.message);
+  }
+  return { success: false, errors };
+}
+
+/** Zod schema for toggling corporate events monitoring on an active STOCK investment. */
+export const updateCorporateEventMonitoringSchema = z.object({
+  monitorCorporateEvents: z.boolean({
+    error: 'monitorCorporateEvents must be a boolean',
+  }),
+});
+
+export function validateUpdateCorporateEventMonitoringInput(raw: unknown):
+  | { success: true; data: UpdateCorporateEventMonitoringInput }
+  | { success: false; errors: Record<string, string[]> } {
+  const parsed = updateCorporateEventMonitoringSchema.safeParse(raw);
 
   if (parsed.success) {
     return { success: true, data: parsed.data };

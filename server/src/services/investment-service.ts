@@ -12,6 +12,7 @@ import type {
   UpdateTargetPricesInput,
   UpdateInvestmentRecommendationInput,
   UpdateCurrentValueInput,
+  UpdateCorporateEventMonitoringInput,
   InvestmentRecord,
   MarketQuote,
 } from '../types/investment.js';
@@ -36,6 +37,7 @@ type InvestmentRow = {
   fixedIncomeType?: FixedIncomeType | null;
   treasuryProductId: string | null;
   treasuryProduct?: { name: string } | null;
+  monitorCorporateEvents?: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -78,6 +80,7 @@ function toRecord(row: InvestmentRow): InvestmentRecord {
     fixedIncomeType: row.fixedIncomeType ?? null,
     treasuryProductId: row.treasuryProductId,
     treasuryProductName: row.treasuryProduct?.name ?? null,
+    monitorCorporateEvents: Boolean(row.monitorCorporateEvents),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -389,6 +392,32 @@ export function createInvestmentService(db: PrismaClient) {
       const record = await db.investment.update({
         where: { id },
         data: { currentValue: data.currentValue },
+        include: { treasuryProduct: { select: { name: true } } },
+      });
+      return toRecord(record);
+    },
+
+    /**
+     * Toggles explicit corporate events monitoring for an active STOCK investment.
+     * Throws 404 when not found, 409 when archived, or 400-friendly error when not a STOCK.
+     */
+    async updateCorporateEventMonitoring(
+      id: string,
+      data: UpdateCorporateEventMonitoringInput,
+    ): Promise<InvestmentRecord> {
+      const existing = await db.investment.findUnique({ where: { id } });
+      if (!existing) {
+        throw new Error(`Investment with id "${id}" not found`);
+      }
+      if (existing.archivedAt !== null) {
+        throw new Error(`Investment "${existing.ticker}" is already archived`);
+      }
+      if (existing.type !== 'STOCK') {
+        throw new Error('Corporate events monitoring is only available for stock investments');
+      }
+      const record = await db.investment.update({
+        where: { id },
+        data: { monitorCorporateEvents: data.monitorCorporateEvents },
         include: { treasuryProduct: { select: { name: true } } },
       });
       return toRecord(record);

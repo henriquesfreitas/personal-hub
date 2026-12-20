@@ -8,6 +8,7 @@ import {
   validateCreateFixedIncomeInvestmentInput,
   validateUpdateCurrentValueInput,
   validateUpdateInvestmentRecommendationInput,
+  validateUpdateCorporateEventMonitoringInput,
 } from '../validators/investment-validator.js';
 import { prisma } from '../lib/prisma-client.js';
 
@@ -237,6 +238,36 @@ export function createInvestmentRouter(): Router {
       if (err instanceof Error && err.message.includes('not found')) {
         res.status(404).json({ error: err.message });
         return;
+      }
+      throw err;
+    }
+  });
+
+  // PATCH /api/investments/:id/corporate-event-monitoring — toggle watchlist corporate events monitoring
+  router.patch('/investments/:id/corporate-event-monitoring', async (req: Request, res: Response) => {
+    const id = req.params['id'] as string;
+    const validation = validateUpdateCorporateEventMonitoringInput(req.body);
+    if (!validation.success) {
+      res.status(400).json({ error: 'Validation failed', details: validation.errors });
+      return;
+    }
+    try {
+      const investment = await service.updateCorporateEventMonitoring(id, validation.data);
+      res.json(investment);
+    } catch (err) {
+      if (err instanceof Error) {
+        if (err.message.includes('not found')) {
+          res.status(404).json({ error: err.message });
+          return;
+        }
+        if (err.message.includes('already archived')) {
+          res.status(409).json({ error: err.message });
+          return;
+        }
+        if (err.message.includes('only available for stock')) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
       }
       throw err;
     }

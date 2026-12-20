@@ -12,6 +12,7 @@ import { createBudgetRouter } from './routes/budget-routes.js';
 import { createNewsRouter } from './routes/news-routes.js';
 import { createConcursoRouter } from './routes/concurso-routes.js';
 import { createPromotionRouter } from './routes/promotion-routes.js';
+import { createCorporateEventRouter } from './routes/corporate-event-routes.js';
 import { createAuthService } from './services/auth-service.js';
 import { createAuthMiddleware } from './middleware/auth-middleware.js';
 import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
@@ -77,6 +78,9 @@ export function createApp(): Application {
       await prisma.billMonthSettlement.deleteMany({});
       await prisma.bill.deleteMany({});
       await prisma.portfolioComment.deleteMany({});
+      await prisma.corporateEventCheckSourceLog.deleteMany({});
+      await prisma.corporateEventCheckRun.deleteMany({});
+      await prisma.corporateEvent.deleteMany({});
       await prisma.comment.deleteMany({});
       await prisma.order.deleteMany({});
       await prisma.investment.deleteMany({});
@@ -92,6 +96,7 @@ export function createApp(): Application {
   app.use('/api/investments', requirePermission('INVESTMENTS'));
   app.use('/api/orders', requirePermission('INVESTMENTS'));
   app.use('/api/treasury-products', requirePermission('INVESTMENTS'));
+  app.use('/api/corporate-events', requirePermission('INVESTMENTS'));
   app.use('/api/bills', requirePermission('BILLS_CONTROL'));
   app.use('/api/budgets', requirePermission('BUDGET'));
   app.use('/api/concursos', requirePermission('CONCURSOS'));
@@ -101,6 +106,7 @@ export function createApp(): Application {
   app.use('/api', createCommentRouter());
   app.use('/api', createPortfolioCommentRouter());
   app.use('/api', createTreasuryProductRouter());
+  app.use('/api', createCorporateEventRouter());
   app.use('/api', createBillRouter());
   app.use('/api', createBudgetRouter());
   app.use('/api', createConcursoRouter());

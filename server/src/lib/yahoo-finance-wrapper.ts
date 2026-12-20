@@ -94,3 +94,49 @@ export async function fetchRawPriceHistory(
     return [];
   }
 }
+
+export interface YahooSplitEvent {
+  /** ISO date YYYY-MM-DD of the split/reverse-split ex-date. */
+  date: string;
+  numerator: number;
+  denominator: number;
+  splitRatio: string;
+}
+
+/**
+ * Fetches recent stock split / reverse-split events from Yahoo Finance chart API.
+ * Gracefully degrades to an empty array on network or invalid-ticker errors.
+ */
+export async function fetchRawSplitEvents(
+  symbol: string,
+  lookbackDays = 30,
+): Promise<YahooSplitEvent[]> {
+  try {
+    const period1 = new Date();
+    period1.setDate(period1.getDate() - Math.max(1, lookbackDays));
+    const result = await yf.chart(symbol, {
+      period1,
+      interval: '1d',
+      events: 'split',
+    });
+    const rawSplits = result.events?.splits ?? [];
+    return rawSplits
+      .filter(
+        (item) =>
+          Number.isFinite(item.numerator) &&
+          Number.isFinite(item.denominator) &&
+          item.numerator > 0 &&
+          item.denominator > 0 &&
+          item.date instanceof Date &&
+          !Number.isNaN(item.date.getTime()),
+      )
+      .map((item) => ({
+        date: item.date.toISOString().slice(0, 10),
+        numerator: item.numerator,
+        denominator: item.denominator,
+        splitRatio: item.splitRatio || `${String(item.numerator)}:${String(item.denominator)}`,
+      }));
+  } catch {
+    return [];
+  }
+}

@@ -114,6 +114,13 @@ Base URL: `http://localhost:3000`
 | `POST` | `/api/promotions/:id/archive` | Archive a watch (stops daily checks) |
 | `POST` | `/api/promotions/:id/restore` | Restore a bought or archived watch to active |
 | `DELETE` | `/api/promotions/:id` | Permanently delete a watch and its check history |
+| `PATCH` | `/api/investments/:id/corporate-event-monitoring` | Toggle watchlist corporate events monitoring on an active stock |
+| `GET` | `/api/corporate-events` | List corporate event alerts (`INVESTMENTS` permission) |
+| `POST` | `/api/corporate-events/check` | Trigger an on-demand corporate events check (`202 Accepted`) |
+| `GET` | `/api/corporate-events/runs` | List recent corporate event check runs and per-source logs |
+| `POST` | `/api/corporate-events/:id/approve` | Atomically apply approved order/target/ticker/comment adjustments |
+| `POST` | `/api/corporate-events/:id/dismiss` | Dismiss a pending corporate event alert |
+| `POST` | `/api/corporate-events/:id/reopen` | Reopen a dismissed corporate event alert back to pending |
 
 ### Request body for POST/PUT
 
@@ -152,7 +159,7 @@ See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, column
 
 ### Backup Change-Detection Inventory
 
-`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, and `promotion_price_checks`.
+`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `corporate_events`, `corporate_event_check_runs`, and `corporate_event_check_source_logs`.
 
 ## Troubleshooting
 
