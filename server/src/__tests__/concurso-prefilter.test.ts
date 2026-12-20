@@ -64,7 +64,18 @@ describe('concurso pre-filter', () => {
     expect(
       matchesItPreFilter(
         makeListing({
-          sourceKey: 'pci_previstos',
+          sourceKey: 'pci_ti_analista',
+          title: 'SCGÁS - SC',
+          organization: 'SCGÁS - SC',
+          state: 'SC',
+          snippet: 'Vagas diversas',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      matchesItPreFilter(
+        makeListing({
+          sourceKey: 'cnb_nacional',
           title: 'SERPRO',
           organization: 'SERPRO',
           state: 'BR',

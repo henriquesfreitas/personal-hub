@@ -28,6 +28,7 @@ describe('parseBrazilianDate', () => {
 
 describe('PCI Concursos scraper', () => {
   const scTarget = PCI_CONCURSOS_TARGETS[0]!;
+  const tiTarget = PCI_CONCURSOS_TARGETS.find((t) => t.sourceKey === 'pci_ti')!;
 
   it('extracts only Santa Catarina listings when onlyState is SC', () => {
     const html = `
@@ -38,17 +39,23 @@ describe('PCI Concursos scraper', () => {
         <div class="cd">Analista de TI - R$ 8.000,00 - 2 vagas</div>
         <div class="ce">até 20/01/2027</div>
       </div>
-      <div class="uf" id="SC">SANTA CATARINA</div>
-      <div class="ca">
-        <a href="/noticias/prefeitura-tubarao-sc" title="Prefeitura de Tubarão - SC">Prefeitura de Tubarão - SC</a>
+      <div class="ua" id="SC"><div class="uf">SANTA CATARINA</div></div>
+      <div class="na">
+        <div class="ca"><a href="/noticias/prefeitura-tubarao-sc" title="Prefeitura de Tubarão - SC">Prefeitura de Tubarão - SC</a></div>
         <div class="cc">SC</div>
         <div class="cd">Analista de Sistemas - R$ 7.500,00 - 3 vagas</div>
         <div class="ce">até 30/01/2027</div>
       </div>
+      <div class="ea">
+        <div class="ca"><a href="/noticias/camara-sao-francisco-do-sul-sc" title="Câmara de São Francisco do Sul - SC">Câmara de São Francisco do Sul</a></div>
+        <div class="cc">SC</div>
+        <div class="cd">Analista de TI - R$ 6.200,00 - 1 vaga</div>
+        <div class="ce">Prorrogado até 10/02/2027</div>
+      </div>
     `;
 
     const items = parsePciConcursosHtml(html, scTarget);
-    expect(items).toHaveLength(1);
+    expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
       sourceKey: 'pci_sc',
       title: 'Prefeitura de Tubarão - SC',
@@ -60,6 +67,75 @@ describe('PCI Concursos scraper', () => {
       registrationEndHint: '2027-01-30',
       detailUrl: 'https://www.pciconcursos.com.br/noticias/prefeitura-tubarao-sc',
     });
+    expect(items[1]).toMatchObject({
+      sourceKey: 'pci_sc',
+      title: 'Câmara de São Francisco do Sul - SC',
+      state: 'SC',
+      city: 'São Francisco do Sul',
+      salaryText: 'R$ 6.200,00',
+      vacanciesText: '1 vaga',
+      registrationEndHint: '2027-02-10',
+    });
+  });
+
+  it('parses /cargos/* #pagina > ul.link-d + ul.link-i pairs and ignores sidebar aside links', () => {
+    const html = `
+      <div id="conteudo">
+        <div id="pagina">
+          <h1>Pesquisa por Cargos</h1>
+          <ul class="link-d">
+            <li>
+              <a href="https://www.pciconcursos.com.br/noticias/ima-sc-abre-concurso-publico"
+                 title="IMA - SC abre concurso público com 12 vagas e salários de até R$ 12.300,00"
+                 class="noticia_desc n297116">IMA - Instituto do Meio Ambiente de Santa Catarina - SC</a>
+            </li>
+          </ul>
+          <ul class="link-i">
+            <li><a href="https://www.pciconcursos.com.br/concursos/vagas/analista-de-sistemas">ANALISTA DE SISTEMAS</a></li>
+          </ul>
+          <ul class="link-d"></ul>
+          <ul class="link-i">
+            <li><a href="https://www.pciconcursos.com.br/concursos/vagas/analista-de-ti">ANALISTA DE TI</a></li>
+          </ul>
+          <ul class="link-d">
+            <li>
+              <a href="https://www.pciconcursos.com.br/noticias/prefeitura-de-itu-sp-abre-concurso"
+                 title="Prefeitura de Itu - SP abre concurso com 94 vagas"
+                 class="noticia_desc n297117">Prefeitura de Itu - SP</a>
+            </li>
+          </ul>
+          <ul class="link-i">
+            <li><a href="https://www.pciconcursos.com.br/concursos/vagas/tecnico-em-informatica">TÉCNICO EM INFORMÁTICA</a></li>
+          </ul>
+          <aside>
+            <ul class="link-d">
+              <li><a href="https://www.pciconcursos.com.br/noticias/sidebar-highlight" class="n999">Sidebar Highlight</a></li>
+            </ul>
+          </aside>
+        </div>
+      </div>
+    `;
+
+    const items = parsePciConcursosHtml(html, tiTarget);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      sourceKey: 'pci_ti',
+      title: 'IMA - SC abre concurso público com 12 vagas e salários de até R$ 12.300,00',
+      organization: 'IMA - Instituto do Meio Ambiente de Santa Catarina - SC',
+      detailUrl: 'https://www.pciconcursos.com.br/noticias/ima-sc-abre-concurso-publico',
+      state: 'SC',
+      statusHint: 'OPEN',
+      salaryText: 'até R$ 12.300,00',
+      vacanciesText: '12 vagas',
+    });
+    expect(items[0]?.snippet).toContain('Cargos: ANALISTA DE SISTEMAS, ANALISTA DE TI');
+    expect(items[1]).toMatchObject({
+      sourceKey: 'pci_ti',
+      organization: 'Prefeitura de Itu - SP',
+      state: 'SP',
+      vacanciesText: '94 vagas',
+    });
+    expect(items[1]?.snippet).toContain('Cargos: TÉCNICO EM INFORMÁTICA');
   });
 
   it('returns WARNING when HTTP 200 yields zero parsed items', async () => {

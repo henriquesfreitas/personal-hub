@@ -28,16 +28,16 @@ export const PCI_CONCURSOS_TARGETS: readonly PciTarget[] = [
     defaultState: 'BR',
   },
   {
-    sourceKey: 'pci_previstos',
-    sourceName: 'PCI Concursos — Previstos',
-    sourceUrl: 'https://www.pciconcursos.com.br/concursos/previstos/',
-    defaultStatus: 'UPCOMING',
-    defaultState: null,
-  },
-  {
     sourceKey: 'pci_ti',
     sourceName: 'PCI Concursos — Informática / TI',
     sourceUrl: 'https://www.pciconcursos.com.br/cargos/informatica',
+    defaultStatus: 'OPEN',
+    defaultState: null,
+  },
+  {
+    sourceKey: 'pci_ti_analista',
+    sourceName: 'PCI Concursos — Analista de TI',
+    sourceUrl: 'https://www.pciconcursos.com.br/cargos/analista-de-ti',
     defaultStatus: 'OPEN',
     defaultState: null,
   },
@@ -139,8 +139,8 @@ function extractCityFromTitle(title: string, state: string | null): string | nul
 
 /**
  * Parses PCI Concursos HTML into RawConcursoListing items.
- * Handles PCI's `.ca`/`.na`/`.da` cards (including state section headers like `#SC`)
- * as well as fallback news-list rows on `/concursos/previstos/` and `/cargos/informatica`.
+ * Handles PCI's `.na`/`.da`/`.ea`/`.ca` cards (including state section headers like `.ua#SC` / `.uf#SC`)
+ * as well as the `#pagina > ul.link-d` + `ul.link-i` cargo-search layout used on `/cargos/*`.
  */
 export function parsePciConcursosHtml(
   html: string,
@@ -153,14 +153,14 @@ export function parsePciConcursosHtml(
 
   let currentSectionState: string | null = target.defaultState;
 
-  // Walk container children in document order so state headers (<div class="uf" id="SC">)
-  // accurately scope subsequent `.ca` / `.na` / `.da` entries on regional pages like /sul/.
-  const nodes = $('.uf, .ca, .na, .da, article.item, #noticias li');
+  // Walk container children in document order so state headers (<div class="ua" id="SC"> / <div class="uf">)
+  // accurately scope subsequent `.na` / `.da` / `.ea` / `.ca` entries on regional pages like /sul/.
+  const nodes = $('.uf, .ua, .na, .da, .ea, .ca, article.item, #noticias li');
 
   nodes.each((_index: number, element: AnyNode) => {
     const $el = $(element);
 
-    if ($el.hasClass('uf')) {
+    if ($el.hasClass('uf') || $el.hasClass('ua')) {
       const idAttr = ($el.attr('id') ?? '').trim().toUpperCase();
       const textState = extractStateFromText($el.text(), null);
       currentSectionState = /^[A-Z]{2}$/.test(idAttr) ? idAttr : textState;
@@ -218,6 +218,90 @@ export function parsePciConcursosHtml(
       bancaHint: null,
     });
   });
+
+  // PCI `/cargos/*` pages render each concurso as a direct `#pagina > ul.link-d`
+  // containing `<a class="noticia_desc">` followed by one or more sibling `ul.link-i`
+  // lists of matching job titles (separated by empty `<ul class="link-d"></ul>` when
+  // a single concurso has multiple matching roles). Scoping to `#pagina > ul.*`
+  // avoids picking up unrelated `<aside> ul.link-d` highlight boxes.
+  let activeCargoListing: RawConcursoListing | null = null;
+  const activeCargoRoles: string[] = [];
+
+  const flushActiveCargoRoles = () => {
+    if (!activeCargoListing || activeCargoRoles.length === 0) return;
+    const rolesPart = `Cargos: ${activeCargoRoles.join(', ')}`;
+    activeCargoListing.snippet = cleanWhitespace(`${activeCargoListing.snippet} — ${rolesPart}`).slice(0, 800);
+    activeCargoRoles.length = 0;
+  };
+
+  $('#pagina > ul.link-d, #pagina > ul.link-i').each((_index: number, element: AnyNode) => {
+    const $ul = $(element);
+
+    if ($ul.hasClass('link-d')) {
+      const link = $ul.find('a.noticia_desc[href], a[href*="/noticias/"]').first();
+      if (link.length === 0) {
+        // Empty `<ul class="link-d"></ul>` separates additional matching roles for the previous concurso.
+        return;
+      }
+
+      flushActiveCargoRoles();
+      activeCargoListing = null;
+
+      const detailUrl = safeResolveUrl(link.attr('href'), target.sourceUrl);
+      if (!detailUrl || seenUrls.has(detailUrl)) return;
+
+      const linkText = cleanWhitespace(link.text());
+      const rawTitle = cleanWhitespace(link.attr('title') ?? linkText);
+      const organization = linkText || rawTitle;
+      if (!rawTitle || rawTitle.length < 4) return;
+
+      const detectedState =
+        extractStateFromText(organization, null) ??
+        extractStateFromText(rawTitle, null) ??
+        target.defaultState;
+
+      if (target.onlyState && detectedState !== target.onlyState) {
+        return;
+      }
+
+      const combinedText = organization !== rawTitle ? `${rawTitle} — ${organization}` : rawTitle;
+      const statusHint: 'OPEN' | 'UPCOMING' =
+        target.defaultStatus === 'UPCOMING' ||
+        /\b(previsto|autorizado|comiss[ãa]o formada|banca definida)\b/i.test(combinedText)
+          ? 'UPCOMING'
+          : 'OPEN';
+
+      seenUrls.add(detailUrl);
+      activeCargoListing = {
+        sourceKey: target.sourceKey,
+        sourceName: target.sourceName,
+        sourceUrl: target.sourceUrl,
+        title: rawTitle.slice(0, 300),
+        organization: organization.slice(0, 200),
+        detailUrl,
+        state: detectedState,
+        city: extractCityFromTitle(organization, detectedState) ?? extractCityFromTitle(rawTitle, detectedState),
+        statusHint,
+        snippet: cleanWhitespace(combinedText).slice(0, 800),
+        salaryText: extractSalaryText(combinedText),
+        vacanciesText: extractVacanciesText(combinedText),
+        registrationEndHint: parseBrazilianDate(combinedText, referenceDate),
+        bancaHint: null,
+      };
+      listings.push(activeCargoListing);
+      return;
+    }
+
+    if ($ul.hasClass('link-i') && activeCargoListing) {
+      $ul.find('li').each((_liIndex: number, li: AnyNode) => {
+        const roleName = cleanWhitespace($(li).text());
+        if (roleName && !activeCargoRoles.includes(roleName)) {
+          activeCargoRoles.push(roleName);
+        }
+      });
+    }
+  });
+  flushActiveCargoRoles();
 
   return listings;
 }

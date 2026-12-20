@@ -118,7 +118,7 @@ export function matchesLocationPreFilter(listing: RawConcursoListing): boolean {
  */
 export function matchesItPreFilter(listing: RawConcursoListing): boolean {
   const combined = `${listing.title} ${listing.organization} ${listing.snippet}`;
-  if (listing.sourceKey === 'pci_ti') return true;
+  if (listing.sourceKey === 'pci_ti' || listing.sourceKey.startsWith('pci_ti_')) return true;
   if (hasItKeyword(combined)) return true;
 
   const normalized = normalizeForSearch(combined);
