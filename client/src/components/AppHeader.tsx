@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Newspaper,
   PieChart,
   Receipt,
   Tag,
@@ -27,7 +28,8 @@ export type AppPageId =
   | 'bills-control'
   | 'budgets'
   | 'concursos'
-  | 'promotions';
+  | 'promotions'
+  | 'news';
 
 export type AppHeaderLanguage = 'en' | 'pt';
 
@@ -52,7 +54,7 @@ export interface AppHeaderProps {
 interface NavItemConfig {
   id: AppPageId;
   href: string;
-  permission: 'INVESTMENTS' | 'BILLS_CONTROL' | 'BUDGET' | 'CONCURSOS' | 'PROMOTIONS';
+  permission: 'INVESTMENTS' | 'BILLS_CONTROL' | 'BUDGET' | 'CONCURSOS' | 'PROMOTIONS' | 'ADMIN';
   icon: LucideIcon;
 }
 
@@ -62,6 +64,7 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: 'budgets', href: '/budgets', permission: 'BUDGET', icon: Wallet },
   { id: 'concursos', href: '/concursos', permission: 'CONCURSOS', icon: GraduationCap },
   { id: 'promotions', href: '/promotions', permission: 'PROMOTIONS', icon: Tag },
+  { id: 'news', href: '/news', permission: 'ADMIN', icon: Newspaper },
 ];
 
 const ACTION_ICONS: Record<InvestmentHeaderAction['icon'], LucideIcon> = {
@@ -97,6 +100,7 @@ const HEADER_COPY = {
       budgets: 'Budgets',
       concursos: 'Public Exams',
       promotions: 'Promotions',
+      news: 'News',
     },
   },
   pt: {
@@ -123,6 +127,7 @@ const HEADER_COPY = {
       budgets: 'Orçamentos',
       concursos: 'Concursos',
       promotions: 'Promoções',
+      news: 'Notícias',
     },
   },
 } as const;

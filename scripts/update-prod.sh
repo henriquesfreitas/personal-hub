@@ -140,7 +140,7 @@ case "$MODE" in
         docker-compose.prod.yml)
           needs_compose_up=1
           ;;
-        nginx/*)
+        nginx/*|scripts/setup-ssl.sh|scripts/setup-ssl-selfsigned.sh)
           needs_nginx_reload=1
           ;;
         scripts/install-prod-test-schedule.sh)
@@ -240,6 +240,10 @@ case "$MODE" in
 
     if [[ "$needs_nginx_reload" -eq 1 ]]; then
       report_step nginx
+      if [[ -f nginx/conf.d/default.conf ]] && grep -q 'location = /news/feed {' nginx/conf.d/default.conf; then
+        echo "→ Updating Nginx /news/feed location for multi-source RSS routes..."
+        sed -i 's|location = /news/feed {|location ~ ^/news/feed(?:/[a-z0-9-]+)?$ {|g' nginx/conf.d/default.conf
+      fi
       echo "→ Testing and reloading Nginx..."
       "${COMPOSE[@]}" exec -T nginx nginx -t
       "${COMPOSE[@]}" exec -T nginx nginx -s reload

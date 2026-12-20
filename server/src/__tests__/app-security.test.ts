@@ -76,6 +76,7 @@ describe('application security responses', () => {
       '/api/treasury-products',
       '/api/bills',
       '/api/budgets',
+      '/api/news',
     ];
 
     for (const path of protectedPaths) {
@@ -94,12 +95,40 @@ describe('application security responses', () => {
       expect(res.status, `Expected 403 for BUDGET-only user on ${path}`).toBe(403);
     }
 
-    // User with only INVESTMENTS cannot access bills or budgets
+    // User with only INVESTMENTS cannot access bills, budgets, or admin news
     mockSessionPermissions(['INVESTMENTS']);
-    for (const path of ['/api/bills', '/api/budgets']) {
+    for (const path of ['/api/bills', '/api/budgets', '/api/news']) {
       const res = await request(app).get(path).set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`);
       expect(res.status, `Expected 403 for INVESTMENTS-only user on ${path}`).toBe(403);
     }
+  });
+
+  it('keeps /news/feed and /news/feed/tecnoblog public while /api/news requires ADMIN', async () => {
+    const rssXml =
+      '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Feed</title><link>https://example.com/</link><description>Desc</description><item><title>Item</title><link>https://example.com/noticias/item/</link></item></channel></rss>';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => Promise.resolve(new Response(rssXml, { status: 200 }))),
+    );
+    const app = createApp();
+
+    const infoMoneyRes = await request(app).get('/news/feed');
+    expect(infoMoneyRes.status).toBe(200);
+
+    const tecnoblogRes = await request(app).get('/news/feed/tecnoblog');
+    expect(tecnoblogRes.status).toBe(200);
+
+    const tudocelularRes = await request(app).get('/news/feed/tudocelular');
+    expect(tudocelularRes.status).toBe(200);
+
+    const unauthApi = await request(app).get('/api/news');
+    expect(unauthApi.status).toBe(401);
+
+    mockSessionPermissions(['ADMIN']);
+    const adminApi = await request(app)
+      .get('/api/news?source=tecnoblog')
+      .set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`);
+    expect(adminApi.status).toBe(200);
   });
 
   it('does not expose /api/test/reset when NODE_ENV is production', async () => {

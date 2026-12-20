@@ -12,6 +12,12 @@ import {
   normalizeCategory,
   rebrandFeedChannel,
   rewriteChannelSelfLink,
+  TECNOBLOG_FEED_DESCRIPTION,
+  TECNOBLOG_FEED_TITLE,
+  TECNOBLOG_FEED_URL,
+  TUDOCELULAR_FEED_PAGES,
+  TUDOCELULAR_FEED_TITLE,
+  TUDOCELULAR_FEED_URL,
 } from '../services/news-feed-service.js';
 
 const IDENTITY = {
@@ -79,6 +85,17 @@ describe('rewriteChannelSelfLink', () => {
 
     expect(rewriteChannelSelfLink(xml, 'https://example.com/api/news/feed')).toBe(xml);
   });
+
+  it('deduplicates multiple rel="self" links in the channel head', () => {
+    const xml =
+      '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><atom:link href="https://tecnoblog.net/feed/" rel="self" type="application/rss+xml" /><title>Tecnoblog</title><atom:link rel="self" href="https://tecnoblog.net/feed/"/></channel></rss>';
+
+    const rewritten = rewriteChannelSelfLink(xml, 'https://example.com/news/feed/tecnoblog');
+
+    expect(rewritten).toContain('href="https://example.com/news/feed/tecnoblog"');
+    expect(rewritten).not.toContain('tecnoblog.net');
+    expect(rewritten.match(/rel="self"/g)).toHaveLength(1);
+  });
 });
 
 describe('rebrandFeedChannel', () => {
@@ -118,6 +135,31 @@ describe('rebrandFeedChannel', () => {
     });
 
     expect(rebranded).toContain('<link>https://example.com/?a=1&amp;b=2</link>');
+  });
+
+  it('strips WebSub hub links, deduplicates self links, and applies custom branding', () => {
+    const tecnoblogXml = `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Tecnoblog</title><atom:link href="https://tecnoblog.net/feed/" rel="self" type="application/rss+xml" /><link>https://tecnoblog.net/</link><description>tecnologia que interessa</description><atom:link rel="hub" href="https://pubsubhubbub.appspot.com"/><atom:link rel="hub" href="https://websubhub.com/hub"/><atom:link rel="self" href="https://tecnoblog.net/feed/"/><item><title>News story</title><link>https://tecnoblog.net/noticias/story/</link></item></channel></rss>`;
+
+    const rebranded = rebrandFeedChannel(
+      tecnoblogXml,
+      {
+        selfUrl: 'https://example.com/news/feed/tecnoblog',
+        siteUrl: 'https://example.com/',
+      },
+      {
+        title: TECNOBLOG_FEED_TITLE,
+        description: TECNOBLOG_FEED_DESCRIPTION,
+      },
+    );
+
+    const channelHead = rebranded.slice(0, rebranded.search(/<item\b/i));
+    expect(channelHead).toContain(`<title>${TECNOBLOG_FEED_TITLE}</title>`);
+    expect(channelHead).toContain(`<description>${TECNOBLOG_FEED_DESCRIPTION}</description>`);
+    expect(channelHead).toContain('href="https://example.com/news/feed/tecnoblog"');
+    expect(channelHead).not.toContain('tecnoblog.net');
+    expect(channelHead).not.toContain('rel="hub"');
+    expect(channelHead.match(/rel="self"/g)).toHaveLength(1);
+    expect(rebranded).toContain('https://tecnoblog.net/noticias/story/');
   });
 });
 
@@ -311,5 +353,169 @@ describe('getClassifiedNewsFeed', () => {
 
     await expect(getFilteredNewsFeed({}, IDENTITY)).rejects.toThrow('unexpected payload');
     await expect(getClassifiedNewsFeed({}, IDENTITY)).rejects.toThrow('unexpected payload');
+  });
+
+  it('fetches Tecnoblog as a single page and excludes /achados/ promos and /publieditoriais/ without false positives on legacy GUIDs', async () => {
+    const tecnoblogRss = rss(
+      item('Chega pro Natal: Galaxy Z Fold 8 atinge menor preço que já vimos', ['Celulares', 'Samsung'], {
+        link: 'https://tecnoblog.net/achados/chega-pro-natal-galaxy-z-fold-8-atinge-menor-preco-que-ja-vimos/',
+        guid: 'https://tecnoblog.net/?post_type=achados&#038;p=962646',
+      }),
+      item('Motorola Razr 60 cai para menos de R$ 2.900 em até 12x na Amazon', ['Celulares', 'Amazon'], {
+        link: 'https://tecnoblog.net/achados/motorola-razr-60-cai-para-menos-de-r-2-900-em-ate-12x-na-amazon/',
+        guid: 'https://tecnoblog.net/?post_type=achados&#038;p=962725',
+      }),
+      item('Qual é o melhor notebook para criadores de conteúdo?', ['Computadores'], {
+        link: 'https://tecnoblog.net/publieditoriais/qual-e-o-melhor-notebook-para-criadores/',
+        guid: 'https://tecnoblog.net/?post_type=publieditoriais&#038;p=961879',
+      }),
+      item('Motorola Razr 27 está a caminho do Brasil', ['Celulares'], {
+        link: 'https://tecnoblog.net/noticias/motorola-razr-27-esta-a-caminho-do-brasil/',
+        guid: 'https://tecnoblog.net/?post_type=achados&#038;p=961000',
+      }),
+      item('PS5 vai bem e Sony não tem pressa para lançar o PS6', ['Jogos'], {
+        link: 'https://tecnoblog.net/noticias/ps5-vai-bem-e-sony-nao-tem-pressa-para-lancar-o-ps6/',
+        guid: 'https://tecnoblog.net/?post_type=noticias&#038;p=962914',
+      }),
+    );
+
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(new Response(tecnoblogRss, { status: 200 })));
+
+    const result = await getClassifiedNewsFeed(
+      { source: 'tecnoblog', fetchImpl: fetchMock },
+      { selfUrl: 'https://example.com/news/feed/tecnoblog', siteUrl: 'https://example.com/' },
+    );
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledWith(TECNOBLOG_FEED_URL, expect.any(Object));
+    expect(result.source).toBe('tecnoblog');
+    expect(result.feedPath).toBe('/news/feed/tecnoblog');
+    expect(result.title).toBe(TECNOBLOG_FEED_TITLE);
+    expect(result.filter).toEqual(['/achados/', '/publieditoriais/']);
+    expect(result.included.map((entry) => entry.title)).toEqual([
+      'Motorola Razr 27 está a caminho do Brasil',
+      'PS5 vai bem e Sony não tem pressa para lançar o PS6',
+    ]);
+    expect(result.excluded.map((entry) => entry.title)).toEqual([
+      'Chega pro Natal: Galaxy Z Fold 8 atinge menor preço que já vimos',
+      'Motorola Razr 60 cai para menos de R$ 2.900 em até 12x na Amazon',
+      'Qual é o melhor notebook para criadores de conteúdo?',
+    ]);
+    expect(result.excluded[0]?.matchedCategories).toEqual(['/achados/']);
+    expect(result.excluded[2]?.matchedCategories).toEqual(['/publieditoriais/']);
+    expect(result.xml).not.toContain('Galaxy Z Fold 8');
+    expect(result.xml).not.toContain('Motorola Razr 60');
+    expect(result.xml).not.toContain('melhor notebook');
+    expect(result.xml).toContain('Motorola Razr 27');
+    expect(result.xml).toContain('PS5 vai bem');
+  });
+
+  it('fetches paginated TudoCelular pages, deduplicates categories, and excludes promos and security patches while keeping regular tech and cybersecurity news', async () => {
+    const page1 = rss(
+      item('Oferta! Moto G86 de 256 GB com preço imperdível e parcelamento em até 21x na Amazon', ['Motorola', 'Motorola'], {
+        link: 'https://www.tudocelular.com/motorola/noticias/n270011/oferta-moto-g86-de-256-gb-amazon-20122026.html',
+        guid: 'tc-1',
+        description: 'O smartphone da Motorola conta com tela OLED e preço imbatível em oferta.',
+      }),
+      item('Dupla perfeita: Motorola Edge 70 Pro com Buds 2 bate menor preço com cupom', ['Motorola', 'Motorola'], {
+        link: 'https://www.tudocelular.com/motorola/noticias/n269986/motorola-edge-70-pro-buds-2-preco-cupom.html',
+        guid: 'tc-2',
+        description: 'Tenha o ecossistema completo da Motorola com esta oferta imperdível.',
+      }),
+      item('Preço arrasador! Apple iPhone Air entra em promoção com design ultrafino e 512 GB de espaço', ['Apple', 'Apple'], {
+        link: 'https://www.tudocelular.com/apple/noticias/n269968/apple-iphone-air-oferta-desconto.html',
+        guid: 'tc-3',
+        description: 'Confira onde comprar o Apple iPhone Air de 512 GB pelo melhor preço no mercado brasileiro.',
+      }),
+      item('Galaxy A57, A56 e mais 5 celulares recebem 97 correções de segurança no último patch de 2026', ['Software', 'Samsung'], {
+        link: 'https://www.tudocelular.com/software/noticias/n269904/galaxy-a57-a56-galaxy-a-patch-dezembro-2026.html',
+        guid: 'tc-4',
+        description: 'Samsung libera patch de dezembro de 2026 para Galaxy A57, A56 e outros cinco celulares.',
+      }),
+      item('Samsung corrige 74 falhas nos Galaxy S24 e S23 com pacote de dezembro', ['Segurança', 'Samsung'], {
+        link: 'https://www.tudocelular.com/seguranca/noticias/n269948/samsung-galaxy-s24-s23-pacote-dezembro-2026.html',
+        guid: 'tc-5',
+        description: 'Samsung inicia o pacote de dezembro de 2026 com 74 correções de segurança.',
+      }),
+      item('1Password revela como foi hackeada e dados de usuários foram vazados em ataque recente', ['Segurança', 'Segurança'], {
+        link: 'https://www.tudocelular.com/seguranca/noticias/n269977/1password-hackeada-dados-usuarios-vazados.html',
+        guid: 'tc-6',
+        description: 'Megavazamento do 1Password afetou milhares de usuários.',
+      }),
+    );
+
+    const page2 = rss(
+      item('iPad mini 8: desmonte do tablet com tela OLED revela downgrade e reparos facilitados', ['Curiosidade', 'Apple'], {
+        link: 'https://www.tudocelular.com/curiosidade/noticias/n270014/ipad-mini-8-desmonte-do-ifixit.html',
+        guid: 'tc-7',
+        description: 'Desmontagem realizada pela iFixit revelou melhorias na construção interna.',
+      }),
+      item('Moto G37: celular 5G barato para passar o dia longe da tomada | Análise / Review', ['Motorola', 'Motorola'], {
+        link: 'https://www.tudocelular.com/motorola/noticias/n269912/analise-motorola-moto-g37-review.html',
+        guid: 'tc-8',
+        description: 'Confira a análise completa do TudoCelular.',
+      }),
+    );
+
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = url.includes('paged=2') ? page2 : page1;
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+
+    const result = await getClassifiedNewsFeed(
+      { source: 'tudocelular', fetchImpl: fetchMock },
+      { selfUrl: 'https://example.com/news/feed/tudocelular', siteUrl: 'https://example.com/' },
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(TUDOCELULAR_FEED_PAGES);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, TUDOCELULAR_FEED_URL, expect.any(Object));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${TUDOCELULAR_FEED_URL}?paged=2`,
+      expect.any(Object),
+    );
+    expect(result.source).toBe('tudocelular');
+    expect(result.feedPath).toBe('/news/feed/tudocelular');
+    expect(result.title).toBe(TUDOCELULAR_FEED_TITLE);
+    expect(result.filter).toEqual(['Promoções', 'Pacote de segurança']);
+    expect(result.included.map((entry) => entry.title)).toEqual([
+      '1Password revela como foi hackeada e dados de usuários foram vazados em ataque recente',
+      'iPad mini 8: desmonte do tablet com tela OLED revela downgrade e reparos facilitados',
+      'Moto G37: celular 5G barato para passar o dia longe da tomada | Análise / Review',
+    ]);
+    // Duplicate <category> entries in TudoCelular XML are deduplicated
+    expect(result.included[0]?.categories).toEqual(['Segurança']);
+    expect(result.included[2]?.categories).toEqual(['Motorola']);
+    expect(result.excluded.map((entry) => ({ title: entry.title, matched: entry.matchedCategories }))).toEqual([
+      {
+        title: 'Oferta! Moto G86 de 256 GB com preço imperdível e parcelamento em até 21x na Amazon',
+        matched: ['Promoções'],
+      },
+      {
+        title: 'Dupla perfeita: Motorola Edge 70 Pro com Buds 2 bate menor preço com cupom',
+        matched: ['Promoções'],
+      },
+      {
+        title: 'Preço arrasador! Apple iPhone Air entra em promoção com design ultrafino e 512 GB de espaço',
+        matched: ['Promoções'],
+      },
+      {
+        title: 'Galaxy A57, A56 e mais 5 celulares recebem 97 correções de segurança no último patch de 2026',
+        matched: ['Pacote de segurança'],
+      },
+      {
+        title: 'Samsung corrige 74 falhas nos Galaxy S24 e S23 com pacote de dezembro',
+        matched: ['Pacote de segurança'],
+      },
+    ]);
+    expect(result.xml).not.toContain('Moto G86');
+    expect(result.xml).not.toContain('Edge 70 Pro');
+    expect(result.xml).not.toContain('iPhone Air');
+    expect(result.xml).not.toContain('patch de 2026');
+    expect(result.xml).toContain('1Password');
+    expect(result.xml).toContain('iPad mini 8');
   });
 });

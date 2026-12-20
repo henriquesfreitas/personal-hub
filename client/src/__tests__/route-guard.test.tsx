@@ -142,17 +142,16 @@ describe('RouteGuard — unauthenticated user', () => {
     expect(screen.getByText('Login form')).toBeInTheDocument();
   });
 
-  it('renders the public /news page immediately without redirecting or waiting for auth', () => {
-    mockUseAuth.mockImplementation(() => authState({ isLoading: true, isAuthenticated: false }));
+  it('redirects unauthenticated visitors on /news to /login?returnTo=%2Fnews', () => {
+    mockUseAuth.mockImplementation(() => authState({ isLoading: false, isAuthenticated: false }));
     const loc = makeLocationService('/news');
 
     render(React.createElement(RouteGuard, { locationService: loc },
       React.createElement('div', null, 'News page')
     ));
 
-    expect(screen.getByText('News page')).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(loc.replace).not.toHaveBeenCalled();
+    expect(loc.replace).toHaveBeenCalledWith('/login?returnTo=%2Fnews');
+    expect(screen.queryByText('News page')).not.toBeInTheDocument();
   });
 });
 
@@ -257,6 +256,29 @@ describe('RouteGuard — authenticated user', () => {
     render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'Promotions content')));
 
     expect(screen.getByText('Promotions content')).toBeInTheDocument();
+    expect(loc.replace).not.toHaveBeenCalled();
+  });
+
+  it('redirects users without ADMIN permission away from /news', () => {
+    mockUseAuth.mockImplementation(() => authState({ isAuthenticated: true }));
+    const loc = makeLocationService('/news');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'News content')));
+
+    expect(loc.replace).toHaveBeenCalledWith('/');
+    expect(screen.queryByText('News content')).not.toBeInTheDocument();
+  });
+
+  it('renders /news when the user has ADMIN permission', () => {
+    mockUseAuth.mockImplementation(() => ({
+      ...authState({ isAuthenticated: true }),
+      admin: { id: 'admin-1', username: 'admin_finance', permissions: ['INVESTMENTS', 'ADMIN'] },
+    }));
+    const loc = makeLocationService('/news');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'News content')));
+
+    expect(screen.getByText('News content')).toBeInTheDocument();
     expect(loc.replace).not.toHaveBeenCalled();
   });
 });

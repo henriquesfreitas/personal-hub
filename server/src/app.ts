@@ -9,7 +9,7 @@ import { createTreasuryProductRouter } from './routes/treasury-product-routes.js
 import { createAuthRouter } from './routes/auth-routes.js';
 import { createBillRouter } from './routes/bill-routes.js';
 import { createBudgetRouter } from './routes/budget-routes.js';
-import { createNewsRouter } from './routes/news-routes.js';
+import { createNewsApiRouter, createPublicNewsFeedRouter } from './routes/news-routes.js';
 import { createConcursoRouter } from './routes/concurso-routes.js';
 import { createPromotionRouter } from './routes/promotion-routes.js';
 import { createCorporateEventRouter } from './routes/corporate-event-routes.js';
@@ -57,11 +57,10 @@ export function createApp(): Application {
   // is reachable without a session token (Req 3.4)
   app.use('/api/auth', createAuthRouter(authService));
 
-  // Public news routes — the RSS feed lives at /news/feed and the JSON at
-  // /api/news. Both are open (the /news page needs no session), so this must
-  // stay before the global auth middleware below. Mounted at the root because
-  // /news/feed must not live under /api.
-  app.use(createNewsRouter());
+  // Public RSS feed endpoints — /news/feed and /news/feed/:source must stay
+  // open without a session so feed readers (e.g. Feedly) can poll them.
+  // The /api/news JSON endpoint and /news UI page are restricted to ADMIN below.
+  app.use(createPublicNewsFeedRouter());
 
   // Test-only reset route registered BEFORE global auth middleware so E2E tests
   // can reset DB state without needing a valid session (non-production only)
@@ -101,6 +100,7 @@ export function createApp(): Application {
   app.use('/api/budgets', requirePermission('BUDGET'));
   app.use('/api/concursos', requirePermission('CONCURSOS'));
   app.use('/api/promotions', requirePermission('PROMOTIONS'));
+  app.use('/api/news', requirePermission('ADMIN'));
   app.use('/api', createInvestmentRouter());
   app.use('/api', createOrderRouter());
   app.use('/api', createCommentRouter());
@@ -111,6 +111,7 @@ export function createApp(): Application {
   app.use('/api', createBudgetRouter());
   app.use('/api', createConcursoRouter());
   app.use('/api', createPromotionRouter());
+  app.use('/api', createNewsApiRouter());
 
   // ── Error handler (must be last) ─────────────────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

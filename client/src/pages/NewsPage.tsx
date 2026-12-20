@@ -1,83 +1,156 @@
 import React, { useState } from 'react';
 import {
   Ban,
+  Check,
   CheckCircle2,
   Code2,
+  Copy,
   ExternalLink,
-  Languages,
   Loader2,
-  LogIn,
   Newspaper,
   RefreshCw,
+  Rss,
 } from 'lucide-react';
+import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { useNewsFeed } from '@/hooks/useNews';
 import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
 import { BASE_URL } from '@/services/api-client';
-import type { ExcludedNewsFeedItem, NewsFeedItem } from '@/services/news-api-client';
+import type {
+  ExcludedNewsFeedItem,
+  NewsFeedItem,
+  NewsFeedSourceId,
+} from '@/services/news-api-client';
 
 type NewsLanguage = AppLanguage;
 type NewsView = 'included' | 'excluded' | 'xml';
 
 const LANGUAGE_STORAGE_KEY = 'finance-manager:news-language';
-const FEED_XML_URL = `${BASE_URL}/news/feed`;
+
+interface SourceMeta {
+  id: NewsFeedSourceId;
+  label: string;
+  feedPath: string;
+}
+
+const SOURCES: readonly SourceMeta[] = [
+  { id: 'infomoney', label: 'InfoMoney', feedPath: '/news/feed' },
+  { id: 'tecnoblog', label: 'Tecnoblog', feedPath: '/news/feed/tecnoblog' },
+  { id: 'tudocelular', label: 'TudoCelular', feedPath: '/news/feed/tudocelular' },
+];
 
 const copy = {
   en: {
-    title: 'News',
-    subtitle:
-      'Current InfoMoney stories, showing what stays in the RSS feed and what the filter removes.',
+    title: 'News RSS',
+    sourcesLabel: 'RSS feeds',
+    subtitleBySource: {
+      infomoney:
+        'Current InfoMoney stories, showing what stays in the public RSS feed and what the category filter removes.',
+      tecnoblog:
+        'Current Tecnoblog stories, showing what stays in the public RSS feed and what the promo and sponsored filter removes.',
+      tudocelular:
+        'Current TudoCelular stories, showing what stays in the public RSS feed and what the promo and security-patch filter removes.',
+    },
     included: 'Included',
     excluded: 'Excluded',
     xml: 'XML feed',
     filter: 'Active filter',
-    filterNote: 'Stories with any of these categories are removed from the filtered RSS.',
+    filterNoteBySource: {
+      infomoney: 'Stories with any of these categories are removed from the filtered RSS.',
+      tecnoblog:
+        'Promo deals (/achados/) and sponsored posts (/publieditoriais/) are removed from the filtered RSS.',
+      tudocelular:
+        'Promo/deal posts and monthly security-patch update announcements are removed from the filtered RSS.',
+    },
+    publicRssUrl: 'Public RSS URL',
+    copyUrl: 'Copy URL',
+    copiedUrl: 'Copied',
     excludedNote: 'These stories are in the original feed but are removed from the filtered RSS.',
     excludedBy: 'Excluded by',
     lastBuildDate: 'Feed last built',
     openXml: 'Open raw filtered XML',
     refresh: 'Refresh',
     refreshing: 'Refreshing…',
-    signIn: 'Sign in',
-    readMore: 'Read on InfoMoney',
+    readMoreBySource: {
+      infomoney: 'Read on InfoMoney',
+      tecnoblog: 'Read on Tecnoblog',
+      tudocelular: 'Read on TudoCelular',
+    },
     loading: 'Loading news…',
     retry: 'Try again',
     error: 'Unable to load the news feed right now. Please try again.',
     noIncluded: 'No stories currently pass the filter.',
     noExcluded: 'No stories are currently excluded.',
-    language: 'Switch language',
-    source: 'Source: InfoMoney RSS feed',
+    sourceFooterBySource: {
+      infomoney: 'Source: InfoMoney RSS feed',
+      tecnoblog: 'Source: Tecnoblog RSS feed',
+      tudocelular: 'Source: TudoCelular RSS feed',
+    },
   },
   pt: {
-    title: 'Notícias',
-    subtitle:
-      'Notícias atuais do InfoMoney, mostrando o que entra no feed RSS e o que o filtro remove.',
+    title: 'Notícias RSS',
+    sourcesLabel: 'Feeds RSS',
+    subtitleBySource: {
+      infomoney:
+        'Notícias atuais do InfoMoney, mostrando o que entra no feed RSS público e o que o filtro de categorias remove.',
+      tecnoblog:
+        'Notícias atuais do Tecnoblog, mostrando o que entra no feed RSS público e o que o filtro de promoções e publieditoriais remove.',
+      tudocelular:
+        'Notícias atuais do TudoCelular, mostrando o que entra no feed RSS público e o que o filtro de promoções e pacotes de segurança remove.',
+    },
     included: 'Incluídas',
     excluded: 'Excluídas',
     xml: 'Feed XML',
     filter: 'Filtro ativo',
-    filterNote: 'Notícias com qualquer uma destas categorias são removidas do RSS filtrado.',
+    filterNoteBySource: {
+      infomoney: 'Notícias com qualquer uma destas categorias são removidas do RSS filtrado.',
+      tecnoblog:
+        'Ofertas (/achados/) e publieditoriais (/publieditoriais/) são removidos do RSS filtrado.',
+      tudocelular:
+        'Ofertas/promoções e notícias de pacotes mensais de atualização de segurança são removidas do RSS filtrado.',
+    },
+    publicRssUrl: 'URL pública do RSS',
+    copyUrl: 'Copiar URL',
+    copiedUrl: 'Copiado',
     excludedNote: 'Estas notícias estão no feed original, mas são removidas do RSS filtrado.',
     excludedBy: 'Excluída por',
     lastBuildDate: 'Feed atualizado em',
     openXml: 'Abrir XML filtrado bruto',
     refresh: 'Atualizar',
     refreshing: 'Atualizando…',
-    signIn: 'Entrar',
-    readMore: 'Ler no InfoMoney',
+    readMoreBySource: {
+      infomoney: 'Ler no InfoMoney',
+      tecnoblog: 'Ler no Tecnoblog',
+      tudocelular: 'Ler no TudoCelular',
+    },
     loading: 'Carregando notícias…',
     retry: 'Tentar novamente',
     error: 'Não foi possível carregar o feed de notícias agora. Tente novamente.',
     noIncluded: 'Nenhuma notícia passa pelo filtro agora.',
     noExcluded: 'Nenhuma notícia está excluída agora.',
-    language: 'Mudar idioma',
-    source: 'Fonte: feed RSS do InfoMoney',
+    sourceFooterBySource: {
+      infomoney: 'Fonte: feed RSS do InfoMoney',
+      tecnoblog: 'Fonte: feed RSS do Tecnoblog',
+      tudocelular: 'Fonte: feed RSS do TudoCelular',
+    },
   },
 } as const;
 
 function initialLanguage(): NewsLanguage {
   return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
+}
+
+function initialSource(): NewsFeedSourceId {
+  const param = new URLSearchParams(window.location.search).get('source');
+  if (param === 'tecnoblog' || param === 'tudocelular') return param;
+  return 'infomoney';
+}
+
+function buildPublicFeedUrl(feedPath: string): string {
+  if (BASE_URL) {
+    return `${BASE_URL}${feedPath}`;
+  }
+  return `${window.location.origin}${feedPath}`;
 }
 
 function formatDate(value: string | null, language: NewsLanguage): string {
@@ -93,10 +166,12 @@ function formatDate(value: string | null, language: NewsLanguage): string {
 function StoryCard({
   item,
   language,
+  source,
   matchedCategories,
 }: {
   item: NewsFeedItem | ExcludedNewsFeedItem;
   language: NewsLanguage;
+  source: NewsFeedSourceId;
   matchedCategories?: string[];
 }): React.JSX.Element {
   const text = copy[language];
@@ -161,7 +236,7 @@ function StoryCard({
         rel="noopener noreferrer"
         className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
       >
-        {text.readMore}
+        {text.readMoreBySource[source]}
         <ExternalLink className="size-3.5" aria-hidden="true" />
       </a>
     </li>
@@ -170,50 +245,92 @@ function StoryCard({
 
 export function NewsPage(): React.JSX.Element {
   const [language, setLanguage] = useState<NewsLanguage>(initialLanguage);
+  const [source, setSource] = useState<NewsFeedSourceId>(initialSource);
   const [view, setView] = useState<NewsView>('included');
-  const { data, isLoading, isError, isFetching, refetch } = useNewsFeed();
+  const [copiedFeedUrl, setCopiedFeedUrl] = useState(false);
+  const { data, isLoading, isError, isFetching, refetch } = useNewsFeed(source);
   const text = copy[language];
 
-  function toggleLanguage(): void {
-    const next = language === 'en' ? 'pt' : 'en';
+  const defaultFeedPath =
+    source === 'tecnoblog'
+      ? '/news/feed/tecnoblog'
+      : source === 'tudocelular'
+        ? '/news/feed/tudocelular'
+        : '/news/feed';
+  const feedPath = data?.feedPath ?? defaultFeedPath;
+  const feedXmlUrl = buildPublicFeedUrl(feedPath);
+
+  function handleLanguageChange(next: NewsLanguage): void {
     setLanguage(next);
     saveAppLanguage(next);
   }
 
+  function handleSelectSource(nextSource: NewsFeedSourceId): void {
+    setSource(nextSource);
+    setCopiedFeedUrl(false);
+    const url = new URL(window.location.href);
+    if (nextSource === 'infomoney') {
+      url.searchParams.delete('source');
+    } else {
+      url.searchParams.set('source', nextSource);
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  async function handleCopyFeedUrl(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(feedXmlUrl);
+      setCopiedFeedUrl(true);
+      window.setTimeout(() => {
+        setCopiedFeedUrl(false);
+      }, 2000);
+    } catch {
+      setCopiedFeedUrl(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-4">
+      <AppHeader
+        activePage="news"
+        language={language}
+        onLanguageChange={handleLanguageChange}
+      />
+
+      <main className="mx-auto max-w-4xl px-4 py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Newspaper className="size-5 text-primary" aria-hidden="true" />
             <h1 className="text-xl font-semibold">{text.title}</h1>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={toggleLanguage}
-              aria-label={text.language}
-              title={text.language}
-            >
-              <Languages aria-hidden="true" />
-              {language === 'en' ? 'PT' : 'EN'}
-            </Button>
-            <ThemeToggle />
-            <Button asChild variant="ghost" size="sm">
-              <a href="/login">
-                <LogIn aria-hidden="true" />
-                {text.signIn}
-              </a>
-            </Button>
+          <div
+            role="group"
+            aria-label={text.sourcesLabel}
+            className="inline-flex rounded-xl border bg-muted/50 p-1"
+          >
+            {SOURCES.map((entry) => {
+              const isSelected = entry.id === source;
+              return (
+                <Button
+                  key={entry.id}
+                  type="button"
+                  size="sm"
+                  variant={isSelected ? 'secondary' : 'ghost'}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    handleSelectSource(entry.id);
+                  }}
+                >
+                  <Rss aria-hidden="true" />
+                  {entry.label}
+                </Button>
+              );
+            })}
           </div>
         </div>
-      </header>
 
-      <main className="mx-auto max-w-4xl px-4 py-8">
-        <p className="text-sm text-muted-foreground">{text.subtitle}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{text.subtitleBySource[source]}</p>
 
         {data?.lastBuildDate && (
           <p className="mt-1 text-xs text-muted-foreground">
@@ -221,9 +338,50 @@ export function NewsPage(): React.JSX.Element {
           </p>
         )}
 
+        <section
+          className="mt-5 rounded-xl border bg-card p-4"
+          aria-labelledby="news-rss-url-heading"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2
+              id="news-rss-url-heading"
+              className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+            >
+              {text.publicRssUrl}
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleCopyFeedUrl()}
+              >
+                {copiedFeedUrl ? (
+                  <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3.5" aria-hidden="true" />
+                )}
+                {copiedFeedUrl ? text.copiedUrl : text.copyUrl}
+              </Button>
+              <a
+                href={feedXmlUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+              >
+                {text.openXml}
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+          <code className="mt-2 block break-all rounded-lg bg-muted px-3 py-2 text-xs text-foreground">
+            {feedXmlUrl}
+          </code>
+        </section>
+
         {data && (
           <section
-            className="mt-5 rounded-xl border bg-card p-4"
+            className="mt-4 rounded-xl border bg-card p-4"
             aria-labelledby="news-filter-heading"
           >
             <h2
@@ -242,7 +400,7 @@ export function NewsPage(): React.JSX.Element {
                 </li>
               ))}
             </ul>
-            <p className="mt-2 text-xs text-muted-foreground">{text.filterNote}</p>
+            <p className="mt-2 text-xs text-muted-foreground">{text.filterNoteBySource[source]}</p>
           </section>
         )}
 
@@ -288,32 +446,20 @@ export function NewsPage(): React.JSX.Element {
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void refetch()}
-              disabled={isFetching}
-            >
-              {isFetching ? (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              {isFetching ? text.refreshing : text.refresh}
-            </Button>
-
-            <a
-              href={FEED_XML_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-            >
-              {text.openXml}
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+          >
+            {isFetching ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <RefreshCw aria-hidden="true" />
+            )}
+            {isFetching ? text.refreshing : text.refresh}
+          </Button>
         </div>
 
         {isLoading && (
@@ -347,7 +493,7 @@ export function NewsPage(): React.JSX.Element {
           (data.included.length > 0 ? (
             <ul className="mt-6 space-y-4">
               {data.included.map((item) => (
-                <StoryCard key={item.id} item={item} language={language} />
+                <StoryCard key={item.id} item={item} language={language} source={source} />
               ))}
             </ul>
           ) : (
@@ -364,6 +510,7 @@ export function NewsPage(): React.JSX.Element {
                     key={item.id}
                     item={item}
                     language={language}
+                    source={source}
                     matchedCategories={item.matchedCategories}
                   />
                 ))}
@@ -380,7 +527,9 @@ export function NewsPage(): React.JSX.Element {
           </pre>
         )}
 
-        <p className="mt-8 text-center text-xs text-muted-foreground">{text.source}</p>
+        <p className="mt-8 text-center text-xs text-muted-foreground">
+          {text.sourceFooterBySource[source]}
+        </p>
       </main>
     </div>
   );

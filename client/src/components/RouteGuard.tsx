@@ -24,7 +24,6 @@ import { useAuth } from '../contexts/auth-context';
 // ---------------------------------------------------------------------------
 
 const LOGIN_PATH = '/login';
-const NEWS_PATH = '/news';
 
 function getSafeReturnTo(value: string | null, origin: string): string | null {
   if (!value?.startsWith('/') || value.startsWith('//')) return null;
@@ -100,12 +99,6 @@ export function RouteGuard({
   const { isAuthenticated, isLoading, admin } = useAuth();
   const currentPath = locationService.getPathname();
 
-  // /news is public: render it immediately, without waiting for auth state or
-  // redirecting unauthenticated visitors to the login page.
-  if (currentPath === NEWS_PATH) {
-    return <>{children}</>;
-  }
-
   // Auth state is still being determined on initial load — show spinner so
   // we never flash the wrong page (Req 4.4).
   if (isLoading) {
@@ -118,6 +111,7 @@ export function RouteGuard({
   const canAccessBudgets = admin?.permissions.includes('BUDGET') ?? false;
   const canAccessConcursos = admin?.permissions.includes('CONCURSOS') ?? false;
   const canAccessPromotions = admin?.permissions.includes('PROMOTIONS') ?? false;
+  const canAccessNews = admin?.permissions.includes('ADMIN') ?? false;
   const defaultPath = canAccessInvestments
     ? '/'
     : canAccessBills
@@ -128,7 +122,9 @@ export function RouteGuard({
           ? '/concursos'
           : canAccessPromotions
             ? '/promotions'
-            : '/login';
+            : canAccessNews
+              ? '/news'
+              : '/login';
 
   // Not authenticated and not already on login → redirect preserving path
   // so it can be restored after login (Req 4.1).
@@ -156,7 +152,9 @@ export function RouteGuard({
             ? canAccessConcursos
             : returnPath === '/promotions'
               ? canAccessPromotions
-              : canAccessInvestments)
+              : returnPath === '/news'
+                ? canAccessNews
+                : canAccessInvestments)
       ? safeReturnTo
       : defaultPath;
     locationService.replace(target);
@@ -183,12 +181,18 @@ export function RouteGuard({
     return <FullPageSpinner />;
   }
 
+  if (isAuthenticated && currentPath === '/news' && !canAccessNews) {
+    locationService.replace(defaultPath);
+    return <FullPageSpinner />;
+  }
+
   if (
     isAuthenticated &&
     currentPath !== '/bills-control' &&
     currentPath !== '/budgets' &&
     currentPath !== '/concursos' &&
     currentPath !== '/promotions' &&
+    currentPath !== '/news' &&
     !isOnLoginPage &&
     !canAccessInvestments
   ) {

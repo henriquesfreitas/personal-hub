@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   admin: {
     id: 'admin-1',
     username: 'admin_finance',
-    permissions: ['INVESTMENTS', 'BILLS_CONTROL', 'BUDGET', 'CONCURSOS', 'PROMOTIONS'] as string[],
+    permissions: ['INVESTMENTS', 'BILLS_CONTROL', 'BUDGET', 'CONCURSOS', 'PROMOTIONS', 'ADMIN'] as string[],
   },
 }));
 
@@ -26,7 +26,7 @@ beforeEach(() => {
   mocks.admin = {
     id: 'admin-1',
     username: 'admin_finance',
-    permissions: ['INVESTMENTS', 'BILLS_CONTROL', 'BUDGET', 'CONCURSOS', 'PROMOTIONS'],
+    permissions: ['INVESTMENTS', 'BILLS_CONTROL', 'BUDGET', 'CONCURSOS', 'PROMOTIONS', 'ADMIN'],
   };
 });
 
@@ -53,6 +53,7 @@ describe('AppHeader', () => {
     expect(within(desktopNav).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument();
     expect(within(desktopNav).queryByRole('link', { name: 'Public Exams' })).not.toBeInTheDocument();
     expect(within(desktopNav).queryByRole('link', { name: 'Promotions' })).not.toBeInTheDocument();
+    expect(within(desktopNav).queryByRole('link', { name: 'News' })).not.toBeInTheDocument();
 
     // Open mobile navigation drawer
     await user.click(screen.getByRole('button', { name: 'Open menu' }));
@@ -147,6 +148,7 @@ describe('AppHeader', () => {
     expect(within(mobileNav).getByRole('link', { name: 'Controle de contas' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Orçamentos' })).toBeInTheDocument();
     expect(within(mobileNav).getByRole('link', { name: 'Concursos' })).toBeInTheDocument();
+    expect(within(mobileNav).getByRole('link', { name: 'Notícias' })).toHaveAttribute('href', '/news');
 
     await user.click(within(drawer).getByRole('button', { name: 'English' }));
     expect(onLanguageChange).toHaveBeenCalledWith('en');
