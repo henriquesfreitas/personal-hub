@@ -84,6 +84,7 @@ See [Production VPS Setup](docs/PRODUCTION_VPS_SETUP.md) for the manual step-by-
 - **Local setup**: [Local Development Setup](docs/LOCAL_SETUP.md) (`docker-compose.dev.yml`, `server/.env`)
 - **Production VPS setup**: [Production VPS Setup](docs/PRODUCTION_VPS_SETUP.md) (`docker-compose.prod.yml`, root `.env`)
 - **Business rules**: [General Rules](docs/rules/general.md) and per-module rules under `docs/rules/` (see the module map in [AGENTS.md](AGENTS.md))
+- **Engineering & security standards**: [Engineering Standards & Security Guidelines](docs/ENGINEERING_STANDARDS.md)
 - **Data model**: [Database Schema Overview](docs/DATABASE_SCHEMA.md) and [`server/prisma/schema.prisma`](server/prisma/schema.prisma)
 - **AI contributor guide & workflow**: [AGENTS.md](AGENTS.md) and [FEATURE_WORKFLOW.md](FEATURE_WORKFLOW.md)
 

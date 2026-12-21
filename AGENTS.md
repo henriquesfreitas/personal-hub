@@ -2,7 +2,7 @@
 
 ## Before changing code
 
-- Read this file, [`docs/rules/general.md`](docs/rules/general.md), and **only** the relevant module rule file(s) from the map below before changing business behavior. Skip unrelated module rule files unless your change crosses modules.
+- Read this file, [`docs/rules/general.md`](docs/rules/general.md), [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) (when adding features, routes, scripts, or refactoring), and **only** the relevant module rule file(s) from the map below before changing business behavior. Skip unrelated module rule files unless your change crosses modules.
 - Inspect the implementation and nearby tests before editing. Treat the code as the current behavior; if documentation disagrees, verify the intended behavior and update the stale documentation when appropriate.
 - Keep changes focused on the user's request. Follow existing patterns in the affected area instead of introducing a new architecture or abstraction without a concrete need.
 - Ask a question only when an ambiguity blocks a safe, correct implementation. Do not add approval gates to routine code changes.
@@ -57,5 +57,6 @@ Keep markdown documentation accurate and modular in the same change as code edit
 ## Sources of truth
 
 - `docs/rules/general.md` and `docs/rules/<module>.md` contain domain behavior and business invariants only.
+- `docs/ENGINEERING_STANDARDS.md` contains cross-app engineering patterns, security standards, and operational guidelines for new development and refactors.
 - `server/prisma/schema.prisma` is the authoritative database schema; `docs/DATABASE_SCHEMA.md` summarizes entity relationships and schema conventions.
 - For implementation details (routes, components, scripts), inspect the relevant code and `package.json` scripts rather than maintaining a second, potentially stale architecture inventory.

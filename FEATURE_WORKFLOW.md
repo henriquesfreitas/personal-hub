@@ -12,7 +12,7 @@ Start a feature request with:
 
 Before proposing an implementation:
 
-1. Read `AGENTS.md`, `docs/rules/general.md`, and the relevant module rule file(s) under `docs/rules/` (skip unrelated module docs).
+1. Read `AGENTS.md`, `docs/rules/general.md`, `docs/ENGINEERING_STANDARDS.md`, and the relevant module rule file(s) under `docs/rules/` (skip unrelated module docs).
 2. Inspect the existing code and nearby tests in the affected area. Check current behavior and conventions before proposing changes.
 3. Identify the user scenarios, including the normal flow, important edge cases, and failure states.
 4. Do not edit files, generate code, or run commands that change project state during planning.
