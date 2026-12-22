@@ -5,11 +5,19 @@ WORKDIR /app
 COPY package.json ./
 COPY server/package.json server/package-lock.json ./server/
 COPY server/prisma ./server/prisma
-RUN npm ci --prefix server
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --prefix server --prefer-offline --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
+      --fetch-timeout=60000 --maxsockets=8
 
 COPY client/package.json client/package-lock.json ./client/
 # The tests use Vitest, not ESLint; eslint-plugin-react has not declared ESLint 10 support.
-RUN npm ci --prefix client --legacy-peer-deps
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --prefix client --legacy-peer-deps --prefer-offline --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
+      --fetch-timeout=60000 --maxsockets=8
 
 COPY . .
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npm run db:generate --prefix server

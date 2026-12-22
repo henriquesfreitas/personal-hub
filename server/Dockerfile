@@ -3,9 +3,13 @@ FROM node:24.22.1-alpine3.24 AS builder
 
 WORKDIR /app
 
-# Install dependencies first (layer cache)
+# Install dependencies reproducibly (BuildKit cache shared with production stage)
 COPY package.json package-lock.json ./
-RUN npm install
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --prefer-offline --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
+      --fetch-timeout=60000 --maxsockets=8
 
 # Schema and migrations change more often than dependencies. Copy them after
 # dependency installation so Prisma changes don't invalidate the npm layer.
@@ -31,7 +35,11 @@ RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 # Install only the locked production dependency tree. Prisma CLI and tsx are
 # production dependencies because deploy.sh uses them for migrations and seeding.
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --omit=dev --prefer-offline --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
+      --fetch-timeout=60000 --maxsockets=8
 
 # Keep this after dependency installation so Prisma changes don't reinstall packages.
 COPY prisma ./prisma/
