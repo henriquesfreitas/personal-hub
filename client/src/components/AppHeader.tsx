@@ -1,39 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Bell,
   ChevronDown,
   Eye,
-  Film,
-  GraduationCap,
   Languages,
   Loader2,
   LogOut,
   Menu,
-  Newspaper,
   PieChart,
-  Receipt,
-  Tag,
   TrendingDown,
   TrendingUp,
-  Wallet,
   X,
+  type LucideIcon,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/contexts/auth-context';
+import { useLanguage } from '@/contexts/language-context';
+import type { AppLanguage } from '@/i18n/language';
+import { APP_ROUTES, hasPermission, type AppRouteId } from '@/routes/manifest';
 
-export type AppPageId =
-  | 'investments'
-  | 'bills-control'
-  | 'budgets'
-  | 'concursos'
-  | 'promotions'
-  | 'news'
-  | 'streaming';
-
-export type AppHeaderLanguage = 'en' | 'pt';
+export type AppPageId = AppRouteId;
+export type AppHeaderLanguage = AppLanguage;
 
 export interface InvestmentHeaderAction {
   id: string;
@@ -52,23 +42,6 @@ export interface AppHeaderProps {
   searchSlot?: React.ReactNode;
   investmentActions?: InvestmentHeaderAction[];
 }
-
-interface NavItemConfig {
-  id: AppPageId;
-  href: string;
-  permission: 'INVESTMENTS' | 'BILLS_CONTROL' | 'BUDGET' | 'CONCURSOS' | 'PROMOTIONS' | 'ADMIN';
-  icon: LucideIcon;
-}
-
-const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: 'investments', href: '/', permission: 'INVESTMENTS', icon: TrendingUp },
-  { id: 'bills-control', href: '/bills-control', permission: 'BILLS_CONTROL', icon: Receipt },
-  { id: 'budgets', href: '/budgets', permission: 'BUDGET', icon: Wallet },
-  { id: 'concursos', href: '/concursos', permission: 'CONCURSOS', icon: GraduationCap },
-  { id: 'promotions', href: '/promotions', permission: 'PROMOTIONS', icon: Tag },
-  { id: 'news', href: '/news', permission: 'ADMIN', icon: Newspaper },
-  { id: 'streaming', href: '/streaming', permission: 'ADMIN', icon: Film },
-];
 
 const ACTION_ICONS: Record<InvestmentHeaderAction['icon'], LucideIcon> = {
   allocation: PieChart,
@@ -99,15 +72,6 @@ const HEADER_COPY = {
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     signedInAs: 'Signed in as',
-    pages: {
-      investments: 'Investments',
-      'bills-control': 'Bills Control',
-      budgets: 'Budgets',
-      concursos: 'Public Exams',
-      promotions: 'Promotions',
-      news: 'News',
-      streaming: 'Streaming',
-    },
   },
   pt: {
     appTitle: 'Finance Investment Manager',
@@ -129,15 +93,6 @@ const HEADER_COPY = {
     signOut: 'Sair',
     signingOut: 'Saindo...',
     signedInAs: 'Conectado como',
-    pages: {
-      investments: 'Investimentos',
-      'bills-control': 'Controle de contas',
-      budgets: 'Orçamentos',
-      concursos: 'Concursos',
-      promotions: 'Promoções',
-      news: 'Notícias',
-      streaming: 'Streaming',
-    },
   },
 } as const;
 
@@ -145,12 +100,15 @@ export function AppHeader({
   activePage,
   id,
   containerVariant = 'default',
-  language = 'en',
-  onLanguageChange,
+  language: languageProp,
+  onLanguageChange: onLanguageChangeProp,
   searchSlot,
   investmentActions = [],
 }: AppHeaderProps): React.JSX.Element {
   const auth = useAuth();
+  const languageContext = useLanguage();
+  const language = languageProp ?? languageContext.language;
+  const handleLanguageChange = onLanguageChangeProp ?? languageContext.setLanguage;
   const { admin } = auth;
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -158,12 +116,13 @@ export function AppHeader({
   const investmentMenuRef = useRef<HTMLDivElement | null>(null);
   const copy = HEADER_COPY[language];
 
-  const visibleNavItems = NAV_ITEMS.filter(
-    (item) => item.id === activePage || Boolean(admin?.permissions.includes(item.permission)),
+  const visibleNavItems = APP_ROUTES.filter(
+    (item) => item.id === activePage || hasPermission(admin?.permissions, item.permission),
   );
   const hasInvestmentActions = activePage === 'investments' && investmentActions.length > 0;
   const userInitial = admin?.username.trim().charAt(0).toUpperCase() || 'U';
-  const currentPageLabel = copy.pages[activePage];
+  const currentRoute = APP_ROUTES.find((route) => route.id === activePage);
+  const currentPageLabel = currentRoute ? currentRoute.labels[language] : '';
 
   useEffect(() => {
     if (!investmentMenuOpen) return;
@@ -275,7 +234,7 @@ export function AppHeader({
           >
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
-              const label = copy.pages[item.id];
+              const label = item.labels[language];
               const isActive = item.id === activePage;
 
               if (isActive && hasInvestmentActions) {
@@ -352,14 +311,14 @@ export function AppHeader({
               }
 
               return (
-                <a
+                <Link
                   key={item.id}
-                  href={item.href}
+                  to={item.path}
                   className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-medium text-white/90 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
                   <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-85" />
                   <span>{label}</span>
-                </a>
+                </Link>
               );
             })}
           </nav>
@@ -374,32 +333,30 @@ export function AppHeader({
               systemLabel={copy.systemTheme}
             />
 
-            {onLanguageChange && (
-              <label
-                title={`${copy.language}: ${language === 'pt' ? copy.portuguese : copy.english}`}
-                className="relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold tracking-wide text-white ring-1 ring-white/15 transition-colors hover:bg-white/20 focus-within:ring-2 focus-within:ring-white"
+            <label
+              title={`${copy.language}: ${language === 'pt' ? copy.portuguese : copy.english}`}
+              className="relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold tracking-wide text-white ring-1 ring-white/15 transition-colors hover:bg-white/20 focus-within:ring-2 focus-within:ring-white"
+            >
+              <Languages aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span aria-hidden="true" className="uppercase">
+                {language}
+              </span>
+              <select
+                aria-label={copy.language}
+                value={language}
+                onChange={(event) => {
+                  handleLanguageChange(event.target.value as AppHeaderLanguage);
+                }}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:outline-none"
               >
-                <Languages aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span aria-hidden="true" className="uppercase">
-                  {language}
-                </span>
-                <select
-                  aria-label={copy.language}
-                  value={language}
-                  onChange={(event) => {
-                    onLanguageChange(event.target.value as AppHeaderLanguage);
-                  }}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:outline-none"
-                >
-                  <option value="en" className="text-foreground">
-                    {copy.english}
-                  </option>
-                  <option value="pt" className="text-foreground">
-                    {copy.portuguese}
-                  </option>
-                </select>
-              </label>
-            )}
+                <option value="en" className="text-foreground">
+                  {copy.english}
+                </option>
+                <option value="pt" className="text-foreground">
+                  {copy.portuguese}
+                </option>
+              </select>
+            </label>
 
             {/* Desktop account pill & sign out (mobile uses the drawer footer) */}
             <div className="hidden items-center gap-1.5 lg:flex">
@@ -485,7 +442,7 @@ export function AppHeader({
                 <nav aria-label={copy.mobileMenu} className="grid gap-1">
                   {visibleNavItems.map((item) => {
                     const Icon = item.icon;
-                    const label = copy.pages[item.id];
+                    const label = item.labels[language];
                     const isActive = item.id === activePage;
 
                     if (isActive) {
@@ -508,9 +465,9 @@ export function AppHeader({
                     }
 
                     return (
-                      <a
+                      <Link
                         key={item.id}
-                        href={item.href}
+                        to={item.path}
                         onClick={() => {
                           setMobileMenuOpen(false);
                         }}
@@ -520,7 +477,7 @@ export function AppHeader({
                           <Icon aria-hidden="true" className="h-4 w-4" />
                         </span>
                         <span className="flex-1 truncate">{label}</span>
-                      </a>
+                      </Link>
                     );
                   })}
                 </nav>
@@ -572,42 +529,40 @@ export function AppHeader({
                     systemLabel={copy.systemTheme}
                   />
 
-                  {onLanguageChange && (
-                    <div
-                      role="group"
-                      aria-label={copy.language}
-                      className="grid grid-cols-2 gap-1 rounded-xl border border-border/80 bg-muted/60 p-1"
+                  <div
+                    role="group"
+                    aria-label={copy.language}
+                    className="grid grid-cols-2 gap-1 rounded-xl border border-border/80 bg-muted/60 p-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={language === 'en'}
+                      onClick={() => {
+                        handleLanguageChange('en');
+                      }}
+                      className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
+                        language === 'en'
+                          ? 'bg-card text-primary shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
                     >
-                      <button
-                        type="button"
-                        aria-pressed={language === 'en'}
-                        onClick={() => {
-                          onLanguageChange('en');
-                        }}
-                        className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
-                          language === 'en'
-                            ? 'bg-card text-primary shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        English
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={language === 'pt'}
-                        onClick={() => {
-                          onLanguageChange('pt');
-                        }}
-                        className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
-                          language === 'pt'
-                            ? 'bg-card text-primary shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        Português
-                      </button>
-                    </div>
-                  )}
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={language === 'pt'}
+                      onClick={() => {
+                        handleLanguageChange('pt');
+                      }}
+                      className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
+                        language === 'pt'
+                          ? 'bg-card text-primary shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Português
+                    </button>
+                  </div>
                 </div>
               </section>
             </div>

@@ -27,12 +27,13 @@ import type {
   PromotionWatch,
   UpdatePromotionData,
 } from '../types/promotion';
+import { promotionsKeys } from './query-keys';
 
-const PROMOTIONS_KEY = ['promotions'] as const;
+export { promotionsKeys };
 
 export function usePromotions(): UseQueryResult<PromotionWatch[]> {
   return useQuery({
-    queryKey: PROMOTIONS_KEY,
+    queryKey: promotionsKeys.all,
     queryFn: fetchPromotions,
   });
 }
@@ -41,7 +42,7 @@ export function usePromotionHistory(
   watchId: string | null,
 ): UseQueryResult<PromotionPriceCheck[]> {
   return useQuery({
-    queryKey: [...PROMOTIONS_KEY, 'history', watchId],
+    queryKey: promotionsKeys.history(watchId),
     queryFn: () => (watchId ? fetchPromotionHistory(watchId) : Promise.resolve([])),
     enabled: Boolean(watchId),
   });
@@ -56,7 +57,7 @@ export function useCreatePromotion(): UseMutationResult<
   return useMutation({
     mutationFn: (data: CreatePromotionData) => createPromotion(data),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -71,7 +72,7 @@ export function useUpdatePromotion(): UseMutationResult<
     mutationFn: ({ id, data }: { id: string; data: UpdatePromotionData }) =>
       updatePromotion(id, data),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -80,9 +81,8 @@ export function useCheckPromotion(): UseMutationResult<CheckPromotionResponse, E
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => checkPromotion(id),
-    onSuccess: (_res, id) => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
-      void queryClient.invalidateQueries({ queryKey: [...PROMOTIONS_KEY, 'history', id] });
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -96,7 +96,7 @@ export function useCheckAllPromotions(): UseMutationResult<
   return useMutation({
     mutationFn: () => checkAllPromotions(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -110,7 +110,7 @@ export function useCheckPromotionCoupons(): UseMutationResult<
   return useMutation({
     mutationFn: () => checkPromotionCoupons(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -125,7 +125,7 @@ export function useMarkPromotionBought(): UseMutationResult<
     mutationFn: ({ id, boughtPrice }: { id: string; boughtPrice?: number | null }) =>
       markPromotionBought(id, boughtPrice),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -135,7 +135,7 @@ export function useArchivePromotion(): UseMutationResult<PromotionWatch, Error, 
   return useMutation({
     mutationFn: (id: string) => archivePromotion(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -145,7 +145,7 @@ export function useRestorePromotion(): UseMutationResult<PromotionWatch, Error, 
   return useMutation({
     mutationFn: (id: string) => restorePromotion(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }
@@ -158,7 +158,7 @@ export function useDeletePromotion(): UseMutationResult<undefined, Error, string
       return undefined;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: PROMOTIONS_KEY });
+      void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
     },
   });
 }

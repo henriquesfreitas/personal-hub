@@ -1,40 +1,15 @@
-/**
- * RouteGuard — wraps protected content and handles redirect logic.
- *
- * - Unauthenticated + not on login page → redirect to /login?returnTo=<current>
- * - Authenticated + on login page        → redirect to returnTo (or /)
- * - Loading                              → full-page spinner (Req 4.4)
- *
- * Navigation uses window.location.replace() (no React Router in this project).
- * The `location` and `navigate` dependencies are injectable for testability.
- *
- * @example
- * <AuthProvider queryClient={queryClient}>
- *   <RouteGuard>
- *     <App />
- *   </RouteGuard>
- * </AuthProvider>
- */
-
-import React from 'react';
+import React, { useEffect } from 'react';
+import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '../contexts/auth-context';
 import { getSafeReturnTo } from '../lib/safe-return-to';
+import {
+  LOGIN_PATH,
+  canAccessPath,
+  getDefaultPathForPermissions,
+} from '../routes/manifest';
+import type { AppPermission } from '../types/auth';
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const LOGIN_PATH = '/login';
-
-// ---------------------------------------------------------------------------
-// Internal components
-// ---------------------------------------------------------------------------
-
-/**
- * Full-viewport loading indicator shown while auth state is being determined
- * or while a redirect is in progress (Req 4.4).
- */
-function FullPageSpinner(): React.JSX.Element {
+export function FullPageSpinner(): React.JSX.Element {
   return (
     <div className="flex h-screen items-center justify-center bg-background">
       <div
@@ -46,14 +21,9 @@ function FullPageSpinner(): React.JSX.Element {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Location abstraction (injectable for tests)
-// ---------------------------------------------------------------------------
-
 /**
- * Thin abstraction over the browser location and navigation APIs so that
- * RouteGuard can be tested without manipulating the non-configurable
- * `window.location` object in jsdom.
+ * Thin abstraction over browser location/navigation APIs for unit tests that
+ * verify redirect logic without mutating jsdom's non-configurable `window.location`.
  */
 export interface LocationService {
   getPathname(): string;
@@ -61,142 +31,118 @@ export interface LocationService {
   replace(url: string): void;
 }
 
-/** Default implementation that delegates to the real window.location. */
 export const windowLocationService: LocationService = {
   getPathname: () => window.location.pathname,
   getSearch: () => window.location.search,
   replace: (url: string) => window.location.replace(url),
 };
 
-// ---------------------------------------------------------------------------
-// RouteGuard
-// ---------------------------------------------------------------------------
+interface ResolveRouteRedirectParams {
+  isAuthenticated: boolean;
+  permissions: readonly AppPermission[] | undefined;
+  pathname: string;
+  search: string;
+  origin: string;
+}
+
+export function resolveRouteRedirect({
+  isAuthenticated,
+  permissions,
+  pathname,
+  search,
+  origin,
+}: ResolveRouteRedirectParams): string | null {
+  const isOnLoginPage = pathname === LOGIN_PATH;
+
+  if (!isAuthenticated && !isOnLoginPage) {
+    const returnTo = encodeURIComponent(pathname + search);
+    return `${LOGIN_PATH}?returnTo=${returnTo}`;
+  }
+
+  if (isAuthenticated && isOnLoginPage) {
+    const params = new URLSearchParams(search);
+    const safeReturnTo = getSafeReturnTo(params.get('returnTo'), origin);
+    const returnPath = safeReturnTo?.split(/[?#]/, 1)[0];
+    if (safeReturnTo && returnPath && canAccessPath(returnPath, permissions)) {
+      return safeReturnTo;
+    }
+    return getDefaultPathForPermissions(permissions);
+  }
+
+  if (isAuthenticated && !canAccessPath(pathname, permissions)) {
+    return getDefaultPathForPermissions(permissions);
+  }
+
+  return null;
+}
 
 interface RouteGuardProps {
   children: React.ReactNode;
-  /**
-   * Injectable location service — defaults to the real window.location.
-   * Override in tests to avoid mutating the non-configurable jsdom global.
-   */
+  /** Optional injectable location service for isolated unit tests. */
   locationService?: LocationService;
 }
 
-export function RouteGuard({
+function InjectableRouteGuard({
   children,
-  locationService = windowLocationService,
-}: RouteGuardProps): React.JSX.Element {
+  locationService,
+}: {
+  children: React.ReactNode;
+  locationService: LocationService;
+}): React.JSX.Element {
   const { isAuthenticated, isLoading, admin } = useAuth();
-  const currentPath = locationService.getPathname();
+  const pathname = locationService.getPathname();
+  const search = locationService.getSearch();
+  const redirectTarget = isLoading
+    ? null
+    : resolveRouteRedirect({
+        isAuthenticated,
+        permissions: admin?.permissions,
+        pathname,
+        search,
+        origin: window.location.origin,
+      });
 
-  // Auth state is still being determined on initial load — show spinner so
-  // we never flash the wrong page (Req 4.4).
-  if (isLoading) {
-    return <FullPageSpinner />;
-  }
+  useEffect(() => {
+    if (redirectTarget !== null) {
+      locationService.replace(redirectTarget);
+    }
+  }, [locationService, redirectTarget]);
 
-  const isOnLoginPage = currentPath === LOGIN_PATH;
-  const canAccessInvestments = admin?.permissions.includes('INVESTMENTS') ?? false;
-  const canAccessBills = admin?.permissions.includes('BILLS_CONTROL') ?? false;
-  const canAccessBudgets = admin?.permissions.includes('BUDGET') ?? false;
-  const canAccessConcursos = admin?.permissions.includes('CONCURSOS') ?? false;
-  const canAccessPromotions = admin?.permissions.includes('PROMOTIONS') ?? false;
-  const canAccessNews = admin?.permissions.includes('ADMIN') ?? false;
-  const canAccessStreaming = admin?.permissions.includes('ADMIN') ?? false;
-  const defaultPath = canAccessInvestments
-    ? '/'
-    : canAccessBills
-      ? '/bills-control'
-      : canAccessBudgets
-        ? '/budgets'
-        : canAccessConcursos
-          ? '/concursos'
-          : canAccessPromotions
-            ? '/promotions'
-            : canAccessNews
-              ? '/news'
-              : '/login';
-
-  // Not authenticated and not already on login → redirect preserving path
-  // so it can be restored after login (Req 4.1).
-  if (!isAuthenticated && !isOnLoginPage) {
-    const returnTo = encodeURIComponent(
-      currentPath + locationService.getSearch(),
-    );
-    locationService.replace(`${LOGIN_PATH}?returnTo=${returnTo}`);
-    // Briefly shown while the redirect is being processed by the browser.
-    return <FullPageSpinner />;
-  }
-
-  // Authenticated and on the login page → redirect to returnTo or home (Req 4.2).
-  if (isAuthenticated && isOnLoginPage) {
-    const params = new URLSearchParams(locationService.getSearch());
-    const returnTo = params.get('returnTo');
-    const safeReturnTo = getSafeReturnTo(returnTo, window.location.origin);
-    const returnPath = safeReturnTo?.split(/[?#]/, 1)[0];
-    const target = safeReturnTo && returnPath !== LOGIN_PATH
-      && (returnPath === '/bills-control'
-        ? canAccessBills
-        : returnPath === '/budgets'
-          ? canAccessBudgets
-          : returnPath === '/concursos'
-            ? canAccessConcursos
-            : returnPath === '/promotions'
-              ? canAccessPromotions
-              : returnPath === '/news'
-                ? canAccessNews
-                : returnPath === '/streaming'
-                  ? canAccessStreaming
-                  : canAccessInvestments)
-      ? safeReturnTo
-      : defaultPath;
-    locationService.replace(target);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/bills-control' && !canAccessBills) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/budgets' && !canAccessBudgets) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/concursos' && !canAccessConcursos) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/promotions' && !canAccessPromotions) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/news' && !canAccessNews) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (isAuthenticated && currentPath === '/streaming' && !canAccessStreaming) {
-    locationService.replace(defaultPath);
-    return <FullPageSpinner />;
-  }
-
-  if (
-    isAuthenticated &&
-    currentPath !== '/bills-control' &&
-    currentPath !== '/budgets' &&
-    currentPath !== '/concursos' &&
-    currentPath !== '/promotions' &&
-    currentPath !== '/news' &&
-    currentPath !== '/streaming' &&
-    !isOnLoginPage &&
-    !canAccessInvestments
-  ) {
-    locationService.replace(defaultPath);
+  if (isLoading || redirectTarget !== null) {
     return <FullPageSpinner />;
   }
 
   return <>{children}</>;
+}
+
+function RouterRouteGuard({ children }: { children: React.ReactNode }): React.JSX.Element {
+  const { isAuthenticated, isLoading, admin } = useAuth();
+  const location = useLocation();
+
+  if (isLoading) {
+    return <FullPageSpinner />;
+  }
+
+  const redirectTarget = resolveRouteRedirect({
+    isAuthenticated,
+    permissions: admin?.permissions,
+    pathname: location.pathname,
+    search: location.search,
+    origin: window.location.origin,
+  });
+
+  if (redirectTarget !== null) {
+    return <Navigate to={redirectTarget} replace />;
+  }
+
+  return <>{children}</>;
+}
+
+export function RouteGuard({ children, locationService }: RouteGuardProps): React.JSX.Element {
+  if (locationService) {
+    return (
+      <InjectableRouteGuard locationService={locationService}>{children}</InjectableRouteGuard>
+    );
+  }
+  return <RouterRouteGuard>{children}</RouterRouteGuard>;
 }

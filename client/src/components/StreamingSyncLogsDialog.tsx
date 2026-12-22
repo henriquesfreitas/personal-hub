@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { streamingCopy, type StreamingLanguage } from '@/i18n/streaming';
+import { formatDateTime } from '@/lib/format';
 import type { StreamingSourceStatus, StreamingSyncRun } from '@/types/streaming';
 
 interface StreamingSyncLogsDialogProps {
@@ -18,15 +19,6 @@ interface StreamingSyncLogsDialogProps {
   onOpenChange: (open: boolean) => void;
   runs: StreamingSyncRun[];
   language: StreamingLanguage;
-}
-
-function formatDateTime(iso: string, language: StreamingLanguage): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(parsed);
 }
 
 function SourceStatusBadge({
@@ -113,7 +105,7 @@ export function StreamingSyncLogsDialog({
                     {run.status === 'RUNNING' && (
                       <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
                     )}
-                    <span>{formatDateTime(run.startedAt, language)}</span>
+                    <span>{formatDateTime(run.startedAt, language, { dateStyle: 'short', timeStyle: 'medium' }, run.startedAt)}</span>
                     <span className="opacity-75">• {copy.statusLabels[run.status]}</span>
                   </button>
                 );

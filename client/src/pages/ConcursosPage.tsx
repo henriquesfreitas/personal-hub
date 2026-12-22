@@ -18,18 +18,14 @@ import {
   useTriggerConcursoSearch,
   useUpdateConcurso,
 } from '@/hooks/useConcursos';
-import {
-  concursosCopy,
-  getInitialConcursosLanguage,
-  saveConcursosLanguage,
-  type ConcursosLanguage,
-} from '@/i18n/concursos';
+import { useLanguage } from '@/contexts/language-context';
+import { concursosCopy } from '@/i18n/concursos';
 import type { ConcursoLocationScope, UpdateConcursoPayload } from '@/types/concurso';
 
 type TabKey = 'ACTIVE' | 'OPEN' | 'UPCOMING' | 'CLOSED' | 'FAVORITES' | 'DISMISSED' | 'ALL';
 
 export function ConcursosPage(): React.JSX.Element {
-  const [language, setLanguage] = useState<ConcursosLanguage>(getInitialConcursosLanguage);
+  const { language } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabKey>('ACTIVE');
   const [locationFilter, setLocationFilter] = useState<ConcursoLocationScope | 'ALL'>('ALL');
   const [searchText, setSearchText] = useState('');
@@ -95,11 +91,6 @@ export function ConcursosPage(): React.JSX.Element {
     totalActive: 0,
   };
 
-  function changeLanguage(next: ConcursosLanguage): void {
-    setLanguage(next);
-    saveConcursosLanguage(next);
-  }
-
   async function handleTriggerSearch(): Promise<void> {
     try {
       await triggerMutation.mutateAsync(undefined);
@@ -145,11 +136,7 @@ export function ConcursosPage(): React.JSX.Element {
       lang={language === 'pt' ? 'pt-BR' : 'en'}
       className="min-h-screen w-full max-w-full overflow-x-clip bg-background"
     >
-      <AppHeader
-        activePage="concursos"
-        language={language}
-        onLanguageChange={changeLanguage}
-      />
+      <AppHeader activePage="concursos" />
 
       <main className="container mx-auto space-y-6 px-4 py-6 sm:py-8">
         {/* Title + Run Search Now action */}

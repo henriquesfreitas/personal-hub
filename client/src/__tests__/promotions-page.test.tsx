@@ -1,7 +1,9 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LanguageProvider } from '../contexts/language-context';
 import { PromotionsPage } from '../pages/PromotionsPage';
 import * as promoApi from '../services/promotion-api-client';
 import type { PromotionWatch } from '../types/promotion';
@@ -112,14 +114,19 @@ const sampleWatches: PromotionWatch[] = [
 ];
 
 function renderPage() {
+  window.localStorage.clear();
   window.localStorage.setItem('finance-manager:promotions-language', 'en');
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <PromotionsPage />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <LanguageProvider>
+        <QueryClientProvider client={queryClient}>
+          <PromotionsPage />
+        </QueryClientProvider>
+      </LanguageProvider>
+    </MemoryRouter>,
   );
 }
 

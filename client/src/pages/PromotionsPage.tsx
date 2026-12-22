@@ -1,32 +1,11 @@
-import React, { useMemo, useState, type SyntheticEvent } from 'react';
-import {
-  AlertTriangle,
-  Archive,
-  BellRing,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  History,
-  Loader2,
-  Pencil,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  ShoppingBag,
-  Tag,
-  Ticket,
-  Trash2,
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Archive, BellRing, Loader2, RefreshCw, ShoppingBag, Tag, Ticket } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppHeader } from '@/components/AppHeader';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { EditPromotionDialog, MarkBoughtDialog } from '@/components/EditPromotionDialog';
 import { PromotionHistoryDialog } from '@/components/PromotionHistoryDialog';
+import { Button } from '@/components/ui/button';
+import { useLanguage } from '@/contexts/language-context';
 import {
   useArchivePromotion,
   useCheckAllPromotions,
@@ -39,53 +18,14 @@ import {
   useRestorePromotion,
   useUpdatePromotion,
 } from '@/hooks/usePromotions';
-import {
-  detectStorePreview,
-  getInitialPromotionsLanguage,
-  promotionsCopy,
-  savePromotionsLanguage,
-  type PromotionsLanguage,
-} from '@/i18n/promotions';
-import type { PromotionFetchStatus, PromotionWatch, UpdatePromotionData } from '@/types/promotion';
-
-function formatCurrency(value: number, language: PromotionsLanguage): string {
-  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    style: 'currency',
-    currency: 'BRL',
-  }).format(value);
-}
-
-function formatDateTime(iso: string, language: PromotionsLanguage): string {
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(new Date(iso));
-}
-
-function formatDate(iso: string, language: PromotionsLanguage): string {
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-  }).format(new Date(iso));
-}
-
-function fetchStatusBadgeVariant(
-  status: PromotionFetchStatus,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  if (status === 'OK') return 'secondary';
-  if (status === 'BLOCKED' || status === 'ERROR') return 'destructive';
-  return 'outline';
-}
+import { promotionsCopy } from '@/i18n/promotions';
+import type { CreatePromotionData, PromotionWatch, UpdatePromotionData } from '@/types/promotion';
+import { ActivePromotionCard } from '@/features/promotions/ActivePromotionCard';
+import { AddPromotionForm } from '@/features/promotions/AddPromotionForm';
+import { PromotionHistorySection } from '@/features/promotions/PromotionHistorySection';
 
 export function PromotionsPage(): React.JSX.Element {
-  const [language, setLanguage] = useState<PromotionsLanguage>(getInitialPromotionsLanguage);
-
-  // Add form state
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [targetPrice, setTargetPrice] = useState('');
-  const [notes, setNotes] = useState('');
-
-  // Dialog & collapsible states
+  const { language } = useLanguage();
   const [historyWatch, setHistoryWatch] = useState<PromotionWatch | null>(null);
   const [editingWatch, setEditingWatch] = useState<PromotionWatch | null>(null);
   const [buyingWatch, setBuyingWatch] = useState<PromotionWatch | null>(null);
@@ -107,8 +47,6 @@ export function PromotionsPage(): React.JSX.Element {
   const restoreMutation = useRestorePromotion();
   const deleteMutation = useDeletePromotion();
 
-  const previewStore = useMemo(() => detectStorePreview(url), [url]);
-
   const activeWatches = useMemo(
     () =>
       watches
@@ -118,7 +56,6 @@ export function PromotionsPage(): React.JSX.Element {
   );
   const boughtWatches = useMemo(() => watches.filter((w) => w.status === 'BOUGHT'), [watches]);
   const archivedWatches = useMemo(() => watches.filter((w) => w.status === 'ARCHIVED'), [watches]);
-
   const reachedCount = useMemo(
     () => activeWatches.filter((w) => w.isTargetReached).length,
     [activeWatches],
@@ -128,32 +65,14 @@ export function PromotionsPage(): React.JSX.Element {
     [activeWatches],
   );
 
-  function changeLanguage(next: PromotionsLanguage): void {
-    setLanguage(next);
-    savePromotionsLanguage(next);
-  }
-
-  async function handleAddSubmit(event: SyntheticEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const parsedTarget = Number(targetPrice);
-    if (!name.trim() || !url.trim() || !Number.isFinite(parsedTarget) || parsedTarget <= 0) {
-      return;
-    }
+  async function handleCreateWatch(data: CreatePromotionData): Promise<boolean> {
     try {
-      await createMutation.mutateAsync({
-        name: name.trim(),
-        url: url.trim(),
-        targetPrice: parsedTarget,
-        notes: notes.trim() || null,
-        checkImmediately: true,
-      });
-      setName('');
-      setUrl('');
-      setTargetPrice('');
-      setNotes('');
+      await createMutation.mutateAsync(data);
       toast.success(copy.createdToast);
+      return true;
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : copy.actionError);
+      return false;
     }
   }
 
@@ -260,14 +179,9 @@ export function PromotionsPage(): React.JSX.Element {
       lang={language === 'pt' ? 'pt-BR' : 'en'}
       className="min-h-screen w-full overflow-x-clip bg-background"
     >
-      <AppHeader
-        activePage="promotions"
-        language={language}
-        onLanguageChange={changeLanguage}
-      />
+      <AppHeader activePage="promotions" />
 
       <main className="container mx-auto grid gap-6 px-4 py-6 sm:py-8">
-        {/* Page title & Check All action */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2.5">
@@ -320,7 +234,6 @@ export function PromotionsPage(): React.JSX.Element {
           </div>
         </div>
 
-        {/* Target reached alert banner */}
         {reachedCount > 0 && (
           <div
             role="status"
@@ -331,94 +244,12 @@ export function PromotionsPage(): React.JSX.Element {
           </div>
         )}
 
-        {/* Add watch form */}
-        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <h3 className="mb-4 text-base font-semibold">{copy.addItemTitle}</h3>
-          <form
-            onSubmit={(event) => {
-              void handleAddSubmit(event);
-            }}
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            <label className="grid gap-1.5 text-sm font-medium">
-              {copy.productName}
-              <Input
-                required
-                maxLength={200}
-                value={name}
-                placeholder={copy.productNamePlaceholder}
-                onChange={(event) => {
-                  setName(event.target.value);
-                }}
-              />
-            </label>
-            <label className="grid gap-1.5 text-sm font-medium lg:col-span-2">
-              <span className="flex items-center justify-between gap-2">
-                <span>{copy.productUrl}</span>
-                {previewStore && (
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {copy.detectedStore}{' '}
-                    <Badge variant="outline" className="ml-1">
-                      {copy.stores[previewStore]}
-                    </Badge>
-                  </span>
-                )}
-              </span>
-              <Input
-                required
-                type="url"
-                maxLength={2048}
-                value={url}
-                placeholder={copy.productUrlPlaceholder}
-                onChange={(event) => {
-                  setUrl(event.target.value);
-                }}
-              />
-            </label>
-            <label className="grid gap-1.5 text-sm font-medium">
-              {copy.targetPrice}
-              <Input
-                required
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={targetPrice}
-                placeholder="499.90"
-                onChange={(event) => {
-                  setTargetPrice(event.target.value);
-                }}
-              />
-            </label>
-            <label className="grid gap-1.5 text-sm font-medium sm:col-span-2 lg:col-span-3">
-              {copy.notes}
-              <Input
-                maxLength={1000}
-                value={notes}
-                placeholder={copy.notesPlaceholder}
-                onChange={(event) => {
-                  setNotes(event.target.value);
-                }}
-              />
-            </label>
-            <div className="flex items-end">
-              <Button type="submit" className="w-full" disabled={createMutation.isPending}>
-                {createMutation.isPending ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    {copy.adding}
-                  </>
-                ) : (
-                  <>
-                    <Plus className="mr-2 h-4 w-4" />
-                    {copy.addButton}
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
-        </section>
+        <AddPromotionForm
+          language={language}
+          isPending={createMutation.isPending}
+          onSubmit={handleCreateWatch}
+        />
 
-        {/* Active watches */}
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
           <h3 className="mb-4 text-base font-semibold">
             {copy.activeItems} ({activeWatches.length})
@@ -440,449 +271,52 @@ export function PromotionsPage(): React.JSX.Element {
             <p className="py-6 text-center text-sm text-muted-foreground">{copy.noActiveItems}</p>
           ) : (
             <div className="grid gap-4">
-              {activeWatches.map((watch) => {
-                const diffPercent =
-                  watch.currentPrice !== null && watch.targetPrice > 0
-                    ? ((watch.currentPrice - watch.targetPrice) / watch.targetPrice) * 100
-                    : null;
-                const isCheckingThis = checkingId === watch.id && checkMutation.isPending;
-
-                return (
-                  <article
-                    key={watch.id}
-                    className={`rounded-lg border p-4 transition-colors ${
-                      watch.isTargetReached
-                        ? 'border-emerald-500/60 bg-emerald-500/5'
-                        : 'bg-background/50'
-                    }`}
-                  >
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={watch.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 font-semibold text-foreground hover:text-primary hover:underline"
-                            title={copy.openLink}
-                          >
-                            <span className="truncate">{watch.name}</span>
-                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                          </a>
-                          <Badge variant="outline">{copy.stores[watch.store]}</Badge>
-                          {watch.isTargetReached && (
-                            <Badge className="bg-emerald-600 text-white hover:bg-emerald-600">
-                              <CheckCircle2 className="mr-1 h-3 w-3" />
-                              {copy.targetReachedBadge}
-                            </Badge>
-                          )}
-                          <Badge
-                            variant={fetchStatusBadgeVariant(watch.lastFetchStatus)}
-                            title={
-                              watch.lastFetchStatus === 'BLOCKED'
-                                ? copy.blockedHint
-                                : watch.lastFetchError ?? undefined
-                            }
-                          >
-                            {copy.fetchStatuses[watch.lastFetchStatus]}
-                          </Badge>
-                        </div>
-
-                        {watch.notes && (
-                          <p className="text-xs text-muted-foreground">{watch.notes}</p>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-                          <span>
-                            <span className="text-muted-foreground">{copy.currentLabel}: </span>
-                            <strong
-                              className={
-                                watch.isTargetReached
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : ''
-                              }
-                            >
-                              {watch.currentPrice !== null
-                                ? formatCurrency(watch.currentPrice, language)
-                                : copy.unavailable}
-                            </strong>
-                            {diffPercent !== null && (
-                              <span
-                                className={`ml-1.5 text-xs ${
-                                  diffPercent <= 0
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-muted-foreground'
-                                }`}
-                              >
-                                ({diffPercent > 0 ? '+' : ''}
-                                {diffPercent.toFixed(1)}%)
-                              </span>
-                            )}
-                          </span>
-                          <span>
-                            <span className="text-muted-foreground">{copy.targetLabel}: </span>
-                            <strong>{formatCurrency(watch.targetPrice, language)}</strong>
-                          </span>
-                          <span>
-                            <span className="text-muted-foreground">{copy.lowestLabel}: </span>
-                            <span>
-                              {watch.lowestPrice !== null
-                                ? formatCurrency(watch.lowestPrice, language)
-                                : copy.unavailable}
-                            </span>
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                          <span>
-                            {copy.lastCheckedLabel}:{' '}
-                            {watch.lastCheckedAt
-                              ? formatDateTime(watch.lastCheckedAt, language)
-                              : copy.neverChecked}
-                          </span>
-                          {watch.lastFetchProvider && <span>({watch.lastFetchProvider})</span>}
-                        </div>
-
-                        {watch.lastFetchStatus === 'BLOCKED' && (
-                          <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              {watch.lastFetchError ?? copy.blockedHint} — {copy.blockedHint}
-                            </span>
-                          </p>
-                        )}
-                        {watch.lastFetchStatus === 'ERROR' && watch.lastFetchError && (
-                          <p className="text-xs text-destructive">{watch.lastFetchError}</p>
-                        )}
-
-                        {watch.coupons && watch.coupons.length > 0 && (
-                          <div className="mt-2 rounded-md border border-dashed border-primary/30 bg-primary/5 p-3 space-y-2">
-                            <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-                              <Ticket className="h-3.5 w-3.5 shrink-0" />
-                              <span>{copy.couponsSectionTitle(watch.coupons.length)}</span>
-                            </div>
-                            <ul className="space-y-2">
-                              {watch.coupons.map((coupon) => {
-                                const isCopied = copiedCodeKey === coupon.id;
-                                const couponCode = coupon.code;
-                                return (
-                                  <li
-                                    key={coupon.id}
-                                    className="flex flex-col gap-1.5 rounded border bg-background/80 p-2 text-xs sm:flex-row sm:items-center sm:justify-between"
-                                  >
-                                    <div className="min-w-0 space-y-0.5">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        {couponCode ? (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void handleCopyCouponCode(coupon.id, couponCode)
-                                            }
-                                            className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary hover:bg-primary/20"
-                                            title={copy.couponCopyCode}
-                                          >
-                                            <span>{couponCode}</span>
-                                            {isCopied ? (
-                                              <Check className="h-3 w-3" />
-                                            ) : (
-                                              <Copy className="h-3 w-3" />
-                                            )}
-                                          </button>
-                                        ) : (
-                                          <Badge variant="outline" className="text-[11px]">
-                                            {copy.couponLinkOnly}
-                                          </Badge>
-                                        )}
-                                        <Badge variant="secondary" className="text-[11px]">
-                                          {copy.couponSources[coupon.source]}
-                                        </Badge>
-                                        {coupon.estimatedPrice !== null && (
-                                          <Badge
-                                            variant={coupon.reachesTarget ? 'default' : 'outline'}
-                                            className={
-                                              coupon.reachesTarget
-                                                ? 'bg-emerald-600 text-white hover:bg-emerald-600 text-[11px]'
-                                                : 'text-[11px]'
-                                            }
-                                          >
-                                            {copy.couponEstPrice}{' '}
-                                            {formatCurrency(coupon.estimatedPrice, language)}
-                                            {coupon.reachesTarget
-                                              ? ` · ${copy.couponReachesTarget}`
-                                              : ''}
-                                          </Badge>
-                                        )}
-                                      </div>
-                                      <a
-                                        href={coupon.sourceUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
-                                        title={copy.couponOpenSource}
-                                      >
-                                        <span>{coupon.title}</span>
-                                        <ExternalLink className="h-3 w-3 shrink-0" />
-                                      </a>
-                                      {coupon.aiReason && (
-                                        <p className="text-[11px] text-muted-foreground">
-                                          {coupon.aiReason}
-                                        </p>
-                                      )}
-                                    </div>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={isCheckingThis || checkAllMutation.isPending}
-                          onClick={() => void handleCheckOne(watch.id)}
-                        >
-                          {isCheckingThis ? (
-                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                          )}
-                          {isCheckingThis ? copy.checking : copy.checkNow}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setHistoryWatch(watch);
-                          }}
-                        >
-                          <History className="mr-1.5 h-3.5 w-3.5" />
-                          {copy.history}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setEditingWatch(watch);
-                          }}
-                        >
-                          <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                          {copy.edit}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setBuyingWatch(watch);
-                          }}
-                        >
-                          <ShoppingBag className="mr-1.5 h-3.5 w-3.5" />
-                          {copy.markBought}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleArchive(watch.id)}
-                          aria-label={copy.archive}
-                          title={copy.archive}
-                        >
-                          <Archive className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive hover:text-destructive"
-                          onClick={() => void handleDelete(watch.id)}
-                          aria-label={copy.delete}
-                          title={copy.delete}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+              {activeWatches.map((watch) => (
+                <ActivePromotionCard
+                  key={watch.id}
+                  watch={watch}
+                  language={language}
+                  isCheckingThis={checkingId === watch.id && checkMutation.isPending}
+                  isCheckAllPending={checkAllMutation.isPending}
+                  copiedCodeKey={copiedCodeKey}
+                  onCheckOne={(id) => void handleCheckOne(id)}
+                  onHistory={setHistoryWatch}
+                  onEdit={setEditingWatch}
+                  onMarkBought={setBuyingWatch}
+                  onArchive={(id) => void handleArchive(id)}
+                  onDelete={(id) => void handleDelete(id)}
+                  onCopyCouponCode={(matchId, code) => void handleCopyCouponCode(matchId, code)}
+                />
+              ))}
             </div>
           )}
         </section>
 
-        {/* Bought items section */}
-        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <button
-            type="button"
-            onClick={() => {
-              setShowBought((prev) => !prev);
-            }}
-            className="flex w-full items-center justify-between text-left text-base font-semibold"
-          >
-            <span className="flex items-center gap-2">
-              {showBought ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-              <ShoppingBag className="h-4 w-4 text-muted-foreground" />
-              {copy.boughtSection} ({boughtWatches.length})
-            </span>
-          </button>
+        <PromotionHistorySection
+          title={copy.boughtSection}
+          icon={ShoppingBag}
+          watches={boughtWatches}
+          expanded={showBought}
+          variant="bought"
+          language={language}
+          onToggle={() => setShowBought((prev) => !prev)}
+          onHistory={setHistoryWatch}
+          onRestore={(id) => void handleRestore(id)}
+          onDelete={(id) => void handleDelete(id)}
+        />
 
-          {showBought && (
-            <div className="mt-4 grid gap-3">
-              {boughtWatches.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{copy.noHistorySection}</p>
-              ) : (
-                boughtWatches.map((watch) => (
-                  <div
-                    key={watch.id}
-                    className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={watch.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-medium hover:underline"
-                        >
-                          {watch.name}
-                        </a>
-                        <Badge variant="outline">{copy.stores[watch.store]}</Badge>
-                      </div>
-                      <div className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
-                        {watch.boughtPrice !== null && (
-                          <span>
-                            {copy.boughtForLabel}: {formatCurrency(watch.boughtPrice, language)}
-                          </span>
-                        )}
-                        {watch.boughtAt && (
-                          <span>
-                            {copy.boughtAtLabel}: {formatDate(watch.boughtAt, language)}
-                          </span>
-                        )}
-                        <span>
-                          {copy.targetLabel}: {formatCurrency(watch.targetPrice, language)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setHistoryWatch(watch);
-                        }}
-                      >
-                        <History className="mr-1.5 h-3.5 w-3.5" />
-                        {copy.history}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleRestore(watch.id)}
-                      >
-                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                        {copy.restore}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => void handleDelete(watch.id)}
-                        aria-label={copy.delete}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Archived items section */}
-        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <button
-            type="button"
-            onClick={() => {
-              setShowArchived((prev) => !prev);
-            }}
-            className="flex w-full items-center justify-between text-left text-base font-semibold"
-          >
-            <span className="flex items-center gap-2">
-              {showArchived ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-              <Archive className="h-4 w-4 text-muted-foreground" />
-              {copy.archivedSection} ({archivedWatches.length})
-            </span>
-          </button>
-
-          {showArchived && (
-            <div className="mt-4 grid gap-3">
-              {archivedWatches.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{copy.noHistorySection}</p>
-              ) : (
-                archivedWatches.map((watch) => (
-                  <div
-                    key={watch.id}
-                    className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={watch.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-medium hover:underline"
-                        >
-                          {watch.name}
-                        </a>
-                        <Badge variant="outline">{copy.stores[watch.store]}</Badge>
-                      </div>
-                      <div className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
-                        <span>
-                          {copy.targetLabel}: {formatCurrency(watch.targetPrice, language)}
-                        </span>
-                        {watch.lowestPrice !== null && (
-                          <span>
-                            {copy.lowestLabel}: {formatCurrency(watch.lowestPrice, language)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setHistoryWatch(watch);
-                        }}
-                      >
-                        <History className="mr-1.5 h-3.5 w-3.5" />
-                        {copy.history}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleRestore(watch.id)}
-                      >
-                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                        {copy.restore}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => void handleDelete(watch.id)}
-                        aria-label={copy.delete}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </section>
+        <PromotionHistorySection
+          title={copy.archivedSection}
+          icon={Archive}
+          watches={archivedWatches}
+          expanded={showArchived}
+          variant="archived"
+          language={language}
+          onToggle={() => setShowArchived((prev) => !prev)}
+          onHistory={setHistoryWatch}
+          onRestore={(id) => void handleRestore(id)}
+          onDelete={(id) => void handleDelete(id)}
+        />
       </main>
 
       <PromotionHistoryDialog

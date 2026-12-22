@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useCorporateEventRuns } from '@/hooks/useCorporateEvents';
 import type { AppLanguage } from '@/i18n/language';
 import { corporateEventsCopy } from '@/i18n/corporate-events';
+import { formatDateTime } from '@/lib/format';
 import type { CorporateEventCheckRun } from '@/types/corporate-event';
 
 export interface CorporateEventRunLogsDialogProps {
@@ -22,7 +23,7 @@ export interface CorporateEventRunLogsDialogProps {
 }
 
 function formatRunDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', {
+  return formatDateTime(iso, 'pt', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

@@ -37,7 +37,7 @@ const DialogContent = React.forwardRef<
       ref={ref}
       className={cn(
         // Mobile: full screen, anchored to bottom like a sheet
-        "fixed inset-x-0 bottom-0 z-50 grid w-full gap-4 border border-border bg-white p-6 shadow-lg duration-200",
+        "fixed inset-x-0 bottom-0 z-50 grid w-full gap-4 border border-border bg-popover p-6 text-popover-foreground shadow-lg duration-200",
         "data-[state=open]:animate-in data-[state=closed]:animate-out",
         "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
         "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",

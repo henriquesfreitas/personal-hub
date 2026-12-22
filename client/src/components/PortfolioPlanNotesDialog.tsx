@@ -3,7 +3,9 @@ import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { getInitialPortfolioPlanLanguage, portfolioPlanCopy } from '@/i18n/portfolio-plan';
+import { portfolioPlanCopy } from '@/i18n/portfolio-plan';
+import { useLanguage } from '@/contexts/language-context';
+import { formatDateTime } from '@/lib/format';
 import { sanitizeCommentHtml } from '@/lib/sanitize-comment-html';
 import type { PortfolioCommentItem } from '@/types/portfolio-comment';
 import {
@@ -13,13 +15,6 @@ import {
   useUpdatePortfolioComment,
 } from '@/hooks/usePortfolioComments';
 
-function formatDateTime(value: string, language: 'en' | 'pt'): string {
-  return new Date(value).toLocaleString(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-}
-
 export function PortfolioPlanNotesDialog({
   open,
   onOpenChange,
@@ -27,7 +22,7 @@ export function PortfolioPlanNotesDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
-  const language = getInitialPortfolioPlanLanguage();
+  const { language } = useLanguage();
   const copy = portfolioPlanCopy[language];
   const { data: comments, isLoading, isError, refetch } = usePortfolioComments(open);
   const createComment = useCreatePortfolioComment();
@@ -177,7 +172,7 @@ function PortfolioNoteRow({ comment, language }: { comment: PortfolioCommentItem
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
-              {formatDateTime(comment.createdAt, language)}{comment.updatedAt !== comment.createdAt && ` ${copy.edited}`}
+              {formatDateTime(comment.createdAt, language, { dateStyle: 'medium', timeStyle: 'short' })}{comment.updatedAt !== comment.createdAt && ` ${copy.edited}`}
             </span>
             <div className="flex gap-1">
               <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" aria-label={copy.edit} onClick={() => setEditing(true)}>

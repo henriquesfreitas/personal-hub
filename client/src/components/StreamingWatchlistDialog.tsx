@@ -14,6 +14,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { streamingCopy, type StreamingLanguage } from '@/i18n/streaming';
+import { formatDateTime } from '@/lib/format';
 import type {
   StreamingConfig,
   UpdateStreamingConfigPayload,
@@ -33,16 +34,6 @@ interface StreamingWatchlistDialogProps {
   onSaveConfig: (payload: UpdateStreamingConfigPayload) => Promise<void>;
   onSyncWatchlistUrl: () => Promise<void>;
   onImportCsv: (csvText: string, lookupAvailability: boolean) => Promise<WatchlistCsvImportResult>;
-}
-
-function formatDateTime(iso: string | null, language: StreamingLanguage): string | null {
-  if (!iso) return null;
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(parsed);
 }
 
 export function StreamingWatchlistDialog({
@@ -129,7 +120,11 @@ export function StreamingWatchlistDialog({
     }
   }
 
-  const lastSyncFormatted = formatDateTime(config?.lastWatchlistSyncAt ?? null, language);
+  const lastSyncFormatted =
+    formatDateTime(config?.lastWatchlistSyncAt ?? null, language, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }) || null;
   const statusVariant =
     config?.lastWatchlistSyncStatus === 'OK'
       ? 'secondary'

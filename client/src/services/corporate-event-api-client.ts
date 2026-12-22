@@ -1,3 +1,4 @@
+import { request } from './api-client';
 import type {
   ApproveCorporateEventPayload,
   CorporateEventCheckRun,
@@ -6,35 +7,13 @@ import type {
   CorporateEventStatus,
 } from '../types/corporate-event';
 
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:3000';
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (!headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({ error: res.statusText }))) as {
-      error?: string;
-    };
-    throw new Error(body.error ?? `HTTP ${String(res.status)}`);
-  }
-
-  return res.json() as Promise<T>;
-}
-
-export function fetchCorporateEvents(params: {
-  status?: 'ALL' | CorporateEventStatus;
-  investmentId?: string;
-  limit?: number;
-} = {}): Promise<CorporateEventsListResponse> {
+export function fetchCorporateEvents(
+  params: {
+    status?: 'ALL' | CorporateEventStatus;
+    investmentId?: string;
+    limit?: number;
+  } = {},
+): Promise<CorporateEventsListResponse> {
   const search = new URLSearchParams();
   if (params.status) search.set('status', params.status);
   if (params.investmentId) search.set('investmentId', params.investmentId);
@@ -53,7 +32,7 @@ export function triggerCorporateEventCheck(): Promise<{
 
 export function fetchCorporateEventRuns(limit = 10): Promise<{ runs: CorporateEventCheckRun[] }> {
   return request<{ runs: CorporateEventCheckRun[] }>(
-    `/api/corporate-events/runs?limit=${String(limit)}`,
+    `/api/corporate-events/runs?limit=${encodeURIComponent(String(limit))}`,
   );
 }
 
@@ -61,20 +40,20 @@ export function approveCorporateEvent(
   id: string,
   payload: ApproveCorporateEventPayload,
 ): Promise<CorporateEventItem> {
-  return request<CorporateEventItem>(`/api/corporate-events/${id}/approve`, {
+  return request<CorporateEventItem>(`/api/corporate-events/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 export function dismissCorporateEvent(id: string): Promise<CorporateEventItem> {
-  return request<CorporateEventItem>(`/api/corporate-events/${id}/dismiss`, {
+  return request<CorporateEventItem>(`/api/corporate-events/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
   });
 }
 
 export function reopenCorporateEvent(id: string): Promise<CorporateEventItem> {
-  return request<CorporateEventItem>(`/api/corporate-events/${id}/reopen`, {
+  return request<CorporateEventItem>(`/api/corporate-events/${encodeURIComponent(id)}/reopen`, {
     method: 'POST',
   });
 }

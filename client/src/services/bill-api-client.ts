@@ -13,18 +13,18 @@ export function createBill(data: CreateBillData): Promise<Bill> {
 }
 
 export function editBill(id: string, data: CreateBillData): Promise<Bill> {
-  return request<Bill>(`/api/bills/${id}`, {
+  return request<Bill>(`/api/bills/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(data),
   });
 }
 
 export function deleteBill(id: string): Promise<void> {
-  return request<void>(`/api/bills/${id}`, { method: 'DELETE' });
+  return request<void>(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function updateBillPaid(id: string, isPaid: boolean): Promise<Bill> {
-  return request<Bill>(`/api/bills/${id}/paid`, {
+  return request<Bill>(`/api/bills/${encodeURIComponent(id)}/paid`, {
     method: 'PATCH',
     body: JSON.stringify({ isPaid }),
   });
@@ -34,8 +34,11 @@ export function fetchBillSettlements(): Promise<BillMonthSettlement[]> {
   return request<BillMonthSettlement[]>('/api/bills/settlements');
 }
 
-export function setBillMonthSettlementPaid(month: string, settlementPaid: boolean): Promise<BillMonthSettlement> {
-  return request<BillMonthSettlement>(`/api/bills/settlements/${month}`, {
+export function setBillMonthSettlementPaid(
+  month: string,
+  settlementPaid: boolean,
+): Promise<BillMonthSettlement> {
+  return request<BillMonthSettlement>(`/api/bills/settlements/${encodeURIComponent(month)}`, {
     method: 'PATCH',
     body: JSON.stringify({ settlementPaid }),
   });

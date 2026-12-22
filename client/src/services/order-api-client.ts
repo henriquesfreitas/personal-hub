@@ -1,14 +1,13 @@
 import { request } from './api-client';
-import type { AddOrderFormData, UpdateOrderFormData, OrderListItem, OrderWithTicker } from '../types/order';
+import type { ComputedPosition } from '../types/investment';
+import type {
+  AddOrderFormData,
+  UpdateOrderFormData,
+  OrderListItem,
+  OrderWithTicker,
+} from '../types/order';
 
-/**
- * Computed position returned by the server after an order is created.
- * Both fields are Decimal strings (8 decimal places).
- */
-export interface ComputedPosition {
-  quantity: string;
-  averagePrice: string;
-}
+export type { ComputedPosition };
 
 /**
  * Converts a Date object to "YYYY-MM-DD" using the local timezone.
@@ -22,17 +21,15 @@ function toLocalDateString(date: Date): string {
 /**
  * Fetches all orders for a given investment, sorted by orderDate DESC
  * with createdAt DESC as a tiebreaker.
- *
  * GET /api/investments/:id/orders
  */
 export function fetchOrders(investmentId: string): Promise<OrderListItem[]> {
-  return request<OrderListItem[]>(`/api/investments/${investmentId}/orders`);
+  return request<OrderListItem[]>(`/api/investments/${encodeURIComponent(investmentId)}/orders`);
 }
 
 /**
  * Fetches all orders across all investments, latest first.
  * Each order is enriched with its ticker symbol.
- *
  * GET /api/orders
  */
 export function fetchAllOrders(): Promise<OrderWithTicker[]> {
@@ -40,12 +37,7 @@ export function fetchAllOrders(): Promise<OrderWithTicker[]> {
 }
 
 /**
- * Creates a new order for a given investment and returns the updated
- * computed position (server recalculates quantity and weighted average price).
- *
- * `orderDate` is a Date object on the form — it is converted to an ISO date
- * string (YYYY-MM-DD) before being sent in the request body.
- *
+ * Creates a new order for a given investment and returns the updated computed position.
  * POST /api/investments/:id/orders
  */
 export function createOrder(
@@ -56,7 +48,6 @@ export function createOrder(
     type: data.type,
     quantity: data.quantity,
     price: data.price,
-    // Convert Date → "YYYY-MM-DD" using local timezone to avoid UTC off-by-one
     orderDate: toLocalDateString(data.orderDate),
     ...(data.contractedRate !== undefined && { contractedRate: data.contractedRate }),
     ...(data.code !== undefined && { code: data.code }),
@@ -65,15 +56,17 @@ export function createOrder(
     }),
   };
 
-  return request<ComputedPosition>(`/api/investments/${investmentId}/orders`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return request<ComputedPosition>(
+    `/api/investments/${encodeURIComponent(investmentId)}/orders`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 /**
  * Deletes an existing order and returns the updated computed position.
- *
  * DELETE /api/investments/:id/orders/:orderId
  */
 export function deleteOrder(
@@ -81,14 +74,14 @@ export function deleteOrder(
   orderId: string,
 ): Promise<ComputedPosition> {
   return request<ComputedPosition>(
-    `/api/investments/${investmentId}/orders/${orderId}`,
+    `/api/investments/${encodeURIComponent(investmentId)}/orders/${encodeURIComponent(orderId)}`,
     { method: 'DELETE' },
   );
 }
+
 /**
  * Updates an existing order and returns the updated computed position.
  * Only the provided fields are changed (partial update).
- *
  * PUT /api/investments/:id/orders/:orderId
  */
 export function updateOrder(
@@ -111,8 +104,11 @@ export function updateOrder(
     ...(data.averagePriceAtSell !== undefined && { averagePriceAtSell: data.averagePriceAtSell }),
   };
 
-  return request<ComputedPosition>(`/api/investments/${investmentId}/orders/${orderId}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
+  return request<ComputedPosition>(
+    `/api/investments/${encodeURIComponent(investmentId)}/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    },
+  );
 }

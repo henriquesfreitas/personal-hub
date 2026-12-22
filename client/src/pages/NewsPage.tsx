@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import {
   Ban,
   Check,
@@ -14,7 +15,10 @@ import {
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { useNewsFeed } from '@/hooks/useNews';
-import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
+import { useLanguage } from '@/contexts/language-context';
+import { formatDate as formatIsoDate } from '@/lib/format';
+import { safeHttpUrl } from '@/lib/safe-url';
+import type { AppLanguage } from '@/i18n/language';
 import { BASE_URL } from '@/services/api-client';
 import type {
   ExcludedNewsFeedItem,
@@ -24,8 +28,6 @@ import type {
 
 type NewsLanguage = AppLanguage;
 type NewsView = 'included' | 'excluded' | 'xml';
-
-const LANGUAGE_STORAGE_KEY = 'finance-manager:news-language';
 
 interface SourceMeta {
   id: NewsFeedSourceId;
@@ -136,12 +138,7 @@ const copy = {
   },
 } as const;
 
-function initialLanguage(): NewsLanguage {
-  return getInitialAppLanguage(LANGUAGE_STORAGE_KEY);
-}
-
-function initialSource(): NewsFeedSourceId {
-  const param = new URLSearchParams(window.location.search).get('source');
+function parseSourceParam(param: string | null): NewsFeedSourceId {
   if (param === 'tecnoblog' || param === 'tudocelular') return param;
   return 'infomoney';
 }
@@ -154,13 +151,7 @@ function buildPublicFeedUrl(feedPath: string): string {
 }
 
 function formatDate(value: string | null, language: NewsLanguage): string {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
+  return formatIsoDate(value, language, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function StoryCard({
@@ -177,6 +168,7 @@ function StoryCard({
   const text = copy[language];
   const formattedDate = formatDate(item.publishedAt, language);
   const isExcluded = matchedCategories !== undefined;
+  const safeLink = safeHttpUrl(item.link);
 
   return (
     <li
@@ -207,14 +199,18 @@ function StoryCard({
       )}
 
       <h2 className="text-lg font-semibold leading-snug">
-        <a
-          href={item.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hover:text-primary hover:underline"
-        >
-          {item.title}
-        </a>
+        {safeLink ? (
+          <a
+            href={safeLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-primary hover:underline"
+          >
+            {item.title}
+          </a>
+        ) : (
+          <span>{item.title}</span>
+        )}
       </h2>
 
       {formattedDate && (
@@ -230,22 +226,25 @@ function StoryCard({
         <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{item.summary}</p>
       )}
 
-      <a
-        href={item.link}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-      >
-        {text.readMoreBySource[source]}
-        <ExternalLink className="size-3.5" aria-hidden="true" />
-      </a>
+      {safeLink && (
+        <a
+          href={safeLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+        >
+          {text.readMoreBySource[source]}
+          <ExternalLink className="size-3.5" aria-hidden="true" />
+        </a>
+      )}
     </li>
   );
 }
 
 export function NewsPage(): React.JSX.Element {
-  const [language, setLanguage] = useState<NewsLanguage>(initialLanguage);
-  const [source, setSource] = useState<NewsFeedSourceId>(initialSource);
+  const { language } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const source = parseSourceParam(searchParams.get('source'));
   const [view, setView] = useState<NewsView>('included');
   const [copiedFeedUrl, setCopiedFeedUrl] = useState(false);
   const { data, isLoading, isError, isFetching, refetch } = useNewsFeed(source);
@@ -260,21 +259,15 @@ export function NewsPage(): React.JSX.Element {
   const feedPath = data?.feedPath ?? defaultFeedPath;
   const feedXmlUrl = buildPublicFeedUrl(feedPath);
 
-  function handleLanguageChange(next: NewsLanguage): void {
-    setLanguage(next);
-    saveAppLanguage(next);
-  }
-
   function handleSelectSource(nextSource: NewsFeedSourceId): void {
-    setSource(nextSource);
     setCopiedFeedUrl(false);
-    const url = new URL(window.location.href);
+    const nextParams = new URLSearchParams(searchParams);
     if (nextSource === 'infomoney') {
-      url.searchParams.delete('source');
+      nextParams.delete('source');
     } else {
-      url.searchParams.set('source', nextSource);
+      nextParams.set('source', nextSource);
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    setSearchParams(nextParams, { replace: true });
   }
 
   async function handleCopyFeedUrl(): Promise<void> {
@@ -291,11 +284,7 @@ export function NewsPage(): React.JSX.Element {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <AppHeader
-        activePage="news"
-        language={language}
-        onLanguageChange={handleLanguageChange}
-      />
+      <AppHeader activePage="news" />
 
       <main className="mx-auto max-w-4xl px-4 py-8">
         <div className="flex flex-wrap items-center justify-between gap-3">

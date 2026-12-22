@@ -20,10 +20,12 @@ import type {
   CorporateEventsListResponse,
   CorporateEventStatus,
 } from '../types/corporate-event';
-import { ACTIVE_INVESTMENTS_QUERY_KEY } from './useInvestments';
+import { commentsKeys, corporateEventsKeys, investmentsKeys, ordersKeys } from './query-keys';
+import { usePollingJobRuns } from './usePollingJobRuns';
 
-export const CORPORATE_EVENTS_QUERY_KEY = ['corporate-events'] as const;
-export const CORPORATE_EVENT_RUNS_QUERY_KEY = ['corporate-events', 'runs'] as const;
+export { corporateEventsKeys };
+export const CORPORATE_EVENTS_QUERY_KEY = corporateEventsKeys.all;
+export const CORPORATE_EVENT_RUNS_QUERY_KEY = corporateEventsKeys.runs;
 
 export function useCorporateEvents(
   params: {
@@ -34,7 +36,7 @@ export function useCorporateEvents(
   enabled = true,
 ): UseQueryResult<CorporateEventsListResponse> {
   return useQuery({
-    queryKey: [...CORPORATE_EVENTS_QUERY_KEY, 'list', params] as const,
+    queryKey: corporateEventsKeys.list(params),
     queryFn: () => fetchCorporateEvents(params),
     enabled,
     staleTime: 30_000,
@@ -45,15 +47,12 @@ export function useCorporateEvents(
 export function useCorporateEventRuns(
   enabled = true,
 ): UseQueryResult<{ runs: CorporateEventCheckRun[] }> {
-  return useQuery({
-    queryKey: CORPORATE_EVENT_RUNS_QUERY_KEY,
+  return usePollingJobRuns({
+    queryKey: corporateEventsKeys.runs,
     queryFn: () => fetchCorporateEventRuns(10),
+    invalidateKey: corporateEventsKeys.all,
     enabled,
     staleTime: 10_000,
-    refetchInterval: (query) => {
-      const hasRunning = query.state.data?.runs.some((run) => run.status === 'RUNNING');
-      return hasRunning ? 3_000 : false;
-    },
   });
 }
 
@@ -64,7 +63,7 @@ export function useTriggerCorporateEventCheck(): UseMutationResult<{
   return useMutation({
     mutationFn: () => triggerCorporateEventCheck(),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: CORPORATE_EVENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
     },
   });
 }
@@ -78,10 +77,10 @@ export function useApproveCorporateEvent(): UseMutationResult<
   return useMutation({
     mutationFn: ({ id, payload }) => approveCorporateEvent(id, payload),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
-      void qc.invalidateQueries({ queryKey: ['orders'] });
-      void qc.invalidateQueries({ queryKey: ['comments'] });
-      void qc.invalidateQueries({ queryKey: CORPORATE_EVENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.active });
+      void qc.invalidateQueries({ queryKey: ordersKeys.all });
+      void qc.invalidateQueries({ queryKey: commentsKeys.all });
+      void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
     },
   });
 }
@@ -91,7 +90,7 @@ export function useDismissCorporateEvent(): UseMutationResult<CorporateEventItem
   return useMutation({
     mutationFn: (id: string) => dismissCorporateEvent(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: CORPORATE_EVENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
     },
   });
 }
@@ -101,7 +100,7 @@ export function useReopenCorporateEvent(): UseMutationResult<CorporateEventItem,
   return useMutation({
     mutationFn: (id: string) => reopenCorporateEvent(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: CORPORATE_EVENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
     },
   });
 }

@@ -26,12 +26,8 @@ import {
   useUpdateStreamingConfig,
   useUpdateStreamingTitle,
 } from '@/hooks/useStreaming';
-import {
-  getInitialStreamingLanguage,
-  saveStreamingLanguage,
-  streamingCopy,
-  type StreamingLanguage,
-} from '@/i18n/streaming';
+import { useLanguage } from '@/contexts/language-context';
+import { streamingCopy } from '@/i18n/streaming';
 import type {
   StreamingMediaType,
   StreamingPlatform,
@@ -46,7 +42,7 @@ import type {
 const MIN_VOTE_OPTIONS = [0, 500, 1000, 5000, 10000] as const;
 
 export function StreamingPage(): React.JSX.Element {
-  const [language, setLanguage] = useState<StreamingLanguage>(getInitialStreamingLanguage);
+  const { language } = useLanguage();
   const [activeView, setActiveView] = useState<StreamingView>('CATALOG');
   const [platform, setPlatform] = useState<'ALL' | StreamingPlatform>('ALL');
   const [mediaType, setMediaType] = useState<'ALL' | StreamingMediaType>('ALL');
@@ -160,11 +156,6 @@ export function StreamingPage(): React.JSX.Element {
     };
   }, [fetchNextPage, hasNextPage, isFetchingNextPage, items.length]);
 
-  function changeLanguage(next: StreamingLanguage): void {
-    setLanguage(next);
-    saveStreamingLanguage(next);
-  }
-
   function handleViewChange(nextView: StreamingView): void {
     setActiveView(nextView);
     if (nextView === 'WATCHLIST' && sortBy === 'RATING_DESC') {
@@ -213,12 +204,7 @@ export function StreamingPage(): React.JSX.Element {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <AppHeader
-        activePage="streaming"
-        containerVariant="wide"
-        language={language}
-        onLanguageChange={changeLanguage}
-      />
+      <AppHeader activePage="streaming" containerVariant="wide" />
 
       <main className="mx-auto w-full max-w-[1720px] space-y-5 px-3 py-5 sm:px-4">
         {/* Heading & Actions */}

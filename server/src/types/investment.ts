@@ -1,11 +1,8 @@
 /**
- * Types shared across the investment domain (v2).
+ * Types shared across the investment domain (v3).
+ * Keep aligned with `client/src/types/investment.ts`.
  * Prisma's generated types use Decimal objects — these types use plain
  * strings/numbers that are safe to serialise over JSON.
- *
- * Quantity and averagePrice are no longer stored on the investment row;
- * they are computed at query time from the associated orders.
- * See order.ts for ComputedPosition, EnrichedInvestment, and ArchivedInvestment.
  */
 
 /** Discriminates between equity/stock assets, government bonds, and private fixed-income assets. */
@@ -34,9 +31,9 @@ export interface InvestmentRecord {
   /** User-defined buy target price as a Decimal string, e.g. "28.00000000". Null when not set. */
   targetBuyPrice: string | null;
   /** User-defined quantity intended for the next buy. Null when not set. */
-  targetBuyQuantity?: string | null;
+  targetBuyQuantity: string | null;
   /** User-defined quantity intended for the next sell. Null when not set. */
-  targetSellQuantity?: string | null;
+  targetSellQuantity: string | null;
   /** User-assigned ticker recommendation from 1 (lowest) to 5 (best). */
   recommendation: number | null;
   /**

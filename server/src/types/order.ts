@@ -1,4 +1,4 @@
-import type { AssetType, FixedIncomeType, MarketQuote } from './investment.js';
+import type { InvestmentRecord, MarketQuote } from './investment.js';
 
 /**
  * Types for the order domain (v2).
@@ -111,28 +111,7 @@ export interface ComputedPosition {
  * Investment record as returned by the v3 active-listing endpoint.
  * Extends the base record with a computed position and optional live quote.
  */
-export interface EnrichedInvestment {
-  id: string;
-  ticker: string;
-  type: AssetType;
-  sector: string | null;
-  archivedAt: string | null;
-  targetSellPrice: string | null;
-  targetBuyPrice: string | null;
-  targetBuyQuantity?: string | null;
-  targetSellQuantity?: string | null;
-  recommendation: number | null;
-  /** Manually-entered current value for non-STOCK assets. Null when not set. */
-  currentValue: string | null;
-  /** Human-readable name for FIXED_INCOME investments. Null for STOCK and TREASURY. */
-  displayName: string | null;
-  /** Subtype for FIXED_INCOME investments. Null for STOCK and TREASURY. */
-  fixedIncomeType: FixedIncomeType | null;
-  treasuryProductId: string | null;
-  /** Full display name from the treasury product catalog; null for STOCK. */
-  treasuryProductName: string | null;
-  createdAt: string;
-  updatedAt: string;
+export interface EnrichedInvestment extends InvestmentRecord {
   /** Computed from order history at query time — never stored. */
   position: ComputedPosition;
   /** null for non-STOCK assets or when Yahoo Finance is unavailable. */
@@ -143,24 +122,7 @@ export interface EnrichedInvestment {
  * Archived investment as returned by the archived-listing endpoint.
  * Includes the final computed position at the time of the query.
  */
-export interface ArchivedInvestment {
-  id: string;
-  ticker: string;
-  type: AssetType;
-  sector: string | null;
-  archivedAt: string | null;
-  targetSellPrice: string | null;
-  targetBuyPrice: string | null;
-  targetBuyQuantity?: string | null;
-  targetSellQuantity?: string | null;
-  recommendation: number | null;
-  currentValue: string | null;
-  displayName: string | null;
-  fixedIncomeType: FixedIncomeType | null;
-  treasuryProductId: string | null;
-  treasuryProductName: string | null;
-  createdAt: string;
-  updatedAt: string;
+export interface ArchivedInvestment extends InvestmentRecord {
   /** Final position computed from all historical orders. */
   position: ComputedPosition;
 }

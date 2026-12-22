@@ -23,6 +23,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { streamingCopy, type StreamingLanguage } from '@/i18n/streaming';
+import { formatDate } from '@/lib/format';
+import { safeHttpUrl } from '@/lib/safe-url';
 import type { StreamingTitleItem, UpdateStreamingTitlePayload } from '@/types/streaming';
 
 interface StreamingTitleCardProps {
@@ -43,15 +45,6 @@ function formatVotes(votes: number | null, language: StreamingLanguage): string 
     return `${formatted.replace('.', language === 'pt' ? ',' : '.')}${language === 'pt' ? ' mil' : 'k'}`;
   }
   return String(votes);
-}
-
-function formatDate(iso: string | null, language: StreamingLanguage): string | null {
-  if (!iso) return null;
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-  }).format(parsed);
 }
 
 function getTitleParts(item: Pick<StreamingTitleItem, 'title' | 'originalTitle'>): {
@@ -90,10 +83,14 @@ export function StreamingTitleCard({
   const [notesDraft, setNotesDraft] = useState(item.notes ?? '');
 
   const votesLabel = formatVotes(item.imdbVotes, language);
-  const viewedDateLabel = formatDate(item.viewedAt, language);
+  const viewedDateLabel = formatDate(item.viewedAt, language, { dateStyle: 'medium' }) || null;
   const { primaryTitle, portugueseTitle, fullTitle } = getTitleParts(item);
   const hasHboMax = item.platforms.includes('HBO_MAX');
   const hasGloboplay = item.platforms.includes('GLOBOPLAY');
+  const safeHboMaxUrl = safeHttpUrl(item.hboMaxUrl);
+  const safeGloboplayUrl = safeHttpUrl(item.globoplayUrl);
+  const safeImdbUrl = safeHttpUrl(item.imdbUrl);
+  const safeJustwatchUrl = safeHttpUrl(item.justwatchUrl);
 
   function openNotes(): void {
     setNotesDraft(item.notes ?? '');
@@ -208,9 +205,9 @@ export function StreamingTitleCard({
         {/* Streaming Platform Badges */}
         <div className="flex flex-wrap gap-1">
           {hasHboMax &&
-            (item.hboMaxUrl ? (
+            (safeHboMaxUrl ? (
               <a
-                href={item.hboMaxUrl}
+                href={safeHboMaxUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-violet-700"
@@ -225,9 +222,9 @@ export function StreamingTitleCard({
             ))}
 
           {hasGloboplay &&
-            (item.globoplayUrl ? (
+            (safeGloboplayUrl ? (
               <a
-                href={item.globoplayUrl}
+                href={safeGloboplayUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-orange-700"
@@ -313,9 +310,9 @@ export function StreamingTitleCard({
 
           <div className="flex items-center justify-between gap-1 border-t border-border/60 pt-1 text-[11px]">
             <div className="flex items-center gap-1.5">
-              {item.imdbUrl && (
+              {safeImdbUrl && (
                 <a
-                  href={item.imdbUrl}
+                  href={safeImdbUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-0.5 font-medium text-muted-foreground hover:text-foreground"
@@ -324,9 +321,9 @@ export function StreamingTitleCard({
                   <ExternalLink aria-hidden="true" className="h-2.5 w-2.5" />
                 </a>
               )}
-              {item.justwatchUrl && (
+              {safeJustwatchUrl && (
                 <a
-                  href={item.justwatchUrl}
+                  href={safeJustwatchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-0.5 font-medium text-muted-foreground hover:text-foreground"

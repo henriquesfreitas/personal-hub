@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { formatCurrency } from '@/lib/format';
 
 interface EditablePriceCellProps {
   /** Current stored value (null = not set). */
@@ -19,18 +20,10 @@ interface EditablePriceCellProps {
   title?: string;
 }
 
-/** Formats a number as BRL currency for display. */
-function formatCurrency(value: number): string {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
 /**
  * Inline-editable price cell.
  * Shows formatted currency when idle, switches to a numeric input on click.
  * Saves on blur or Enter key; cancels on Escape.
- *
- * @example
- *   <EditablePriceCell value={35.5} onSave={(v) => mutate({ id, targetSellPrice: v })} />
  */
 export function EditablePriceCell({
   value,
@@ -38,16 +31,14 @@ export function EditablePriceCell({
   isPending = false,
   className = '',
   ariaLabel = 'Edit price target',
-  formatValue = formatCurrency,
+  formatValue = (v) => formatCurrency(v, 'pt'),
   step = '0.01',
   title = 'Click to set price target',
 }: EditablePriceCellProps): React.JSX.Element {
   const [editing, setEditing] = useState(false);
-  // Draft holds the raw string while the user types
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Focus the input as soon as it mounts
   useEffect(() => {
     if (editing) {
       inputRef.current?.focus();
@@ -56,7 +47,6 @@ export function EditablePriceCell({
   }, [editing]);
 
   function startEditing(): void {
-    // Pre-fill with the current numeric value (no currency symbol)
     setDraft(value !== null ? String(value) : '');
     setEditing(true);
   }
@@ -66,14 +56,12 @@ export function EditablePriceCell({
     const trimmed = draft.trim();
 
     if (trimmed === '') {
-      // Empty input → clear the target
       onSave(null);
       return;
     }
 
     const parsed = parseFloat(trimmed.replace(',', '.'));
     if (isNaN(parsed) || parsed <= 0) {
-      // Invalid — revert without saving
       return;
     }
     onSave(parsed);

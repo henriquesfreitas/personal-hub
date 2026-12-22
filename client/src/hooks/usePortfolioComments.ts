@@ -5,12 +5,13 @@ import {
   fetchPortfolioComments,
   updatePortfolioComment,
 } from '@/services/portfolio-comment-api-client';
+import { portfolioCommentsKeys } from './query-keys';
 
-const portfolioCommentsKey = ['portfolio-comments'] as const;
+export { portfolioCommentsKeys };
 
 export function usePortfolioComments(enabled = true) {
   return useQuery({
-    queryKey: portfolioCommentsKey,
+    queryKey: portfolioCommentsKeys.all,
     queryFn: fetchPortfolioComments,
     staleTime: 0,
     enabled,
@@ -21,15 +22,16 @@ export function useCreatePortfolioComment() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createPortfolioComment,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKeys.all }),
   });
 }
 
 export function useUpdatePortfolioComment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, content }: { id: string; content: string }) => updatePortfolioComment(id, content),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKey }),
+    mutationFn: ({ id, content }: { id: string; content: string }) =>
+      updatePortfolioComment(id, content),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKeys.all }),
   });
 }
 
@@ -37,6 +39,6 @@ export function useDeletePortfolioComment() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deletePortfolioComment,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: portfolioCommentsKeys.all }),
   });
 }

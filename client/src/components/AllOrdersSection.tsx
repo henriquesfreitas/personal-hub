@@ -12,8 +12,9 @@ import type { OrderWithTicker } from '@/types/order';
 import { calculateSellTotalInvested, calculateSellProfit } from '@/lib/investment-calculator';
 import { isPrincipalBasedFixedIncomeSector } from '@/lib/investment-helpers';
 import { formatQuantity } from '@/lib/utils';
+import { formatDateOnly } from '@/lib/format';
 import { Button } from '@/components/ui/button';
-import { getInitialBillsLanguage } from '@/i18n/bills';
+import { useLanguage } from '@/contexts/language-context';
 
 /** Returns Tailwind text-color class based on order type. */
 function orderTypeColorClass(type: string): string {
@@ -25,7 +26,7 @@ function orderTypeColorClass(type: string): string {
 
 /** Formats an "YYYY-MM-DD" string as dd/MM/yyyy (pt-BR). */
 function formatOrderDate(dateStr: string): string {
-  return new Date(`${dateStr}T12:00:00`).toLocaleDateString('pt-BR');
+  return formatDateOnly(dateStr, 'pt');
 }
 
 function isFiiSector(sector: string | null): boolean {
@@ -42,7 +43,7 @@ export function AllOrdersSection(): React.JSX.Element {
   const { data: orders, isLoading, isError } = useAllOrders();
   const [showAllOrders, setShowAllOrders] = React.useState(false);
   const [orderFilter, setOrderFilter] = React.useState('all');
-  const language = getInitialBillsLanguage();
+  const { language } = useLanguage();
   const salesYears = [...new Set(
     (orders ?? [])
       .filter((order) => order.type === 'SELL')

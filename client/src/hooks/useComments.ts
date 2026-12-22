@@ -1,29 +1,26 @@
 import {
-  useQuery,
   useMutation,
+  useQuery,
   useQueryClient,
-  type UseQueryResult,
   type UseMutationResult,
+  type UseQueryResult,
 } from '@tanstack/react-query';
 import {
+  createComment,
+  deleteComment,
   fetchComments,
   fetchLatestCommentDates,
-  createComment,
   updateComment,
-  deleteComment,
 } from '../services/comment-api-client';
 import type { CommentItem } from '../types/comment';
+import { commentsKeys } from './query-keys';
 
-function commentsKey(investmentId: string) {
-  return ['comments', investmentId] as const;
-}
-
-const LATEST_COMMENT_DATES_QUERY_KEY = ['comments', 'latest-dates'] as const;
+export { commentsKeys };
 
 /** Shares one request across every row that displays its latest comment date. */
 export function useLatestCommentDates(): UseQueryResult<Record<string, string>, Error> {
   return useQuery({
-    queryKey: LATEST_COMMENT_DATES_QUERY_KEY,
+    queryKey: commentsKeys.latestDates,
     queryFn: fetchLatestCommentDates,
     staleTime: 60_000,
   });
@@ -35,16 +32,13 @@ export function useLatestCommentDates(): UseQueryResult<Record<string, string>, 
  */
 export function useComments(investmentId: string): UseQueryResult<CommentItem[], Error> {
   return useQuery({
-    queryKey: commentsKey(investmentId),
+    queryKey: commentsKeys.byInvestment(investmentId),
     queryFn: () => fetchComments(investmentId),
     staleTime: 0,
-    enabled: !!investmentId,
+    enabled: Boolean(investmentId),
   });
 }
 
-/**
- * Creates a new comment. Invalidates the comments list on success.
- */
 export function useCreateComment(
   investmentId: string,
 ): UseMutationResult<CommentItem, Error, string> {
@@ -52,14 +46,11 @@ export function useCreateComment(
   return useMutation({
     mutationFn: (content: string) => createComment(investmentId, content),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['comments'] });
+      void qc.invalidateQueries({ queryKey: commentsKeys.all });
     },
   });
 }
 
-/**
- * Updates an existing comment. Invalidates the comments list on success.
- */
 export function useUpdateComment(
   investmentId: string,
 ): UseMutationResult<CommentItem, Error, { commentId: string; content: string }> {
@@ -68,14 +59,11 @@ export function useUpdateComment(
     mutationFn: ({ commentId, content }: { commentId: string; content: string }) =>
       updateComment(investmentId, commentId, content),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['comments'] });
+      void qc.invalidateQueries({ queryKey: commentsKeys.all });
     },
   });
 }
 
-/**
- * Deletes a comment. Invalidates the comments list on success.
- */
 export function useDeleteComment(
   investmentId: string,
 ): UseMutationResult<void, Error, string> {
@@ -83,7 +71,7 @@ export function useDeleteComment(
   return useMutation({
     mutationFn: (commentId: string) => deleteComment(investmentId, commentId),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['comments'] });
+      void qc.invalidateQueries({ queryKey: commentsKeys.all });
     },
   });
 }

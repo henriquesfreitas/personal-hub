@@ -1,4 +1,5 @@
 import React, { useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { ArrowLeft, Check, CircleAlert, Copy, Loader2, Pencil, Receipt, RotateCw, Trash2 } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
@@ -24,8 +25,10 @@ import {
 } from '@/hooks/useBills';
 import type { Bill, BillPayer, BillType, CreateBillData } from '@/types/bill';
 import { useAuth } from '@/contexts/auth-context';
+import { useLanguage } from '@/contexts/language-context';
+import { formatCurrency, formatDateOnly } from '@/lib/format';
 import { toast } from 'sonner';
-import { billsCopy, getInitialBillsLanguage, saveBillsLanguage, type BillsLanguage } from '@/i18n/bills';
+import { billsCopy, type BillsLanguage } from '@/i18n/bills';
 
 function defaultBillMonth(): string {
   const now = new Date();
@@ -36,22 +39,15 @@ function defaultBillMonth(): string {
 }
 
 function formatBillDate(value: string, language: BillsLanguage): string {
-  const parts = value.slice(0, 7).split('-');
-  const year = Number(parts[0]);
-  const month = Number(parts[1]);
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', { month: 'long', year: 'numeric' })
-    .format(new Date(year, month - 1, 1, 12));
+  return formatDateOnly(value, language, { month: 'long', year: 'numeric' });
 }
 
 function formatFullBillDate(value: string, language: BillsLanguage): string {
-  const [yearPart, monthPart, dayPart] = value.slice(0, 10).split('-');
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    day: 'numeric', month: 'long', year: 'numeric',
-  }).format(new Date(Number(yearPart), Number(monthPart) - 1, Number(dayPart), 12));
+  return formatDateOnly(value, language, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 function formatAmount(value: string, language: BillsLanguage): string {
-  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', { style: 'currency', currency: 'BRL' }).format(Number(value));
+  return formatCurrency(Number(value), language);
 }
 
 function payerName(payer: BillPayer | null): string {
@@ -130,7 +126,7 @@ function groupBillsByMonth(bills: Bill[], language: BillsLanguage): BillMonthGro
 }
 
 function formatCents(cents: number, language: BillsLanguage): string {
-  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+  return formatCurrency(cents / 100, language);
 }
 
 export function BillsControlPage(): React.JSX.Element {
@@ -141,7 +137,7 @@ export function BillsControlPage(): React.JSX.Element {
   const removeBill = useDeleteBill();
   const setMonthSettlementPaid = useSetBillMonthSettlementPaid();
   const { admin } = useAuth();
-  const [language, setLanguage] = useState<BillsLanguage>(getInitialBillsLanguage);
+  const { language } = useLanguage();
   const copy = billsCopy[language];
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<BillType | ''>('');
@@ -161,11 +157,6 @@ export function BillsControlPage(): React.JSX.Element {
   const addBillFormRef = useRef<HTMLElement | null>(null);
   const monthGroups = groupBillsByMonth(bills, language);
   const settlementPaidByMonth = new Map(settlements.map((settlement) => [settlement.month, settlement.settlementPaid]));
-
-  function changeLanguage(nextLanguage: BillsLanguage): void {
-    setLanguage(nextLanguage);
-    saveBillsLanguage(nextLanguage);
-  }
 
   function replicateBill(bill: Bill): void {
     setAmount(String(Number(bill.amount)));
@@ -247,17 +238,13 @@ export function BillsControlPage(): React.JSX.Element {
 
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full max-w-full overflow-x-clip bg-background">
-      <AppHeader
-        activePage="bills-control"
-        language={language}
-        onLanguageChange={changeLanguage}
-      />
+      <AppHeader activePage="bills-control" />
 
       <main className="container mx-auto px-4 py-6 sm:py-8">
         {admin?.permissions.includes('INVESTMENTS') && (
-          <a href="/" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline">
+          <Link to="/" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline">
             <ArrowLeft className="h-4 w-4" /> {copy.backToInvestments}
-          </a>
+          </Link>
         )}
 
         <section ref={addBillFormRef} className="mb-6 scroll-mt-4 rounded-xl border bg-card p-4 shadow-sm sm:p-6">

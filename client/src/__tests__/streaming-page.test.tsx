@@ -1,8 +1,10 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LanguageProvider } from '@/contexts/language-context';
 import { ThemeProvider } from '@/contexts/theme-context';
 import { StreamingPage } from '@/pages/StreamingPage';
 import type { StreamingTitlesResponse } from '@/types/streaming';
@@ -98,11 +100,15 @@ function renderPage() {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <ThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <StreamingPage />
-      </QueryClientProvider>
-    </ThemeProvider>,
+    <MemoryRouter>
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <StreamingPage />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
   );
 }
 

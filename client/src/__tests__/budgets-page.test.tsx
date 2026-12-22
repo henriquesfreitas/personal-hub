@@ -1,8 +1,10 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BudgetsPage } from '../pages/BudgetsPage';
+import { LanguageProvider } from '../contexts/language-context';
 import { ThemeProvider } from '../contexts/theme-context';
 
 const mocks = vi.hoisted(() => ({
@@ -55,7 +57,15 @@ function localToday(): string {
 }
 
 function renderPage(): void {
-  render(<ThemeProvider><BudgetsPage /></ThemeProvider>);
+  render(
+    <MemoryRouter>
+      <ThemeProvider>
+        <LanguageProvider>
+          <BudgetsPage />
+        </LanguageProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
 }
 
 beforeEach(() => {

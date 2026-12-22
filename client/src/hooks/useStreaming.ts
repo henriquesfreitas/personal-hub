@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   useInfiniteQuery,
   useMutation,
@@ -30,15 +29,10 @@ import type {
   UpdateStreamingTitlePayload,
   WatchlistCsvImportResult,
 } from '../types/streaming';
+import { streamingKeys } from './query-keys';
+import { usePollingJobRuns } from './usePollingJobRuns';
 
-export const streamingKeys = {
-  all: ['streaming'] as const,
-  titles: (filters: ListStreamingTitlesFilters) => ['streaming', 'titles', filters] as const,
-  infiniteTitles: (filters: Omit<ListStreamingTitlesFilters, 'page'>) =>
-    ['streaming', 'titles-infinite', filters] as const,
-  config: ['streaming', 'config'] as const,
-  runs: ['streaming', 'runs'] as const,
-};
+export { streamingKeys };
 
 export function useStreamingTitles(
   filters: ListStreamingTitlesFilters = {},
@@ -83,38 +77,12 @@ export function useStreamingConfig(): UseQueryResult<StreamingConfig> {
 export function useStreamingRuns(
   onRunCompleted?: (status: string) => void,
 ): UseQueryResult<StreamingRunsResponse> {
-  const queryClient = useQueryClient();
-  const previousRunningIdRef = useRef<string | null>(null);
-
-  const query = useQuery<StreamingRunsResponse>({
+  return usePollingJobRuns({
     queryKey: streamingKeys.runs,
     queryFn: fetchStreamingRuns,
-    refetchInterval: (currentQuery) => {
-      const hasRunning = currentQuery.state.data?.runs.some((run) => run.status === 'RUNNING');
-      return hasRunning ? 3_000 : false;
-    },
+    invalidateKey: streamingKeys.all,
+    onRunCompleted,
   });
-
-  useEffect(() => {
-    const runs = query.data?.runs ?? [];
-    const running = runs.find((run) => run.status === 'RUNNING');
-
-    if (running) {
-      previousRunningIdRef.current = running.id;
-      return;
-    }
-
-    if (previousRunningIdRef.current) {
-      const completed = runs.find((run) => run.id === previousRunningIdRef.current);
-      previousRunningIdRef.current = null;
-      void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
-      if (completed && onRunCompleted) {
-        onRunCompleted(completed.status);
-      }
-    }
-  }, [query.data, queryClient, onRunCompleted]);
-
-  return query;
 }
 
 export function useUpdateStreamingTitle(): UseMutationResult<
@@ -161,7 +129,6 @@ export function useTriggerStreamingSync(): UseMutationResult<
   return useMutation<TriggerStreamingSyncResponse, Error, StreamingSyncScope | undefined>({
     mutationFn: (scope) => triggerStreamingSync(scope ?? 'ALL'),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: streamingKeys.runs });
       void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
     },
   });

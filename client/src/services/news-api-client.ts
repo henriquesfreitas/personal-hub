@@ -7,7 +7,7 @@
  * keyword rule that caused each exclusion.
  */
 
-import { BASE_URL } from './api-client';
+import { request } from './api-client';
 
 export type NewsFeedSourceId = 'infomoney' | 'tecnoblog' | 'tudocelular';
 
@@ -37,25 +37,11 @@ export interface NewsFeedResponse {
   xml: string;
 }
 
-export async function fetchNewsFeed(
+export function fetchNewsFeed(
   source: NewsFeedSourceId = 'infomoney',
   signal?: AbortSignal,
 ): Promise<NewsFeedResponse> {
-  const path = source === 'infomoney' ? '/api/news' : `/api/news?source=${encodeURIComponent(source)}`;
-  const res = await fetch(`${BASE_URL}${path}`, {
-    credentials: 'include',
-    ...(signal ? { signal } : {}),
-  });
-
-  if (!res.ok) {
-    const body: unknown = await res.json().catch(() => null);
-    const message =
-      typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : `HTTP ${String(res.status)}`;
-    throw new Error(message);
-  }
-
-  const body: unknown = await res.json();
-  return body as NewsFeedResponse;
+  const path =
+    source === 'infomoney' ? '/api/news' : `/api/news?source=${encodeURIComponent(source)}`;
+  return request<NewsFeedResponse>(path, signal ? { signal } : {});
 }

@@ -7,24 +7,26 @@ import {
   fetchBudget,
   fetchBudgetUsers,
   fetchBudgets,
-  updateBudgetName,
   updateBudgetItem,
+  updateBudgetName,
 } from '../services/budget-api-client';
 import type { CreateBudgetItemData } from '../types/budget';
+import { budgetsKeys } from './query-keys';
 
-export const BUDGETS_QUERY_KEY = ['budgets'] as const;
+export { budgetsKeys };
+export const BUDGETS_QUERY_KEY = budgetsKeys.all;
 
 export function useBudgets() {
-  return useQuery({ queryKey: BUDGETS_QUERY_KEY, queryFn: fetchBudgets });
+  return useQuery({ queryKey: budgetsKeys.all, queryFn: fetchBudgets });
 }
 
 export function useBudgetUsers(enabled: boolean) {
-  return useQuery({ queryKey: [...BUDGETS_QUERY_KEY, 'users'], queryFn: fetchBudgetUsers, enabled });
+  return useQuery({ queryKey: budgetsKeys.users, queryFn: fetchBudgetUsers, enabled });
 }
 
 export function useBudget(id: string | null) {
   return useQuery({
-    queryKey: [...BUDGETS_QUERY_KEY, id],
+    queryKey: budgetsKeys.detail(id),
     queryFn: () => fetchBudget(id as string),
     enabled: id !== null,
   });
@@ -34,15 +36,16 @@ export function useCreateBudget() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (name: string) => createBudget(name),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY_KEY }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }
 
 export function useUpdateBudgetName() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ budgetId, name }: { budgetId: string; name: string }) => updateBudgetName(budgetId, name),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY_KEY }),
+    mutationFn: ({ budgetId, name }: { budgetId: string; name: string }) =>
+      updateBudgetName(budgetId, name),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }
 
@@ -50,40 +53,31 @@ export function useDeleteBudget() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (budgetId: string) => deleteBudget(budgetId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY_KEY }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }
 
-function useInvalidateBudget(id: string) {
-  const queryClient = useQueryClient();
-  return async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: [...BUDGETS_QUERY_KEY, id] }),
-    ]);
-  };
-}
-
 export function useCreateBudgetItem(budgetId: string) {
-  const invalidate = useInvalidateBudget(budgetId);
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: CreateBudgetItemData) => createBudgetItem(budgetId, data),
-    onSuccess: invalidate,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }
 
 export function useUpdateBudgetItem(budgetId: string) {
-  const invalidate = useInvalidateBudget(budgetId);
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ itemId, data }: { itemId: string; data: CreateBudgetItemData }) => updateBudgetItem(budgetId, itemId, data),
-    onSuccess: invalidate,
+    mutationFn: ({ itemId, data }: { itemId: string; data: CreateBudgetItemData }) =>
+      updateBudgetItem(budgetId, itemId, data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }
 
 export function useDeleteBudgetItem(budgetId: string) {
-  const invalidate = useInvalidateBudget(budgetId);
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (itemId: string) => deleteBudgetItem(budgetId, itemId),
-    onSuccess: invalidate,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
   });
 }

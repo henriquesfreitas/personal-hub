@@ -16,21 +16,12 @@ import type { ArchivedInvestmentItem } from '@/types/investment';
 import type { OrderListItem, OrderType } from '@/types/order';
 import { formatQuantity } from '@/lib/utils';
 import { getRecommendationColorClass } from '@/lib/recommendation';
+import { formatCurrency, formatDateOnly } from '@/lib/format';
 import {
   getInvestmentDisplayName,
   isManualPriceAsset,
   isPrincipalBasedFixedIncome,
 } from '@/lib/investment-helpers';
-
-/** Formats a number as BRL currency. */
-function formatCurrency(value: number): string {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
-/** Formats an ISO date string as dd/MM/yyyy. */
-function formatDate(isoDate: string): string {
-  return new Date(isoDate).toLocaleDateString('pt-BR');
-}
 
 /**
  * Archive section displaying all archived investments with their final position.
@@ -124,7 +115,7 @@ function ArchivedInvestmentRows({
   const isPrincipal = isPrincipalBasedFixedIncome(investment);
   const quantity = formatQuantity(parseFloat(investment.position.quantity));
   const averagePrice = parseFloat(investment.position.averagePrice);
-  const archivedDate = formatDate(investment.archivedAt);
+  const archivedDate = formatDateOnly(investment.archivedAt);
 
   return (
     <>
@@ -263,7 +254,7 @@ function OrderRow({ order }: OrderRowProps): React.JSX.Element {
       </TableCell>
       <TableCell className="py-2 text-right">{quantity}</TableCell>
       <TableCell className="py-2 text-right">{formatCurrency(price)}</TableCell>
-      <TableCell className="py-2 text-right">{formatDate(order.orderDate)}</TableCell>
+      <TableCell className="py-2 text-right">{formatDateOnly(order.orderDate)}</TableCell>
       <TableCell className="py-2 text-right">{formatCurrency(total)}</TableCell>
     </TableRow>
   );

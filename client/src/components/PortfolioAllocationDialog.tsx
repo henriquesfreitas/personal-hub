@@ -3,6 +3,7 @@ import { PieChart } from 'lucide-react';
 import type { InvestmentListItem } from '@/types/investment';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { formatCurrency, formatSignedCurrency } from '@/lib/format';
 import {
   getInvestmentCurrentTotal,
   getInvestmentDisplayName,
@@ -116,15 +117,6 @@ function createProjection(investments: InvestmentListItem[]): Projection {
   }
 
   return { allocation: buildAllocation(totals), hasUnpricedPlans, impacts };
-}
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
-function formatSignedCurrency(value: number): string {
-  if (value === 0) return formatCurrency(0);
-  return `${value > 0 ? '+' : '−'}${formatCurrency(Math.abs(value))}`;
 }
 
 function changeColorClass(value: number): string {

@@ -23,6 +23,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { concursosCopy, type ConcursosLanguage } from '@/i18n/concursos';
+import { formatDateOnly } from '@/lib/format';
+import { safeHttpUrl } from '@/lib/safe-url';
 import type { ConcursoItem, UpdateConcursoPayload } from '@/types/concurso';
 
 interface ConcursoCardProps {
@@ -59,12 +61,7 @@ function isNearTubarao(city: string | null): boolean {
 
 function formatIsoDate(iso: string | null, language: ConcursosLanguage): string | null {
   if (!iso) return null;
-  const datePart = iso.slice(0, 10);
-  const date = new Date(`${datePart}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return datePart;
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'medium',
-  }).format(date);
+  return formatDateOnly(iso, language, { dateStyle: 'medium' }, iso.slice(0, 10));
 }
 
 function computeDaysUntil(iso: string | null): number | null {
@@ -98,6 +95,8 @@ export function ConcursoCard({
   const daysLeft = concurso.status === 'OPEN' ? computeDaysUntil(concurso.registrationEnd) : null;
   const isNew = concurso.status !== 'CLOSED' && isRecentlyDiscovered(concurso.firstSeenAt);
   const nearTubarao = concurso.locationScope === 'SANTA_CATARINA' && isNearTubarao(concurso.city);
+  const safeSourceUrl = safeHttpUrl(concurso.sourceUrl);
+  const safeEditalUrl = safeHttpUrl(concurso.editalUrl);
 
   const statusBadgeClass =
     concurso.status === 'OPEN'
@@ -339,18 +338,20 @@ export function ConcursoCard({
         </span>
 
         <div className="flex flex-wrap items-center gap-3">
-          <a
-            href={concurso.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-          >
-            {copy.sourceLink}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          {concurso.editalUrl && (
+          {safeSourceUrl && (
             <a
-              href={concurso.editalUrl}
+              href={safeSourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            >
+              {copy.sourceLink}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+          {safeEditalUrl && (
+            <a
+              href={safeEditalUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"

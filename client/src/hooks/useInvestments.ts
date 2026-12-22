@@ -1,28 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  useQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
 import {
-  fetchActiveInvestmentRecords,
-  fetchActiveInvestmentQuotes,
-  fetchInvestmentPriceHistory,
-  type PriceHistoryRange,
-  fetchArchivedInvestments,
-  createInvestment,
   archiveInvestment,
-  updateInvestmentSector,
-  updateInvestmentRecommendation,
-  updateTargetPrices,
-  fetchTreasuryProducts,
-  createTreasuryInvestment,
   createFixedIncomeInvestment,
-  type CreateFixedIncomeInvestmentPayload,
-  updateCurrentValue,
+  createInvestment,
+  createTreasuryInvestment,
+  fetchActiveInvestmentQuotes,
+  fetchActiveInvestmentRecords,
+  fetchArchivedInvestments,
+  fetchInvestmentPriceHistory,
+  fetchTreasuryProducts,
   updateCorporateEventMonitoring,
+  updateCurrentValue,
+  updateInvestmentRecommendation,
+  updateInvestmentSector,
+  updateTargetPrices,
+  type CreateFixedIncomeInvestmentPayload,
+  type PriceHistoryRange,
 } from '../services/investment-api-client';
 import type {
   ArchivedInvestmentItem,
@@ -30,22 +30,17 @@ import type {
   InvestmentRecord,
   TreasuryProduct,
 } from '../types/investment';
+import { corporateEventsKeys, investmentsKeys } from './query-keys';
 
 const QUOTE_RETRY_WINDOW_MS = 15_000;
 const QUOTE_RETRY_INTERVAL_MS = 1_500;
 const QUOTE_REFRESH_INTERVAL_MS = 1000 * 60 * 5;
 
-/** Cache key for the active investments list. */
-export const ACTIVE_INVESTMENTS_QUERY_KEY = ['investments', 'active'] as const;
+export { investmentsKeys };
+export const ACTIVE_INVESTMENTS_QUERY_KEY = investmentsKeys.active;
+export const ARCHIVED_INVESTMENTS_QUERY_KEY = investmentsKeys.archived;
+export const TREASURY_PRODUCTS_QUERY_KEY = investmentsKeys.treasuryProducts;
 
-/** Cache key for the archived investments list. */
-export const ARCHIVED_INVESTMENTS_QUERY_KEY = ['investments', 'archived'] as const;
-
-/**
- * Fetches stored investment data first, then loads live market quotes in a
- * separate query so the UI can show tickers while prices are still loading.
- * Missing prices are retried briefly while successful quotes use the server cache.
- */
 export type ActiveInvestmentsQueryResult = {
   data: InvestmentListItem[] | undefined;
   isLoading: boolean;
@@ -55,18 +50,28 @@ export type ActiveInvestmentsQueryResult = {
   pricesLoading: boolean;
 };
 
+/**
+ * Fetches stored investment data first, then loads live market quotes in a
+ * separate query so the UI can show tickers while prices are still loading.
+ */
 export function useActiveInvestments(): ActiveInvestmentsQueryResult {
   const [quoteRetryWindow, setQuoteRetryWindow] = useState({ tickerKey: '', expired: false });
   const investmentsQuery = useQuery({
-    queryKey: ACTIVE_INVESTMENTS_QUERY_KEY,
+    queryKey: investmentsKeys.active,
     queryFn: fetchActiveInvestmentRecords,
     staleTime: 1000 * 60 * 5,
   });
-  const stockTickers = investmentsQuery.data
-    ?.filter((investment) => investment.type === 'STOCK')
-    .map((investment) => investment.ticker)
-    .sort() ?? [];
+
+  const stockTickers = useMemo(
+    () =>
+      investmentsQuery.data
+        ?.filter((investment) => investment.type === 'STOCK')
+        .map((investment) => investment.ticker)
+        .sort() ?? [],
+    [investmentsQuery.data],
+  );
   const tickerKey = stockTickers.join('|');
+
   useEffect(() => {
     if (!tickerKey) return;
 
@@ -74,26 +79,43 @@ export function useActiveInvestments(): ActiveInvestmentsQueryResult {
     const timeoutId = setTimeout(() => {
       setQuoteRetryWindow({ tickerKey, expired: true });
     }, QUOTE_RETRY_WINDOW_MS);
-    return () => clearTimeout(timeoutId);
+    return () => {
+      clearTimeout(timeoutId);
+    };
   }, [tickerKey]);
+
   const retryWindowOpen = quoteRetryWindow.tickerKey !== tickerKey || !quoteRetryWindow.expired;
   const quotesQuery = useQuery({
-    queryKey: ['investments', 'quotes', tickerKey],
+    queryKey: investmentsKeys.quotes(tickerKey),
     queryFn: ({ signal }) => fetchActiveInvestmentQuotes(signal),
     enabled: investmentsQuery.data !== undefined && stockTickers.length > 0,
     staleTime: 0,
     refetchInterval: (query) => {
       const quotes = query.state.data;
-      const allQuotesAvailable = quotes !== undefined
-        && stockTickers.every((ticker) => quotes[ticker] != null);
+      const allQuotesAvailable =
+        quotes !== undefined && stockTickers.every((ticker) => quotes[ticker] != null);
       if (!allQuotesAvailable && retryWindowOpen) return QUOTE_RETRY_INTERVAL_MS;
       return QUOTE_REFRESH_INTERVAL_MS;
     },
   });
-  const data = investmentsQuery.data?.map((investment) => ({
-    ...investment,
-    quote: investment.type === 'STOCK' ? (quotesQuery.data?.[investment.ticker] ?? null) : null,
-  }));
+
+  const data = useMemo(
+    () =>
+      investmentsQuery.data?.map((investment) => ({
+        ...investment,
+        quote:
+          investment.type === 'STOCK' ? (quotesQuery.data?.[investment.ticker] ?? null) : null,
+      })),
+    [investmentsQuery.data, quotesQuery.data],
+  );
+
+  const pricesLoading = useMemo(
+    () =>
+      stockTickers.length > 0 &&
+      !stockTickers.every((ticker) => quotesQuery.data?.[ticker] != null) &&
+      retryWindowOpen,
+    [stockTickers, quotesQuery.data, retryWindowOpen],
+  );
 
   return {
     data,
@@ -101,73 +123,59 @@ export function useActiveInvestments(): ActiveInvestmentsQueryResult {
     isError: investmentsQuery.isError,
     error: investmentsQuery.error,
     refetch: investmentsQuery.refetch,
-    pricesLoading: stockTickers.length > 0
-      && !stockTickers.every((ticker) => quotesQuery.data?.[ticker] != null)
-      && retryWindowOpen,
+    pricesLoading,
   };
 }
 
-/**
- * Fetches all archived investments with their final computed position.
- * Stale after 5 minutes — archived data changes infrequently.
- */
 export function useArchivedInvestments(): UseQueryResult<ArchivedInvestmentItem[], Error> {
   return useQuery({
-    queryKey: ARCHIVED_INVESTMENTS_QUERY_KEY,
+    queryKey: investmentsKeys.archived,
     queryFn: fetchArchivedInvestments,
     staleTime: 1000 * 60 * 5,
   });
 }
 
-export function useInvestmentPriceHistory(investmentId: string, range: PriceHistoryRange, enabled = true) {
+export function useInvestmentPriceHistory(
+  investmentId: string,
+  range: PriceHistoryRange,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: ['investments', investmentId, 'price-history', range],
+    queryKey: investmentsKeys.priceHistory(investmentId, range),
     queryFn: () => fetchInvestmentPriceHistory(investmentId, range),
     enabled: Boolean(investmentId) && enabled,
     staleTime: 1000 * 60 * 5,
   });
 }
 
-/** Input shape for creating an investment. */
 export interface CreateInvestmentInput {
   ticker: string;
   sector: string;
 }
 
-/**
- * Creates a new investment and invalidates the active list on success.
- *
- * @example mutate({ ticker: 'ITUB3', sector: 'Bancos' })
- */
-export function useCreateInvestment(): UseMutationResult<InvestmentRecord, Error, CreateInvestmentInput> {
+export function useCreateInvestment(): UseMutationResult<
+  InvestmentRecord,
+  Error,
+  CreateInvestmentInput
+> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ ticker, sector }: CreateInvestmentInput) => createInvestment(ticker, sector),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: investmentsKeys.active }),
   });
 }
 
-/**
- * Archives an investment by id and invalidates both active and archived lists on success.
- *
- * @example mutate('some-uuid')
- */
 export function useArchiveInvestment(): UseMutationResult<InvestmentRecord, Error, string> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: archiveInvestment,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
-      qc.invalidateQueries({ queryKey: ARCHIVED_INVESTMENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.active });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.archived });
     },
   });
 }
 
-/**
- * Updates the sector of an investment and invalidates both active and archived lists.
- *
- * @example mutate({ id: 'some-uuid', sector: 'Tecnologia' })
- */
 export function useUpdateInvestmentSector(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -178,13 +186,12 @@ export function useUpdateInvestmentSector(): UseMutationResult<
     mutationFn: ({ id, sector }: { id: string; sector: string }) =>
       updateInvestmentSector(id, sector),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
-      qc.invalidateQueries({ queryKey: ARCHIVED_INVESTMENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.active });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.archived });
     },
   });
 }
 
-/** Input shape for updating target prices. */
 export interface UpdateTargetPricesInput {
   id: string;
   targetSellPrice?: number | null;
@@ -193,7 +200,6 @@ export interface UpdateTargetPricesInput {
   targetSellQuantity?: number | null;
 }
 
-/** Saves the recommendation score and refreshes active and archived ticker colors. */
 export function useUpdateInvestmentRecommendation(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -203,18 +209,12 @@ export function useUpdateInvestmentRecommendation(): UseMutationResult<
   return useMutation({
     mutationFn: ({ id, recommendation }) => updateInvestmentRecommendation(id, recommendation),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
-      qc.invalidateQueries({ queryKey: ARCHIVED_INVESTMENTS_QUERY_KEY });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.active });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.archived });
     },
   });
 }
 
-/**
- * Updates target prices and intended quantities for an investment.
- * Invalidates the active investments list on success so the table refreshes.
- *
- * @example mutateAsync({ id: 'some-uuid', targetSellPrice: 35.5 })
- */
 export function useUpdateTargetPrices(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -223,48 +223,32 @@ export function useUpdateTargetPrices(): UseMutationResult<
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...data }: UpdateTargetPricesInput) => updateTargetPrices(id, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: investmentsKeys.active }),
   });
 }
 
-/** Cache key for the treasury products catalog. */
-export const TREASURY_PRODUCTS_QUERY_KEY = ['treasury-products'] as const;
-
-/**
- * Fetches the catalog of available Tesouro Direto products.
- * Stale after 30 minutes — the catalog changes infrequently.
- *
- * @example const { data: products } = useTreasuryProducts();
- */
 export function useTreasuryProducts(): UseQueryResult<TreasuryProduct[], Error> {
   return useQuery({
-    queryKey: TREASURY_PRODUCTS_QUERY_KEY,
+    queryKey: investmentsKeys.treasuryProducts,
     queryFn: fetchTreasuryProducts,
     staleTime: 1000 * 60 * 30,
   });
 }
 
-/**
- * Creates a new TREASURY investment from a product catalog entry.
- * Invalidates the active investments list on success.
- *
- * @example mutate('prod-uuid')
- */
-export function useCreateTreasuryInvestment(): UseMutationResult<InvestmentRecord, Error, string> {
+export function useCreateTreasuryInvestment(): UseMutationResult<
+  InvestmentRecord,
+  Error,
+  string
+> {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (treasuryProductId: string) => createTreasuryInvestment(treasuryProductId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: investmentsKeys.active }),
   });
 }
 
-/** Input shape for creating a FIXED_INCOME investment. */
 export type CreateFixedIncomeInvestmentInput = CreateFixedIncomeInvestmentPayload;
 
-/**
- * Creates a new FIXED_INCOME investment (CDB, LCI, LCA, Debênture).
- * Invalidates the active investments list on success.
- */
 export function useCreateFixedIncomeInvestment(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -272,24 +256,17 @@ export function useCreateFixedIncomeInvestment(): UseMutationResult<
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: CreateFixedIncomeInvestmentInput) => createFixedIncomeInvestment(payload),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+    mutationFn: (payload: CreateFixedIncomeInvestmentInput) =>
+      createFixedIncomeInvestment(payload),
+    onSuccess: () => qc.invalidateQueries({ queryKey: investmentsKeys.active }),
   });
 }
 
-/** Input shape for updating current value. */
 export interface UpdateCurrentValueInput {
   id: string;
   currentValue: number | null;
 }
 
-/**
- * Updates the manually-entered current value of a non-STOCK investment.
- * Invalidates the active investments list on success so the table refreshes.
- *
- * @example mutateAsync({ id: 'some-uuid', currentValue: 30882.59 })
- * @example mutateAsync({ id: 'some-uuid', currentValue: null })  // clears it
- */
 export function useUpdateCurrentValue(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -299,11 +276,10 @@ export function useUpdateCurrentValue(): UseMutationResult<
   return useMutation({
     mutationFn: ({ id, currentValue }: UpdateCurrentValueInput) =>
       updateCurrentValue(id, currentValue),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: investmentsKeys.active }),
   });
 }
 
-/** Toggles watchlist corporate events monitoring for an active STOCK investment. */
 export function useUpdateCorporateEventMonitoring(): UseMutationResult<
   InvestmentRecord,
   Error,
@@ -314,8 +290,8 @@ export function useUpdateCorporateEventMonitoring(): UseMutationResult<
     mutationFn: ({ id, monitorCorporateEvents }) =>
       updateCorporateEventMonitoring(id, monitorCorporateEvents),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY });
-      void qc.invalidateQueries({ queryKey: ['corporate-events'] });
+      void qc.invalidateQueries({ queryKey: investmentsKeys.active });
+      void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
     },
   });
 }

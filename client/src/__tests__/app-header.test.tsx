@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -42,9 +43,11 @@ describe('AppHeader', () => {
     };
 
     render(
-      <ThemeProvider>
-        <AppHeader activePage="bills-control" />
-      </ThemeProvider>,
+      <MemoryRouter>
+        <ThemeProvider>
+          <AppHeader activePage="bills-control" />
+        </ThemeProvider>
+      </MemoryRouter>,
     );
 
     const desktopNav = screen.getByRole('navigation', { name: 'Main menu' });
@@ -81,9 +84,11 @@ describe('AppHeader', () => {
     ];
 
     render(
-      <ThemeProvider>
-        <AppHeader activePage="investments" investmentActions={actions} />
-      </ThemeProvider>,
+      <MemoryRouter>
+        <ThemeProvider>
+          <AppHeader activePage="investments" investmentActions={actions} />
+        </ThemeProvider>
+      </MemoryRouter>,
     );
 
     // Desktop dropdown toggle + Escape dismissal + action selection
@@ -117,26 +122,30 @@ describe('AppHeader', () => {
     });
 
     const { rerender } = render(
-      <ThemeProvider>
-        <AppHeader
-          activePage="promotions"
-          language={currentLang}
-          onLanguageChange={onLanguageChange}
-        />
-      </ThemeProvider>,
+      <MemoryRouter>
+        <ThemeProvider>
+          <AppHeader
+            activePage="promotions"
+            language={currentLang}
+            onLanguageChange={onLanguageChange}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
     );
 
     fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'pt' } });
     expect(onLanguageChange).toHaveBeenCalledWith('pt');
 
     rerender(
-      <ThemeProvider>
-        <AppHeader
-          activePage="promotions"
-          language="pt"
-          onLanguageChange={onLanguageChange}
-        />
-      </ThemeProvider>,
+      <MemoryRouter>
+        <ThemeProvider>
+          <AppHeader
+            activePage="promotions"
+            language="pt"
+            onLanguageChange={onLanguageChange}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
     );
 
     expect(screen.getByRole('navigation', { name: 'Menu principal' })).toBeInTheDocument();

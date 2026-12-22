@@ -1,9 +1,19 @@
 import React from 'react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { cleanup, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LanguageProvider } from '@/contexts/language-context';
 import type { Bill } from '@/types/bill';
 import { BillsControlPage } from '@/pages/BillsControlPage';
+
+function render(ui: React.ReactElement) {
+  return rtlRender(
+    <MemoryRouter>
+      <LanguageProvider>{ui}</LanguageProvider>
+    </MemoryRouter>,
+  );
+}
 
 const mocks = vi.hoisted(() => ({
   bills: [] as Bill[],

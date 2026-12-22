@@ -1,8 +1,10 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NewsPage } from '../pages/NewsPage';
+import { LanguageProvider } from '../contexts/language-context';
 import { ThemeProvider } from '../contexts/theme-context';
 import type { NewsFeedSourceId } from '../services/news-api-client';
 
@@ -119,10 +121,15 @@ const TUDOCELULAR_DATA = {
 };
 
 function renderPage(): void {
+  const initialEntry = `${window.location.pathname}${window.location.search}`;
   render(
-    <ThemeProvider>
-      <NewsPage />
-    </ThemeProvider>,
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <ThemeProvider>
+        <LanguageProvider>
+          <NewsPage />
+        </LanguageProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
   );
 }
 

@@ -1,7 +1,9 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LanguageProvider } from '../contexts/language-context';
 import { ConcursosPage } from '../pages/ConcursosPage';
 import * as concursoApi from '../services/concurso-api-client';
 import type { ConcursoRunsResponse, ConcursosListResponse } from '../types/concurso';
@@ -157,9 +159,13 @@ function renderPage(): void {
     defaultOptions: { queries: { retry: false } },
   });
   render(
-    <QueryClientProvider client={activeQueryClient}>
-      <ConcursosPage />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <LanguageProvider>
+        <QueryClientProvider client={activeQueryClient}>
+          <ConcursosPage />
+        </QueryClientProvider>
+      </LanguageProvider>
+    </MemoryRouter>,
   );
 }
 

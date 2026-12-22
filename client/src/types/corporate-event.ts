@@ -1,3 +1,7 @@
+/**
+ * Frontend DTOs for Corporate Events Monitor.
+ * Keep aligned with `server/src/types/corporate-event.ts`.
+ */
 import type { ComputedPosition } from './investment';
 
 export type CorporateEventType =

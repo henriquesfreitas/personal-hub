@@ -19,7 +19,7 @@ import {
   useCorporateEvents,
   useTriggerCorporateEventCheck,
 } from '@/hooks/useCorporateEvents';
-import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
+import { useLanguage } from '@/contexts/language-context';
 import { corporateEventsCopy } from '@/i18n/corporate-events';
 import type { InvestmentListItem } from '@/types/investment';
 import { getInvestmentDisplayName } from '@/lib/investment-helpers';
@@ -38,7 +38,7 @@ import { getInvestmentDisplayName } from '@/lib/investment-helpers';
 export function HomePage(): React.JSX.Element {
   const { data: investments = [], isLoading, isError, refetch, pricesLoading } = useActiveInvestments();
   const { data: archivedInvestments = [] } = useArchivedInvestments();
-  const [language, setLanguage] = useState<AppLanguage>(() => getInitialAppLanguage());
+  const { language } = useLanguage();
   const [watchlistOpen, setWatchlistOpen] = useState(false);
   const [allocationDialogOpen, setAllocationDialogOpen] = useState(false);
 
@@ -64,11 +64,6 @@ export function HomePage(): React.JSX.Element {
     }
     return counts;
   }, [pendingEvents]);
-
-  function handleLanguageChange(nextLanguage: AppLanguage): void {
-    setLanguage(nextLanguage);
-    saveAppLanguage(nextLanguage);
-  }
 
   function handleCheckCorporateEventsNow(): void {
     triggerEventCheck.mutate(undefined, {
@@ -232,8 +227,6 @@ export function HomePage(): React.JSX.Element {
         id="top"
         activePage="investments"
         containerVariant="wide"
-        language={language}
-        onLanguageChange={handleLanguageChange}
         investmentActions={investmentActions}
         searchSlot={(
           <TickerSearch

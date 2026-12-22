@@ -3,22 +3,25 @@ FROM node:24.22.1-alpine3.24 AS builder
 
 WORKDIR /app
 
-# Install dependencies
+# Install dependencies reproducibly
 COPY package.json package-lock.json ./
-RUN npm install --legacy-peer-deps
+RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+    NODE_OPTIONS="--dns-result-order=ipv4first" \
+    npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
+      --fetch-timeout=60000 --maxsockets=8
 
 # Copy source and build
 COPY tsconfig.json tsconfig.app.json tsconfig.node.json index.html vite.config.ts components.json ./
 COPY public ./public/
 COPY src ./src/
-COPY @/ ./@/
 
 # Build arg for API URL (baked into static files at build time)
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
-# Skip tsc type-checking in Docker (Vite handles TS transpilation; type-check runs in CI/local dev)
-RUN npx vite build
+# Run full TypeScript project check + Vite production bundle
+RUN npm run build
 
 # ── Stage 2: Serve with nginx ────────────────────────────────────────────────
 FROM nginx:alpine AS production

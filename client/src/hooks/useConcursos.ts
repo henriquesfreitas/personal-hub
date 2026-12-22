@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   useMutation,
   useQuery,
@@ -20,12 +19,10 @@ import type {
   TriggerConcursoRunResponse,
   UpdateConcursoPayload,
 } from '../types/concurso';
+import { concursosKeys } from './query-keys';
+import { usePollingJobRuns } from './usePollingJobRuns';
 
-export const concursosKeys = {
-  all: ['concursos'] as const,
-  list: (filters: ListConcursosFilters) => ['concursos', 'list', filters] as const,
-  runs: ['concursos', 'runs'] as const,
-};
+export { concursosKeys };
 
 export function useConcursos(
   filters: ListConcursosFilters = {},
@@ -43,38 +40,12 @@ export function useConcursos(
 export function useConcursoRuns(
   onRunCompleted?: (status: string) => void,
 ): UseQueryResult<ConcursoRunsResponse> {
-  const queryClient = useQueryClient();
-  const previousRunningIdRef = useRef<string | null>(null);
-
-  const query = useQuery<ConcursoRunsResponse>({
+  return usePollingJobRuns({
     queryKey: concursosKeys.runs,
     queryFn: fetchConcursoRuns,
-    refetchInterval: (currentQuery) => {
-      const hasRunning = currentQuery.state.data?.runs.some((run) => run.status === 'RUNNING');
-      return hasRunning ? 3_000 : false;
-    },
+    invalidateKey: concursosKeys.all,
+    onRunCompleted,
   });
-
-  useEffect(() => {
-    const runs = query.data?.runs ?? [];
-    const running = runs.find((run) => run.status === 'RUNNING');
-
-    if (running) {
-      previousRunningIdRef.current = running.id;
-      return;
-    }
-
-    if (previousRunningIdRef.current) {
-      const completed = runs.find((run) => run.id === previousRunningIdRef.current);
-      previousRunningIdRef.current = null;
-      void queryClient.invalidateQueries({ queryKey: concursosKeys.all });
-      if (completed && onRunCompleted) {
-        onRunCompleted(completed.status);
-      }
-    }
-  }, [query.data, queryClient, onRunCompleted]);
-
-  return query;
 }
 
 export function useUpdateConcurso(): UseMutationResult<
@@ -102,7 +73,6 @@ export function useTriggerConcursoSearch(): UseMutationResult<
   return useMutation<TriggerConcursoRunResponse, Error, undefined>({
     mutationFn: () => triggerConcursoSearch(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: concursosKeys.runs });
       void queryClient.invalidateQueries({ queryKey: concursosKeys.all });
     },
   });

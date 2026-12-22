@@ -4,16 +4,17 @@ import {
   type NewsFeedResponse,
   type NewsFeedSourceId,
 } from '../services/news-api-client';
+import { newsKeys } from './query-keys';
 
+export { newsKeys };
 export const NEWS_FEED_QUERY_KEY = ['news', 'feed'] as const;
 
 export function useNewsFeed(
   source: NewsFeedSourceId = 'infomoney',
 ): UseQueryResult<NewsFeedResponse> {
   return useQuery({
-    queryKey: [...NEWS_FEED_QUERY_KEY, source],
+    queryKey: newsKeys.feed(source),
     queryFn: ({ signal }) => fetchNewsFeed(source, signal),
-    // The page should reflect the feed at load time; the server does not cache.
     staleTime: 0,
     refetchOnMount: 'always',
   });

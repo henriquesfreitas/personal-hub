@@ -1,3 +1,4 @@
+import { request } from './api-client';
 import type {
   ArchivedInvestmentItem,
   FixedIncomeType,
@@ -6,35 +7,6 @@ import type {
   MarketQuote,
   TreasuryProduct,
 } from '../types/investment';
-
-/**
- * Base URL comes from the Vite env variable.
- * Falls back to localhost:3000 so tests / local dev work without a .env file.
- */
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
-  });
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(
-      (body as { error?: string }).error ?? `HTTP ${res.status}`,
-    );
-  }
-
-  // 204 No Content — return empty object cast to T
-  if (res.status === 204) return undefined as unknown as T;
-
-  return res.json() as Promise<T>;
-}
 
 /**
  * Fetches all active investments enriched with computed position and live market quotes.
@@ -50,8 +22,13 @@ export function fetchActiveInvestmentRecords(): Promise<InvestmentListItem[]> {
 }
 
 /** Fetches market quotes separately from the stored investment list. */
-export function fetchActiveInvestmentQuotes(signal?: AbortSignal): Promise<Record<string, MarketQuote | null>> {
-  return request<Record<string, MarketQuote | null>>('/api/investments/quotes', signal ? { signal } : {});
+export function fetchActiveInvestmentQuotes(
+  signal?: AbortSignal,
+): Promise<Record<string, MarketQuote | null>> {
+  return request<Record<string, MarketQuote | null>>(
+    '/api/investments/quotes',
+    signal ? { signal } : {},
+  );
 }
 
 export interface HistoricalPricePoint {
@@ -65,7 +42,9 @@ export function fetchInvestmentPriceHistory(
   investmentId: string,
   range: PriceHistoryRange,
 ): Promise<HistoricalPricePoint[]> {
-  return request<HistoricalPricePoint[]>(`/api/investments/${investmentId}/price-history?range=${range}`);
+  return request<HistoricalPricePoint[]>(
+    `/api/investments/${encodeURIComponent(investmentId)}/price-history?range=${encodeURIComponent(range)}`,
+  );
 }
 
 /**
@@ -79,8 +58,6 @@ export function fetchArchivedInvestments(): Promise<ArchivedInvestmentItem[]> {
 /**
  * Creates a new investment by ticker and sector, returns the stored record.
  * POST /api/investments
- *
- * @example createInvestment('ITUB3', 'Bancos')
  */
 export function createInvestment(ticker: string, sector: string): Promise<InvestmentRecord> {
   return request<InvestmentRecord>('/api/investments', {
@@ -92,11 +69,9 @@ export function createInvestment(ticker: string, sector: string): Promise<Invest
 /**
  * Updates the sector of an existing investment.
  * PATCH /api/investments/:id/sector
- *
- * @example updateInvestmentSector('some-uuid', 'Tecnologia')
  */
 export function updateInvestmentSector(id: string, sector: string): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/sector`, {
+  return request<InvestmentRecord>(`/api/investments/${encodeURIComponent(id)}/sector`, {
     method: 'PATCH',
     body: JSON.stringify({ sector }),
   });
@@ -107,7 +82,7 @@ export function updateInvestmentRecommendation(
   id: string,
   recommendation: number | null,
 ): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/recommendation`, {
+  return request<InvestmentRecord>(`/api/investments/${encodeURIComponent(id)}/recommendation`, {
     method: 'PATCH',
     body: JSON.stringify({ recommendation }),
   });
@@ -116,11 +91,9 @@ export function updateInvestmentRecommendation(
 /**
  * Soft-deletes an investment by setting its archivedAt timestamp.
  * PATCH /api/investments/:id/archive
- *
- * @example archiveInvestment('some-uuid')
  */
 export function archiveInvestment(id: string): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/archive`, {
+  return request<InvestmentRecord>(`/api/investments/${encodeURIComponent(id)}/archive`, {
     method: 'PATCH',
   });
 }
@@ -129,14 +102,17 @@ export function archiveInvestment(id: string): Promise<InvestmentRecord> {
  * Updates the target sell/buy prices and intended quantities for an investment.
  * Pass null for a field to clear it.
  * PATCH /api/investments/:id/target-prices
- *
- * @example updateTargetPrices('some-uuid', { targetSellPrice: 35.5, targetBuyPrice: 28.0 })
  */
 export function updateTargetPrices(
   id: string,
-  data: { targetSellPrice?: number | null; targetBuyPrice?: number | null; targetBuyQuantity?: number | null; targetSellQuantity?: number | null },
+  data: {
+    targetSellPrice?: number | null;
+    targetBuyPrice?: number | null;
+    targetBuyQuantity?: number | null;
+    targetSellQuantity?: number | null;
+  },
 ): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/target-prices`, {
+  return request<InvestmentRecord>(`/api/investments/${encodeURIComponent(id)}/target-prices`, {
     method: 'PATCH',
     body: JSON.stringify(data),
   });
@@ -153,8 +129,6 @@ export function fetchTreasuryProducts(): Promise<TreasuryProduct[]> {
 /**
  * Creates a new TREASURY investment from a treasury product catalog entry.
  * POST /api/investments (type: "TREASURY")
- *
- * @example createTreasuryInvestment('prod-uuid')
  */
 export function createTreasuryInvestment(treasuryProductId: string): Promise<InvestmentRecord> {
   return request<InvestmentRecord>('/api/investments', {
@@ -192,12 +166,12 @@ export function createFixedIncomeInvestment(
  * Updates the manually-entered current value of a non-STOCK investment.
  * Pass null to clear it (UI will show N/A).
  * PATCH /api/investments/:id/current-value
- *
- * @example updateCurrentValue('some-uuid', 30882.59)
- * @example updateCurrentValue('some-uuid', null)  // clears it
  */
-export function updateCurrentValue(id: string, currentValue: number | null): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/current-value`, {
+export function updateCurrentValue(
+  id: string,
+  currentValue: number | null,
+): Promise<InvestmentRecord> {
+  return request<InvestmentRecord>(`/api/investments/${encodeURIComponent(id)}/current-value`, {
     method: 'PATCH',
     body: JSON.stringify({ currentValue }),
   });
@@ -211,8 +185,11 @@ export function updateCorporateEventMonitoring(
   id: string,
   monitorCorporateEvents: boolean,
 ): Promise<InvestmentRecord> {
-  return request<InvestmentRecord>(`/api/investments/${id}/corporate-event-monitoring`, {
-    method: 'PATCH',
-    body: JSON.stringify({ monitorCorporateEvents }),
-  });
+  return request<InvestmentRecord>(
+    `/api/investments/${encodeURIComponent(id)}/corporate-event-monitoring`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ monitorCorporateEvents }),
+    },
+  );
 }

@@ -16,7 +16,9 @@ import {
   useUpdateBudgetName,
 } from '@/hooks/useBudgets';
 import type { BudgetItem, CreateBudgetItemData } from '@/types/budget';
-import { getInitialAppLanguage, saveAppLanguage, type AppLanguage } from '@/i18n/language';
+import { useLanguage } from '@/contexts/language-context';
+import { formatCurrency } from '@/lib/format';
+import type { AppLanguage } from '@/i18n/language';
 import { toast } from 'sonner';
 
 type BudgetLanguage = AppLanguage;
@@ -51,16 +53,6 @@ const copy = {
 function localToday(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function initialLanguage(): BudgetLanguage {
-  return getInitialAppLanguage('finance-manager:budgets-language');
-}
-
-function formatCurrency(value: number, language: BudgetLanguage): string {
-  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    style: 'currency', currency: 'BRL',
-  }).format(value);
 }
 
 function ItemForm({
@@ -152,7 +144,7 @@ export function BudgetsPage(): React.JSX.Element {
   const [editingBudgetName, setEditingBudgetName] = useState(false);
   const [editedBudgetName, setEditedBudgetName] = useState('');
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
-  const [language, setLanguage] = useState<BudgetLanguage>(initialLanguage);
+  const { language } = useLanguage();
   const strings = copy[language];
   const selectedUser = budgetUsers.find((user) => user.id === selectedUserId) ?? null;
   const visibleBudgets = isBudgetAdmin ? selectedUser?.budgets ?? [] : budgets;
@@ -244,11 +236,6 @@ export function BudgetsPage(): React.JSX.Element {
     }
   }
 
-  function changeLanguage(next: BudgetLanguage): void {
-    setLanguage(next);
-    saveAppLanguage(next);
-  }
-
   const totals = (budgetDetails?.items ?? []).reduce((result, item) => {
     const value = Number(item.value);
     result.total += value;
@@ -259,11 +246,7 @@ export function BudgetsPage(): React.JSX.Element {
 
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full overflow-x-clip bg-background">
-      <AppHeader
-        activePage="budgets"
-        language={language}
-        onLanguageChange={changeLanguage}
-      />
+      <AppHeader activePage="budgets" />
 
       <main className="container mx-auto grid gap-6 px-4 py-6 sm:py-8">
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">

@@ -1,36 +1,95 @@
 /**
- * Shared HTTP helpers for all API client modules.
+ * Shared HTTP client and session-expiry hook for all API client modules.
  *
  * BASE_URL is read from the Vite env variable at build time.
  * Falls back to localhost:3000 so local dev and tests work without a .env file.
  */
-export const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
+export const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:3000';
+
+export interface RequestOptions extends RequestInit {
+  /** Skip the global 401 session-expiry callback (used by login/logout/me probes). */
+  skipAuthHandler?: boolean;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+type UnauthorizedHandler = () => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
 
 /**
- * Thin fetch wrapper that:
- * - Attaches Content-Type: application/json
- * - Throws a descriptive Error when the response is not ok (uses `error` field
- *   from the JSON body when available, otherwise falls back to `HTTP <status>`)
- * - Returns `undefined` for 204 No Content responses
- *
- * Usage:
- *   const items = await request<OrderListItem[]>('/api/investments/abc/orders');
+ * Registers (or clears) a global handler invoked when an authenticated API
+ * request responds with HTTP 401.
  */
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
+  if (!headers) return {};
+  if (headers instanceof Headers) {
+    const record: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      record[key] = value;
+    });
+    return record;
+  }
+  if (Array.isArray(headers)) {
+    const record: Record<string, string> = {};
+    for (const [key, value] of headers) {
+      record[key] = value;
+    }
+    return record;
+  }
+  return { ...headers };
+}
+
+/**
+ * Thin fetch wrapper used by every API client module:
+ * - Always sends `credentials: 'include'` for httpOnly session cookies
+ * - Attaches `Content-Type: application/json` while keeping caller headers
+ * - Throws `ApiError` with the server's `error` message (or `HTTP <status>`)
+ * - Fires the global 401 session-expiry handler unless `skipAuthHandler` is set
+ * - Returns `undefined` for 204 No Content responses
+ */
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { skipAuthHandler = false, headers: rawHeaders, ...init } = options;
+  const callerHeaders = normalizeHeaders(rawHeaders);
+  const hasContentType = Object.keys(callerHeaders).some(
+    (key) => key.toLowerCase() === 'content-type',
+  );
+  const headers: Record<string, string> = hasContentType
+    ? callerHeaders
+    : { 'Content-Type': 'application/json', ...callerHeaders };
+
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
+    headers,
   });
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(
-      (body as { error?: string }).error ?? `HTTP ${res.status}`,
-    );
+    if (res.status === 401 && !skipAuthHandler && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+
+    const body: unknown = await res.json().catch(() => ({ error: res.statusText }));
+    const message =
+      typeof body === 'object' &&
+      body !== null &&
+      'error' in body &&
+      typeof (body as { error?: unknown }).error === 'string'
+        ? (body as { error: string }).error
+        : `HTTP ${String(res.status)}`;
+    throw new ApiError(message, res.status);
   }
 
   // 204 No Content — nothing to parse

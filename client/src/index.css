@@ -144,18 +144,6 @@
   }
 }
 
-:root[data-theme="dark"] .bg-white {
-  background-color: var(--theme-popover);
-}
-
-:root[data-theme="dark"] .text-slate-900 {
-  color: var(--theme-foreground);
-}
-
-:root[data-theme="dark"] .text-slate-500 {
-  color: var(--theme-muted-foreground);
-}
-
 @media (max-width: 767px) {
   html,
   body,
@@ -198,8 +186,4 @@
   [data-slot="table-container"] {
     overflow-x: visible;
   }
-}
-
-[data-slot="table-header"] th {
-  font-weight: 700;
 }

@@ -12,25 +12,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { concursosCopy, type ConcursosLanguage } from '@/i18n/concursos';
+import { formatDateTime, formatDuration } from '@/lib/format';
+import { safeHttpUrl } from '@/lib/safe-url';
 import type { ConcursoRunStatus, ConcursoSearchRun, ConcursoSourceStatus } from '@/types/concurso';
 
 interface ConcursoSearchLogPanelProps {
   runs: ConcursoSearchRun[];
   language: ConcursosLanguage;
-}
-
-function formatDateTime(iso: string, language: ConcursosLanguage): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(date);
-}
-
-function formatDuration(durationMs: number): string {
-  if (durationMs < 1_000) return `${String(durationMs)}ms`;
-  return `${(durationMs / 1_000).toFixed(1)}s`;
 }
 
 function runStatusBadgeClass(status: ConcursoRunStatus): string {
@@ -209,18 +197,24 @@ export function ConcursoSearchLogPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {selectedRun.sourceLogs.map((log) => (
+                  {selectedRun.sourceLogs.map((log) => {
+                    const safeLogUrl = safeHttpUrl(log.sourceUrl);
+                    return (
                     <tr key={log.id} className="hover:bg-muted/30">
                       <td className="px-3 py-2 font-medium">
-                        <a
-                          href={log.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-primary hover:underline"
-                        >
-                          {log.sourceName}
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                        </a>
+                        {safeLogUrl ? (
+                          <a
+                            href={safeLogUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            {log.sourceName}
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span>{log.sourceName}</span>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <Badge variant="outline" className={sourceStatusBadgeClass(log.status)}>
@@ -245,7 +239,8 @@ export function ConcursoSearchLogPanel({
                         {log.errorMessage ?? log.warningMessage ?? '—'}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

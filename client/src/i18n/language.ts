@@ -17,20 +17,20 @@ function parseLanguage(value: string | null): AppLanguage | null {
 
 /**
  * Resolves the initial UI language consistently across all bilingual pages.
- * Defaults to English ('en') to match the main Investments & Login screens
- * rather than unexpectedly switching to Portuguese based on browser locale.
+ * Reads the canonical shared key first, falling back to legacy per-page keys
+ * only when the shared key has not been written yet. Defaults to `'en'`.
  */
 export function getInitialAppLanguage(legacyPageKey?: string): AppLanguage {
   if (typeof window === 'undefined') return 'en';
 
   try {
+    const shared = parseLanguage(window.localStorage.getItem(APP_LANGUAGE_STORAGE_KEY));
+    if (shared) return shared;
+
     if (legacyPageKey) {
       const pageSaved = parseLanguage(window.localStorage.getItem(legacyPageKey));
       if (pageSaved) return pageSaved;
     }
-
-    const shared = parseLanguage(window.localStorage.getItem(APP_LANGUAGE_STORAGE_KEY));
-    if (shared) return shared;
 
     for (const key of LEGACY_LANGUAGE_STORAGE_KEYS) {
       const legacy = parseLanguage(window.localStorage.getItem(key));
@@ -44,16 +44,13 @@ export function getInitialAppLanguage(legacyPageKey?: string): AppLanguage {
 }
 
 /**
- * Persists the chosen UI language globally across all bilingual pages.
+ * Persists the chosen UI language under the single canonical storage key.
  */
 export function saveAppLanguage(language: AppLanguage): void {
   if (typeof window === 'undefined') return;
 
   try {
     window.localStorage.setItem(APP_LANGUAGE_STORAGE_KEY, language);
-    for (const key of LEGACY_LANGUAGE_STORAGE_KEYS) {
-      window.localStorage.setItem(key, language);
-    }
   } catch {
     // Keep the in-memory selection even when storage is unavailable.
   }

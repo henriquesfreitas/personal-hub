@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { usePromotionHistory } from '@/hooks/usePromotions';
 import { promotionsCopy, type PromotionsLanguage } from '@/i18n/promotions';
+import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { PromotionFetchStatus, PromotionWatch } from '@/types/promotion';
 
 interface PromotionHistoryDialogProps {
@@ -17,20 +18,6 @@ interface PromotionHistoryDialogProps {
   open: boolean;
   language: PromotionsLanguage;
   onOpenChange: (open: boolean) => void;
-}
-
-function formatCurrency(value: number, language: PromotionsLanguage): string {
-  return new Intl.NumberFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    style: 'currency',
-    currency: 'BRL',
-  }).format(value);
-}
-
-function formatDateTime(iso: string, language: PromotionsLanguage): string {
-  return new Intl.DateTimeFormat(language === 'pt' ? 'pt-BR' : 'en-US', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(new Date(iso));
 }
 
 function statusBadgeVariant(

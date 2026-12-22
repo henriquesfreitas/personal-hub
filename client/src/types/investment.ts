@@ -1,6 +1,6 @@
 /**
  * TypeScript types for investments on the frontend (v3).
- * Mirror the shapes the server returns over the API.
+ * Keep aligned with `server/src/types/investment.ts` and `server/src/types/order.ts`.
  */
 
 /** Discriminates between equity/stock assets, government bonds, and private fixed-income assets. */

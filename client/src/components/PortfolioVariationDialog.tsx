@@ -2,6 +2,8 @@ import React from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { fetchInvestmentPriceHistory } from '@/services/investment-api-client';
+import { investmentsKeys } from '@/hooks/query-keys';
+import { formatCurrency, formatPercent } from '@/lib/format';
 import type { InvestmentListItem } from '@/types/investment';
 import {
   buildPortfolioValueSeries,
@@ -13,14 +15,6 @@ interface PortfolioVariationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   investments: InvestmentListItem[];
-}
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
-function formatPercent(value: number): string {
-  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 }
 
 function variationClass(value: number): string {
@@ -38,7 +32,7 @@ export function PortfolioVariationDialog({
     && Number(investment.position.quantity) > 0);
   const histories = useQueries({
     queries: holdings.map((investment) => ({
-      queryKey: ['investments', investment.id, 'price-history', '1Y'],
+      queryKey: investmentsKeys.priceHistory(investment.id, '1Y'),
       queryFn: () => fetchInvestmentPriceHistory(investment.id, '1Y'),
       enabled: open,
       staleTime: 1000 * 60 * 5,
