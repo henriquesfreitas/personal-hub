@@ -116,7 +116,7 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
 | Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
 | Streaming catalog & IMDb watchlist sync | 12:45 UTC daily (09:45 São Paulo time) |
-| Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
+| Isolated production tests | 06:15 UTC daily (03:15 São Paulo time) |
 | Weekly Docker image & build-cache cleanup | 05:00 UTC Sunday (02:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -275,7 +275,7 @@ The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your
 
 ### Production test runs
 
-`scripts/deploy.sh` installs the managed schedules, including an idempotent daily production-test schedule for 03:00 America/Sao_Paulo. It runs the client and server unit test suites in an isolated Docker container; the production database is not connected. The test container gets a placeholder `DATABASE_URL` because Prisma requires one during client generation. Test failures include the last output from the run in Telegram, whether the run was scheduled or started manually. Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the production `.env`.
+`scripts/deploy.sh` installs the managed schedules, including an idempotent daily production-test schedule for 03:15 America/Sao_Paulo (staggered 15 minutes after the 06:00 UTC database backup). It runs the client and server unit test suites in an isolated Docker container; the production database is not connected. The test container gets a placeholder `DATABASE_URL` because Prisma requires one during client generation. Test failures include the last output from the run in Telegram, whether the run was scheduled or started manually. Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the production `.env`.
 
 ### Routine production updates
 

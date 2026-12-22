@@ -58,8 +58,8 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   # America/Sao_Paulo is UTC-3: 09:45 daily becomes 12:45 UTC daily (staggered after corporate events).
   printf "45 12 * * * cd '%s' && /bin/bash '%s/check-streaming.sh' >> '%s/finance-streaming.log' 2>&1 # finance-manager-streaming\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
-  # America/Sao_Paulo 03:00 becomes 06:00 UTC.
-  printf "0 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
+  # America/Sao_Paulo 03:15 becomes 06:15 UTC (staggered 15 minutes after the 06:00 UTC database backup).
+  printf "15 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   # Weekly cleanup of dangling images and old build cache (Sundays 05:00 UTC / 02:00 America/Sao_Paulo).
   printf "0 5 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --filter 'until=168h' >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
@@ -71,7 +71,7 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   fi
 } | crontab -
 
-echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:00 UTC / 03:00 America/Sao_Paulo daily), and weekly Docker cleanup (05:00 Sun UTC / 02:00 America/Sao_Paulo)."
+echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:15 UTC / 03:15 America/Sao_Paulo daily), and weekly Docker cleanup (05:00 Sun UTC / 02:00 America/Sao_Paulo)."
 if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "Installed daily Let's Encrypt renewal check at 07:00 UTC / 04:00 America/Sao_Paulo."
 fi

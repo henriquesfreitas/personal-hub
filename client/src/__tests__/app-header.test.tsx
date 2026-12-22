@@ -23,6 +23,7 @@ vi.mock('@/contexts/auth-context', () => ({
 }));
 
 beforeEach(() => {
+  window.localStorage.clear();
   mocks.logout.mockReset().mockResolvedValue(undefined);
   mocks.admin = {
     id: 'admin-1',
@@ -52,12 +53,11 @@ describe('AppHeader', () => {
 
     const desktopNav = screen.getByRole('navigation', { name: 'Main menu' });
     expect(within(desktopNav).getByText('Bills Control').closest('[aria-current="page"]')).not.toBeNull();
-    expect(within(desktopNav).getByRole('link', { name: 'Budgets' })).toHaveAttribute('href', '/budgets');
-    expect(within(desktopNav).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument();
-    expect(within(desktopNav).queryByRole('link', { name: 'Public Exams' })).not.toBeInTheDocument();
-    expect(within(desktopNav).queryByRole('link', { name: 'Promotions' })).not.toBeInTheDocument();
-    expect(within(desktopNav).queryByRole('link', { name: 'News' })).not.toBeInTheDocument();
-    expect(within(desktopNav).queryByRole('link', { name: 'Streaming' })).not.toBeInTheDocument();
+    // Assert the exact permitted link list in one ByRole scan instead of repeating negative ByRole lookups.
+    const desktopLinks = within(desktopNav).getAllByRole('link');
+    expect(desktopLinks).toHaveLength(1);
+    expect(desktopLinks[0]).toHaveTextContent('Budgets');
+    expect(desktopLinks[0]).toHaveAttribute('href', '/budgets');
 
     // Open mobile navigation drawer
     await user.click(screen.getByRole('button', { name: 'Open menu' }));
@@ -65,8 +65,10 @@ describe('AppHeader', () => {
     const mobileNav = within(drawer).getByRole('navigation', { name: 'Navigation menu' });
 
     expect(within(mobileNav).getByText('Bills Control').closest('[aria-current="page"]')).not.toBeNull();
-    expect(within(mobileNav).getByRole('link', { name: 'Budgets' })).toHaveAttribute('href', '/budgets');
-    expect(within(mobileNav).queryByRole('link', { name: 'Investments' })).not.toBeInTheDocument();
+    const mobileLinks = within(mobileNav).getAllByRole('link');
+    expect(mobileLinks).toHaveLength(1);
+    expect(mobileLinks[0]).toHaveTextContent('Budgets');
+    expect(mobileLinks[0]).toHaveAttribute('href', '/budgets');
     expect(within(drawer).getByText('amanda')).toBeInTheDocument();
 
     // Close drawer via Close button
