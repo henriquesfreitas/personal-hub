@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import type { AuthService } from '../services/auth-service.js';
 import { createAuthMiddleware } from '../middleware/auth-middleware.js';
 import { loginInputSchema } from '../validators/auth-validator.js';
@@ -14,8 +15,17 @@ export function createAuthRouter(authService: AuthService): Router {
   const authMiddleware = createAuthMiddleware({ authService });
   const logoutAuthMiddleware = createAuthMiddleware({ authService, refreshSessionCookie: false });
   const cookieName = getSessionCookieName();
+  // Outer flood guard before schema parsing and bcrypt; authService still enforces
+  // the stricter 5-failed-attempts / 15-minute credential lockout per IP.
+  const loginRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many login attempts. Try again in 15 minutes.' },
+  });
 
-  router.post('/login', async (req: Request, res: Response): Promise<void> => {
+  router.post('/login', loginRateLimiter, async (req: Request, res: Response): Promise<void> => {
     const { username, password } = parseOrThrow(loginInputSchema, req.body);
     const clientIp = req.ip ?? '0.0.0.0';
     const { token, adminId, permissions } = await authService.authenticate(username, password, clientIp);

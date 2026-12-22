@@ -3,6 +3,7 @@ import {
   PCI_CONCURSOS_TARGETS,
   parseBrazilianDate,
   parsePciConcursosHtml,
+  safeResolveUrl,
   scrapePciTarget,
 } from '../services/concursos/scrapers/pci-concursos-scraper.js';
 import {
@@ -23,6 +24,29 @@ describe('parseBrazilianDate', () => {
 
   it('returns null for invalid dates', () => {
     expect(parseBrazilianDate('até 31/02/2027')).toBeNull();
+  });
+});
+
+describe('safeResolveUrl', () => {
+  const baseUrl = 'https://www.pciconcursos.com.br/concursos/sul/';
+
+  it('allows relative and http/https URLs', () => {
+    expect(safeResolveUrl('/noticias/test', baseUrl)).toBe(
+      'https://www.pciconcursos.com.br/noticias/test',
+    );
+    expect(safeResolveUrl('https://www.pciconcursos.com.br/a', baseUrl)).toBe(
+      'https://www.pciconcursos.com.br/a',
+    );
+  });
+
+  it('rejects non-http(s) schemes, fragments, credentials, and non-standard ports', () => {
+    expect(safeResolveUrl('#section', baseUrl)).toBeNull();
+    expect(safeResolveUrl('javascript:alert(1)', baseUrl)).toBeNull();
+    expect(safeResolveUrl('JAVASCRIPT:alert(1)', baseUrl)).toBeNull();
+    expect(safeResolveUrl('data:text/html,<script>alert(1)</script>', baseUrl)).toBeNull();
+    expect(safeResolveUrl('vbscript:msgbox(1)', baseUrl)).toBeNull();
+    expect(safeResolveUrl('https://user:pass@www.pciconcursos.com.br/a', baseUrl)).toBeNull();
+    expect(safeResolveUrl('https://www.pciconcursos.com.br:8443/a', baseUrl)).toBeNull();
   });
 });
 

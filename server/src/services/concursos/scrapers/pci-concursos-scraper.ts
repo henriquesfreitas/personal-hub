@@ -51,7 +51,7 @@ const MAX_LISTING_BODY_BYTES = 3 * 1024 * 1024;
 export function safeResolveUrl(href: string | undefined, baseUrl: string): string | null {
   if (!href) return null;
   const trimmed = href.trim();
-  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('javascript:')) return null;
+  if (!trimmed || trimmed.startsWith('#')) return null;
   try {
     const resolved = new URL(trimmed, baseUrl);
     if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return null;

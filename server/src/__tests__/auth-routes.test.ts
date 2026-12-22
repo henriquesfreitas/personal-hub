@@ -180,6 +180,22 @@ describe('POST /api/auth/login', () => {
 
     expect(res.headers['set-cookie']).toBeUndefined();
   });
+
+  it('enforces route-level rate limiting on POST /api/auth/login bursts before authenticate', async () => {
+    const app = buildApp(authService);
+
+    for (let i = 0; i < 60; i += 1) {
+      const res = await request(app).post('/api/auth/login').send({});
+      expect(res.status).toBe(400);
+    }
+
+    const limitedRes = await request(app).post('/api/auth/login').send(VALID_BODY);
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.body).toEqual({
+      error: 'Too many login attempts. Try again in 15 minutes.',
+    });
+    expect(authService.authenticate).not.toHaveBeenCalled();
+  });
 });
 
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────

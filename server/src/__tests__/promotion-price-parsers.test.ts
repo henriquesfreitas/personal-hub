@@ -39,6 +39,24 @@ describe('promotion-price-parsers', () => {
       expect(
         detectBlockedPage(200, '<html><title>Attention Required! | Cloudflare</title></html>'),
       ).toContain('Cloudflare');
+      expect(
+        detectBlockedPage(
+          200,
+          '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>',
+        ),
+      ).toContain('Cloudflare');
+      expect(
+        detectBlockedPage(
+          200,
+          '<html><h1>Access Denied</h1><p>https://errors.edgesuite.net/18.123</p></html>',
+        ),
+      ).toContain('Akamai');
+      expect(
+        detectBlockedPage(
+          200,
+          '<html><body><a href="https://example.com/challenges.cloudflare.com">Article</a></body></html>',
+        ),
+      ).toBeNull();
       expect(detectBlockedPage(200, '<html><body>Normal product page</body></html>')).toBeNull();
     });
   });

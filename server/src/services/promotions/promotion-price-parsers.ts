@@ -72,13 +72,34 @@ export function parseBrlPrice(raw: unknown): number | null {
 }
 
 /**
+ * Parses URLs present in an HTML sample and checks whether any targets `expectedHost` exactly.
+ * Avoids substring matching against hostnames (which can match unintended domains).
+ */
+function htmlContainsUrlHost(htmlSample: string, expectedHost: string): boolean {
+  const urlMatches = htmlSample.match(/(?:https?:)?\/\/[^\s"'<>\\]+/gi);
+  if (!urlMatches) return false;
+  for (const rawUrl of urlMatches) {
+    try {
+      const candidate = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+      if (new URL(candidate).hostname.toLowerCase() === expectedHost) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed URL-like text in HTML.
+    }
+  }
+  return false;
+}
+
+/**
  * Detects anti-bot challenges, CAPTCHAs, and WAF blocks without attempting to solve them.
  */
 export function detectBlockedPage(httpStatus: number, html: string): string | null {
   if (httpStatus === 403 || httpStatus === 429 || httpStatus === 503) {
     return `Store restricted access (HTTP ${String(httpStatus)})`;
   }
-  const lower = html.slice(0, 60_000).toLowerCase();
+  const sample = html.slice(0, 60_000);
+  const lower = sample.toLowerCase();
   if (
     lower.includes('errors/validatecaptcha') ||
     lower.includes('enter the characters you see below') ||
@@ -92,12 +113,12 @@ export function detectBlockedPage(httpStatus: number, html: string): string | nu
   if (
     lower.includes('attention required! | cloudflare') ||
     lower.includes('cf-browser-verification') ||
-    lower.includes('challenges.cloudflare.com') ||
+    htmlContainsUrlHost(sample, 'challenges.cloudflare.com') ||
     (lower.includes('just a moment...') && lower.includes('cloudflare'))
   ) {
     return 'Store returned a Cloudflare protection page';
   }
-  if (lower.includes('access denied') && lower.includes('errors.edgesuite.net')) {
+  if (lower.includes('access denied') && htmlContainsUrlHost(sample, 'errors.edgesuite.net')) {
     return 'Store returned an Akamai access restriction page';
   }
   return null;

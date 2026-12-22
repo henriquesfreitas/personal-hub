@@ -220,4 +220,28 @@ describe('promotion-coupon-parsers', () => {
       maxDiscount: null,
     });
   });
+
+  it('ignores coupon-like text inside script/style tags and preserves space across adjacent spans', () => {
+    const scriptOnlyHtml = `
+      <div id="promoPriceBlockMessage_feature_div">
+        <script>const decoy = "Aplicar cupom de R$ 99";</script >
+        <style>.couponText::after { content: "Aplicar cupom de 50%"; }</style >
+        <span>Sem oferta</span>
+      </div>
+    `;
+    expect(extractAmazonOnPageCoupon(scriptOnlyHtml)).toBeNull();
+
+    const splitSpanHtml = `
+      <div id="promoPriceBlockMessage_feature_div">
+        <span class="couponText"><span>Aplicar cupom de</span><span>10%</span></span>
+      </div>
+    `;
+    expect(extractAmazonOnPageCoupon(splitSpanHtml)).toEqual({
+      text: 'Aplicar cupom de 10%',
+      discountType: 'PERCENTAGE',
+      discountValue: 10,
+      minSpend: null,
+      maxDiscount: null,
+    });
+  });
 });

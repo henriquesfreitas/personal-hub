@@ -1,4 +1,5 @@
 import { load } from 'cheerio';
+import type { AnyNode } from 'domhandler';
 import type { PromotionCouponDiscountType, PromotionStore } from '../../generated/prisma/client.js';
 import { parseBrlPrice } from './promotion-price-parsers.js';
 import type {
@@ -800,6 +801,25 @@ export function parsePelandoStoreHtml(
   return coupons;
 }
 
+const DOM_TEXT_NODE = 3;
+
+function extractPlainTextFromHtmlFragment(fragment: string): string {
+  const $ = load(fragment, undefined, false);
+  $('script, style').remove();
+  const parts: string[] = [];
+  const collectText = (nodes: readonly AnyNode[]): void => {
+    for (const node of nodes) {
+      if (node.nodeType === DOM_TEXT_NODE && 'data' in node && typeof node.data === 'string') {
+        parts.push(node.data);
+      } else if ('children' in node && Array.isArray(node.children)) {
+        collectText(node.children);
+      }
+    }
+  };
+  collectText($.root().contents().toArray());
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Extracts public on-page clip-on coupon badges from Amazon BR product HTML
  * (e.g. "Aplicar cupom de R$ 50" or "Aplicar cupom de 10%").
@@ -816,12 +836,7 @@ export function extractAmazonOnPageCoupon(html: string): OnPageCouponInfo | null
   }
 
   for (const fragment of fragments) {
-    const plain = fragment
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const plain = extractPlainTextFromHtmlFragment(fragment);
 
     const match = plain.match(
       /(?:aplicar\s+cupom(?:\s+de)?|cupom\s+de)\s*(?:R\$\s*[\d.,]{1,12}|\d{1,2}(?:[.,]\d{1,2})?\s*%)(?:\s+(?:off|de\s+desconto))?/i,
