@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseProductUrl } from '../services/promotion-url-service.js';
+import { parseProductUrl } from '../services/promotions/promotion-url-service.js';
 
 const MAX_PRICE = 1e16;
 

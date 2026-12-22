@@ -16,12 +16,14 @@ const fakePrisma = {
     upsert: vi.fn(),
     updateMany: vi.fn(),
   },
+  $transaction: vi.fn(async (fn: (tx: typeof fakePrisma) => Promise<unknown>) => fn(fakePrisma)),
 };
 
 vi.mock('../lib/prisma-client.js', () => ({ prisma: fakePrisma }));
 
 const { createBillRouter } = await import('../routes/bill-routes.js');
 const { requirePermission } = await import('../middleware/permission-middleware.js');
+const { errorHandler } = await import('../middleware/error-middleware.js');
 
 function buildApp(): express.Express {
   const app = express();
@@ -30,8 +32,8 @@ function buildApp(): express.Express {
     req.permissions = (req.header('x-permissions')?.split(',') ?? ['BILLS_CONTROL']) as AppPermission[];
     next();
   });
-  app.use('/api/bills', requirePermission('BILLS_CONTROL'));
-  app.use('/api', createBillRouter());
+  app.use('/api/bills', requirePermission('BILLS_CONTROL'), createBillRouter());
+  app.use(errorHandler);
   return app;
 }
 
@@ -243,23 +245,26 @@ describe('bill routes', () => {
     it('returns 404 when the bill does not exist', async () => {
       fakePrisma.bill.findUnique.mockResolvedValueOnce(null);
 
-      const res = await request(buildApp()).put('/api/bills/missing').send(basePayload);
+      const res = await request(buildApp())
+        .put('/api/bills/00000000-0000-4000-8000-000000000099')
+        .send(basePayload);
 
       expect(res.status).toBe(404);
       expect(fakePrisma.bill.update).not.toHaveBeenCalled();
     });
 
     it('resets settlement status for both old and new months when moving a bill', async () => {
+      const billId = '00000000-0000-4000-8000-000000000001';
       fakePrisma.bill.findUnique.mockResolvedValueOnce({
-        id: 'b-1',
+        id: billId,
         billDate: new Date('2026-03-31T00:00:00.000Z'),
       });
       fakePrisma.bill.update.mockResolvedValueOnce({
-        id: 'b-1',
+        id: billId,
         billDate: new Date('2026-04-30T00:00:00.000Z'),
       });
 
-      const res = await request(buildApp()).put('/api/bills/b-1').send(basePayload);
+      const res = await request(buildApp()).put(`/api/bills/${billId}`).send(basePayload);
 
       expect(res.status).toBe(200);
       expect(fakePrisma.billMonthSettlement.updateMany).toHaveBeenCalledWith({
@@ -275,16 +280,17 @@ describe('bill routes', () => {
 
   describe('DELETE /api/bills/:id and PATCH /api/bills/:id/paid', () => {
     it('deletes a bill and resets settlement for its month', async () => {
+      const billId = '00000000-0000-4000-8000-000000000001';
       fakePrisma.bill.findUnique.mockResolvedValueOnce({
-        id: 'b-1',
+        id: billId,
         billDate: new Date('2026-04-30T00:00:00.000Z'),
       });
-      fakePrisma.bill.delete.mockResolvedValueOnce({ id: 'b-1' });
+      fakePrisma.bill.delete.mockResolvedValueOnce({ id: billId });
 
-      const res = await request(buildApp()).delete('/api/bills/b-1');
+      const res = await request(buildApp()).delete(`/api/bills/${billId}`);
 
       expect(res.status).toBe(204);
-      expect(fakePrisma.bill.delete).toHaveBeenCalledWith({ where: { id: 'b-1' } });
+      expect(fakePrisma.bill.delete).toHaveBeenCalledWith({ where: { id: billId } });
       expect(fakePrisma.billMonthSettlement.updateMany).toHaveBeenCalledWith({
         where: { month: '2026-04', settlementPaid: true },
         data: { settlementPaid: false },
@@ -294,28 +300,29 @@ describe('bill routes', () => {
     it('returns 404 when deleting a missing bill', async () => {
       fakePrisma.bill.findUnique.mockResolvedValueOnce(null);
 
-      const res = await request(buildApp()).delete('/api/bills/missing');
+      const res = await request(buildApp()).delete('/api/bills/00000000-0000-4000-8000-000000000099');
 
       expect(res.status).toBe(404);
       expect(fakePrisma.bill.delete).not.toHaveBeenCalled();
     });
 
     it('toggles paid status and resets settlement for that month', async () => {
+      const billId = '00000000-0000-4000-8000-000000000001';
       fakePrisma.bill.findUnique.mockResolvedValueOnce({
-        id: 'b-1',
+        id: billId,
         billDate: new Date('2026-04-30T00:00:00.000Z'),
       });
       fakePrisma.bill.update.mockResolvedValueOnce({
-        id: 'b-1',
+        id: billId,
         isPaid: false,
         billDate: new Date('2026-04-30T00:00:00.000Z'),
       });
 
-      const res = await request(buildApp()).patch('/api/bills/b-1/paid').send({ isPaid: false });
+      const res = await request(buildApp()).patch(`/api/bills/${billId}/paid`).send({ isPaid: false });
 
       expect(res.status).toBe(200);
       expect(fakePrisma.bill.update).toHaveBeenCalledWith({
-        where: { id: 'b-1' },
+        where: { id: billId },
         data: { isPaid: false },
       });
       expect(fakePrisma.billMonthSettlement.updateMany).toHaveBeenCalledWith({
@@ -326,11 +333,15 @@ describe('bill routes', () => {
 
     it('rejects invalid paid payloads and returns 404 for unknown bill ids', async () => {
       const app = buildApp();
-      const invalid = await request(app).patch('/api/bills/b-1/paid').send({ isPaid: 'nope' });
+      const invalid = await request(app)
+        .patch('/api/bills/00000000-0000-4000-8000-000000000001/paid')
+        .send({ isPaid: 'nope' });
       expect(invalid.status).toBe(400);
 
       fakePrisma.bill.findUnique.mockResolvedValueOnce(null);
-      const missing = await request(app).patch('/api/bills/missing/paid').send({ isPaid: true });
+      const missing = await request(app)
+        .patch('/api/bills/00000000-0000-4000-8000-000000000099/paid')
+        .send({ isPaid: true });
       expect(missing.status).toBe(404);
     });
   });

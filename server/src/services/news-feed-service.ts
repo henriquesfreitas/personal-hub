@@ -8,7 +8,7 @@
  * coalescing to prevent amplification DoS against upstream portals.
  */
 
-import { readBoundedText } from './promotion-url-service.js';
+import { readBoundedText } from '../lib/http-safe.js';
 
 export const NEWS_FEED_URL = 'https://www.infomoney.com.br/feed/';
 export const TECNOBLOG_FEED_URL = 'https://feeds.feedburner.com/tecnoblog';

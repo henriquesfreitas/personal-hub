@@ -2,12 +2,13 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import * as cheerio from 'cheerio';
 import type { StreamingMediaType } from '../../generated/prisma/client.js';
+import { BadRequestError } from '../../lib/errors.js';
 import {
   fetchWithSsrfProtection,
   isPrivateIpAddress,
   readBoundedText,
   type DnsLookupFn,
-} from '../promotion-url-service.js';
+} from '../../lib/http-safe.js';
 import { sanitizePosterUrl } from './justwatch-client.js';
 import { classifyStreamingMediaType } from './novela-classifier.js';
 import type { NormalizedWatchlistTitle, WatchlistFetchResult } from './types.js';
@@ -25,7 +26,7 @@ const SOURCE_NAME = 'IMDb Public Watchlist';
 const BLOCKED_GUIDANCE =
   'IMDb blocked the automated request (anti-bot/WAF challenge). Use IMDb Watchlist CSV Export upload instead — this app never bypasses CAPTCHAs or WAF challenges.';
 
-export class ImdbCsvValidationError extends Error {
+export class ImdbCsvValidationError extends BadRequestError {
   constructor(message: string) {
     super(message);
     this.name = 'ImdbCsvValidationError';

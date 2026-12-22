@@ -1,122 +1,54 @@
 import { Router, type Request, type Response } from 'express';
-import { createOrderService } from '../services/order-service.js';
-import { validateCreateOrderInput, validateUpdateOrderInput } from '../validators/order-validator.js';
 import { prisma } from '../lib/prisma-client.js';
+import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
+import { createOrderService } from '../services/order-service.js';
+import type { CreateOrderInput, UpdateOrderInput } from '../types/order.js';
+import { createOrderSchema, updateOrderSchema } from '../validators/order-validator.js';
 
 /**
- * Creates and returns the orders router.
- * Mounts nested order routes under the investments resource.
- *
- * @example
- *   app.use('/api', createOrderRouter());
+ * Nested investment-orders router mounted at `/api/investments`
+ * behind `requirePermission('INVESTMENTS')`.
  */
-export function createOrderRouter(): Router {
+export function createInvestmentOrderRouter(): Router {
   const router = Router();
   const service = createOrderService(prisma);
 
-  // POST /api/investments/:id/orders — create a new order for an investment
-  router.post('/investments/:id/orders', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-
-    const validation = validateCreateOrderInput(req.body);
-    if (!validation.success) {
-      res.status(400).json({ error: 'Validation failed', details: validation.errors });
-      return;
-    }
-
-    try {
-      const position = await service.createOrder(id, validation.data);
-      res.status(201).json(position);
-    } catch (err) {
-      if (err instanceof Error) {
-        if (err.message.includes('not found')) {
-          res.status(404).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('already archived')) {
-          res.status(409).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('exceeds available position')) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-      }
-      throw err;
-    }
+  router.post('/:id/orders', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const data = parseOrThrow(createOrderSchema, req.body) as CreateOrderInput;
+    res.status(201).json(await service.createOrder(id, data));
   });
 
-  // GET /api/orders — list all orders across all investments (latest first)
-  router.get('/orders', async (_req: Request, res: Response) => {
-    const orders = await service.listAllOrders();
-    res.json(orders);
+  router.get('/:id/orders', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    res.json(await service.listOrders(id));
   });
 
-  // GET /api/investments/:id/orders — list all orders for an investment
-  router.get('/investments/:id/orders', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-    const orders = await service.listOrders(id);
-    res.json(orders);
+  router.put('/:id/orders/:orderId', async (req: Request, res: Response) => {
+    const investmentId = parseUuidParam(req.params['id'], 'id');
+    const orderId = parseUuidParam(req.params['orderId'], 'orderId');
+    const data = parseOrThrow(updateOrderSchema, req.body) as UpdateOrderInput;
+    res.json(await service.updateOrder(investmentId, orderId, data));
   });
 
-  // PUT /api/investments/:id/orders/:orderId — update an existing order
-  router.put('/investments/:id/orders/:orderId', async (req: Request, res: Response) => {
-    const investmentId = req.params['id'] as string;
-    const orderId = req.params['orderId'] as string;
-
-    const validation = validateUpdateOrderInput(req.body);
-    if (!validation.success) {
-      res.status(400).json({ error: 'Validation failed', details: validation.errors });
-      return;
-    }
-
-    try {
-      const position = await service.updateOrder(investmentId, orderId, validation.data);
-      res.json(position);
-    } catch (err) {
-      if (err instanceof Error) {
-        if (err.message.includes('not found')) {
-          res.status(404).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('already archived')) {
-          res.status(409).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('negative position')) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-      }
-      throw err;
-    }
+  router.delete('/:id/orders/:orderId', async (req: Request, res: Response) => {
+    const investmentId = parseUuidParam(req.params['id'], 'id');
+    const orderId = parseUuidParam(req.params['orderId'], 'orderId');
+    res.json(await service.deleteOrder(investmentId, orderId));
   });
 
-  // DELETE /api/investments/:id/orders/:orderId — delete an existing order
-  router.delete('/investments/:id/orders/:orderId', async (req: Request, res: Response) => {
-    const investmentId = req.params['id'] as string;
-    const orderId = req.params['orderId'] as string;
+  return router;
+}
 
-    try {
-      const position = await service.deleteOrder(investmentId, orderId);
-      res.json(position);
-    } catch (err) {
-      if (err instanceof Error) {
-        if (err.message.includes('not found')) {
-          res.status(404).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('already archived')) {
-          res.status(409).json({ error: err.message });
-          return;
-        }
-        if (err.message.includes('Cannot delete this order')) {
-          res.status(422).json({ error: err.message });
-          return;
-        }
-      }
-      throw err;
-    }
+/**
+ * Top-level orders router mounted at `/api/orders` behind `requirePermission('INVESTMENTS')`.
+ */
+export function createOrdersRouter(): Router {
+  const router = Router();
+  const service = createOrderService(prisma);
+
+  router.get('/', async (_req: Request, res: Response) => {
+    res.json(await service.listAllOrders());
   });
 
   return router;

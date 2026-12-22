@@ -1,90 +1,43 @@
 import { Router, type Request, type Response } from 'express';
-import { createCommentService } from '../services/comment-service.js';
-import {
-  validateCreateCommentInput,
-  validateUpdateCommentInput,
-} from '../validators/comment-validator.js';
 import { prisma } from '../lib/prisma-client.js';
+import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
+import { createCommentService } from '../services/comment-service.js';
+import { createCommentSchema, updateCommentSchema } from '../validators/comment-validator.js';
 
 /**
- * Creates and returns the comments router.
- * Mounts nested comment routes under the investments resource.
- *
- * @example
- *   app.use('/api', createCommentRouter());
+ * Comments router mounted at `/api/investments` behind `requirePermission('INVESTMENTS')`.
  */
 export function createCommentRouter(): Router {
   const router = Router();
   const service = createCommentService(prisma);
 
-  // GET /api/investments/comment-dates — one batched summary for the portfolio table
-  router.get('/investments/comment-dates', async (_req: Request, res: Response) => {
-    const dates = await service.listLatestCommentDates();
-    res.json(dates);
+  router.get('/comment-dates', async (_req: Request, res: Response) => {
+    res.json(await service.listLatestCommentDates());
   });
 
-  // GET /api/investments/:id/comments — list all comments (newest first)
-  router.get('/investments/:id/comments', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-    const comments = await service.listComments(id);
-    res.json(comments);
+  router.get('/:id/comments', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    res.json(await service.listComments(id));
   });
 
-  // POST /api/investments/:id/comments — create a comment
-  router.post('/investments/:id/comments', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-    const validation = validateCreateCommentInput(req.body);
-    if (!validation.success) {
-      res.status(400).json({ error: 'Validation failed', details: validation.errors });
-      return;
-    }
-    try {
-      const comment = await service.createComment(id, validation.data);
-      res.status(201).json(comment);
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('not found')) {
-        res.status(404).json({ error: err.message });
-        return;
-      }
-      throw err;
-    }
+  router.post('/:id/comments', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const data = parseOrThrow(createCommentSchema, req.body);
+    res.status(201).json(await service.createComment(id, data));
   });
 
-  // PUT /api/investments/:id/comments/:commentId — update a comment
-  router.put('/investments/:id/comments/:commentId', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-    const commentId = req.params['commentId'] as string;
-    const validation = validateUpdateCommentInput(req.body);
-    if (!validation.success) {
-      res.status(400).json({ error: 'Validation failed', details: validation.errors });
-      return;
-    }
-    try {
-      const comment = await service.updateComment(id, commentId, validation.data);
-      res.json(comment);
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('not found')) {
-        res.status(404).json({ error: err.message });
-        return;
-      }
-      throw err;
-    }
+  router.put('/:id/comments/:commentId', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const commentId = parseUuidParam(req.params['commentId'], 'commentId');
+    const data = parseOrThrow(updateCommentSchema, req.body);
+    res.json(await service.updateComment(id, commentId, data));
   });
 
-  // DELETE /api/investments/:id/comments/:commentId — delete a comment
-  router.delete('/investments/:id/comments/:commentId', async (req: Request, res: Response) => {
-    const id = req.params['id'] as string;
-    const commentId = req.params['commentId'] as string;
-    try {
-      await service.deleteComment(id, commentId);
-      res.status(204).send();
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('not found')) {
-        res.status(404).json({ error: err.message });
-        return;
-      }
-      throw err;
-    }
+  router.delete('/:id/comments/:commentId', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const commentId = parseUuidParam(req.params['commentId'], 'commentId');
+    await service.deleteComment(id, commentId);
+    res.status(204).send();
   });
 
   return router;

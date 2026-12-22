@@ -3,12 +3,15 @@ import type {
   CorporateEventType,
 } from '../../generated/prisma/client.js';
 import type { CorporateEventSuggestedAction } from '../../types/corporate-event.js';
+import { formatBrasiliaTimestamp, formatDatePtBr } from '../../lib/date.js';
 import {
   chunkTelegramMessage,
+  deliverWithTelegramFallback,
+  sendResendEmail,
   sendTelegramMessage,
   type SendTelegramOptions,
-} from '../concursos/concurso-notification-service.js';
-import { deliverTargetPriceAlerts } from '../target-price-alert-delivery-service.js';
+} from '../../lib/notifications.js';
+import { escapeHtml } from '../../lib/text.js';
 
 export interface NotifiableCorporateEvent {
   id: string;
@@ -58,22 +61,6 @@ const EVENT_TYPE_LABELS_PT: Record<CorporateEventType, string> = {
   OTHER: 'Evento Corporativo',
 };
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function formatDatePtBr(date: Date | null): string | null {
-  if (!date) return null;
-  const iso = date.toISOString().slice(0, 10);
-  const [year, month, day] = iso.split('-');
-  return day && month && year ? `${day}/${month}/${year}` : iso;
-}
-
 function describeSuggestedAction(action: CorporateEventSuggestedAction | null): string | null {
   if (!action) return null;
   const parts: string[] = [];
@@ -117,11 +104,7 @@ export function shouldSendCorporateEventNotification(
 export function buildCorporateEventNotificationText(
   payload: CorporateEventNotificationPayload,
 ): string {
-  const checkedAt = (payload.checkedAt ?? new Date()).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
+  const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
   const domain = (payload.domain ?? process.env['DOMAIN'] ?? '').trim();
 
   const lines: string[] = [];
@@ -192,11 +175,7 @@ export function buildCorporateEventFallbackHtml(
   payload: CorporateEventNotificationPayload,
   telegramErrorMessage: string,
 ): string {
-  const checkedAt = (payload.checkedAt ?? new Date()).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
+  const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
   const domain = (payload.domain ?? process.env['DOMAIN'] ?? '').trim();
 
   const rows = payload.pendingEvents
@@ -258,39 +237,9 @@ export function buildCorporateEventFallbackHtml(
   </body></html>`;
 }
 
-async function sendResendEmail(subject: string, html: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  const recipient = process.env['BACKUP_NOTIFY_EMAIL'];
-  const sender = process.env['BACKUP_FROM_EMAIL'];
-  const apiKey = process.env['RESEND_API_KEY'];
-
-  if (!recipient || !sender || !apiKey) {
-    throw new Error('BACKUP_NOTIFY_EMAIL, BACKUP_FROM_EMAIL, and RESEND_API_KEY must be configured');
-  }
-
-  const response = await fetchImpl('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: `Finance Manager <${sender}>`,
-      to: [recipient],
-      subject,
-      html,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  if (!response.ok) {
-    const details = await response.text().catch(() => '');
-    throw new Error(`Resend email failed (HTTP ${String(response.status)}): ${details.slice(0, 300)}`);
-  }
-}
-
 /**
  * Delivers corporate event alerts to Telegram first, falling back to Resend HTML email
- * via `deliverTargetPriceAlerts` when allowEmailFallback is true.
+ * via `deliverWithTelegramFallback` when allowEmailFallback is true.
  */
 export async function deliverCorporateEventNotifications(
   payload: CorporateEventNotificationPayload,
@@ -319,10 +268,15 @@ export async function deliverCorporateEventNotifications(
 
   const emailSender =
     options.sendEmailImpl ??
-    ((subject: string, html: string) => sendResendEmail(subject, html, options.fetchImpl));
+    ((subject: string, html: string) =>
+      sendResendEmail({
+        subject,
+        html,
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      }).then(() => undefined));
 
   try {
-    const delivery = await deliverTargetPriceAlerts(
+    const delivery = await deliverWithTelegramFallback(
       () => sendTelegramMessage(message, options),
       async (telegramError) => {
         const tgErrText =
@@ -371,11 +325,7 @@ export function formatPendingCorporateEventsStdout(
   const lines: string[] = ['📋 Finance Manager — Eventos Corporativos Pendentes'];
 
   if (latestRun) {
-    const when = latestRun.startedAt.toLocaleString('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    const when = formatBrasiliaTimestamp(latestRun.startedAt);
     const statusIcon =
       latestRun.status === 'SUCCESS'
         ? '✅'

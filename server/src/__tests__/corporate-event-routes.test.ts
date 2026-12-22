@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
+import { errorHandler } from '../middleware/error-middleware.js';
 import { createCorporateEventRouter } from '../routes/corporate-event-routes.js';
 import { createInvestmentService } from '../services/investment-service.js';
 import { validateUpdateCorporateEventMonitoringInput } from '../validators/investment-validator.js';
@@ -38,8 +39,8 @@ function buildApp(
     req.permissions = (req.header('x-permissions')?.split(',') ?? ['INVESTMENTS']) as AppPermission[];
     next();
   });
-  app.use('/api/corporate-events', requirePermission('INVESTMENTS'));
-  app.use('/api', createCorporateEventRouter({ db: fakeDb as unknown as PrismaClient, executeCheck }));
+  app.use('/api/corporate-events', requirePermission('INVESTMENTS'), createCorporateEventRouter({ db: fakeDb as unknown as PrismaClient, executeCheck }));
+  app.use(errorHandler);
   return app;
 }
 
@@ -60,7 +61,7 @@ describe('corporate-event routes', () => {
   it('returns 400 on invalid approve payload (e.g. BONUS order without attributed unit cost)', async () => {
     const fakeDb = makeFakeDb();
     const res = await request(buildApp(fakeDb))
-      .post('/api/corporate-events/evt-1/approve')
+      .post('/api/corporate-events/00000000-0000-4000-8000-000000000001/approve')
       .send({
         applyOrder: true,
         orderType: 'BONUS',

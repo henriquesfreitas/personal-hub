@@ -21,7 +21,10 @@ import {
   enrichCandidatesWithDetailPages,
   prefilterAndDeduplicate,
 } from './concurso-prefilter.js';
-import type { DnsLookupFn } from '../promotion-url-service.js';
+import { ConflictError } from '../../lib/errors.js';
+import { getTodaySaoPauloIso, isoDateToUtcMidnightOrNull } from '../../lib/date.js';
+import type { DnsLookupFn } from '../../lib/http-safe.js';
+import { recoverStaleRuns, reserveSingleActiveRun } from '../../lib/sync-run.js';
 import {
   DEFAULT_GEMINI_PRIMARY_MODEL,
   verifyCandidatesWithGemini,
@@ -33,37 +36,19 @@ import {
   type NotifiableConcurso,
 } from './concurso-notification-service.js';
 
+export { getTodaySaoPauloIso };
+
 const STALE_RUNNING_RUN_MS = 15 * 60 * 1_000;
 const MISSED_FULL_RUNS_TO_CLOSE = 2;
 
-export class ConcursoSearchAlreadyRunningError extends Error {
+export class ConcursoSearchAlreadyRunningError extends ConflictError {
   readonly activeRunId: string;
 
   constructor(activeRunId: string) {
-    super('A concurso search run is already in progress');
+    super('A concurso search run is already in progress', { activeRunId });
     this.name = 'ConcursoSearchAlreadyRunningError';
     this.activeRunId = activeRunId;
   }
-}
-
-/** Returns YYYY-MM-DD in America/Sao_Paulo timezone. */
-export function getTodaySaoPauloIso(now: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
-  return `${year}-${month}-${day}`;
-}
-
-function isoDateToUtcDate(iso: string | null): Date | null {
-  if (!iso) return null;
-  const parsed = new Date(`${iso}T00:00:00.000Z`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 export interface RunConcursoSearchOptions {
@@ -106,18 +91,7 @@ export async function recoverStaleRunningRuns(
   db: PrismaClient,
   now: Date = new Date(),
 ): Promise<void> {
-  const cutoff = new Date(now.getTime() - STALE_RUNNING_RUN_MS);
-  await db.concursoSearchRun.updateMany({
-    where: {
-      status: 'RUNNING',
-      startedAt: { lt: cutoff },
-    },
-    data: {
-      status: 'FAILED',
-      finishedAt: now,
-      errorMessage: 'Run exceeded maximum execution window and was marked failed.',
-    },
-  });
+  await recoverStaleRuns(db.concursoSearchRun, STALE_RUNNING_RUN_MS, now);
 }
 
 /** Reserves a RUNNING ConcursoSearchRun row, throwing if another run is active. */
@@ -126,26 +100,22 @@ export async function reserveConcursoSearchRun(
   trigger: ConcursoRunTrigger,
   now: Date = new Date(),
 ): Promise<{ id: string; startedAt: Date }> {
-  await recoverStaleRunningRuns(db, now);
-  const active = await db.concursoSearchRun.findFirst({
-    where: { status: 'RUNNING' },
-    select: { id: true },
-  });
-  if (active) {
-    throw new ConcursoSearchAlreadyRunningError(active.id);
-  }
-
-  return db.concursoSearchRun.create({
-    data: {
-      trigger,
-      status: 'RUNNING',
-      startedAt: now,
-      aiProvider: 'gemini',
-      aiModel: process.env['GEMINI_MODEL'] ?? DEFAULT_GEMINI_PRIMARY_MODEL,
-      aiStatus: 'SKIPPED',
+  return reserveSingleActiveRun(
+    db.concursoSearchRun as unknown as Parameters<typeof reserveSingleActiveRun>[0],
+    {
+      staleMs: STALE_RUNNING_RUN_MS,
+      now,
+      data: {
+        trigger,
+        status: 'RUNNING',
+        startedAt: now,
+        aiProvider: 'gemini',
+        aiModel: process.env['GEMINI_MODEL'] ?? DEFAULT_GEMINI_PRIMARY_MODEL,
+        aiStatus: 'SKIPPED',
+      },
+      createAlreadyRunningError: (activeRunId) => new ConcursoSearchAlreadyRunningError(activeRunId),
     },
-    select: { id: true, startedAt: true },
-  });
+  );
 }
 
 async function scrapeAllConfiguredSources(
@@ -205,7 +175,7 @@ export async function runConcursoSearch(
       }
     }
 
-    const todayUtcStart = isoDateToUtcDate(todayIso) ?? new Date(`${todayIso}T00:00:00.000Z`);
+    const todayUtcStart = isoDateToUtcMidnightOrNull(todayIso) ?? new Date(`${todayIso}T00:00:00.000Z`);
 
     // Load existing persisted concursos to skip unnecessary re-verification of
     // already-verified OPEN entries while still re-checking UPCOMING & KEYWORD_ONLY ones.
@@ -331,8 +301,8 @@ export async function runConcursoSearch(
       const decision = aiResult.decisions.get(candidate.fingerprint);
       if (!decision || !decision.matches) continue;
 
-      const regStart = isoDateToUtcDate(decision.registrationStart);
-      const regEnd = isoDateToUtcDate(decision.registrationEnd);
+      const regStart = isoDateToUtcMidnightOrNull(decision.registrationStart);
+      const regEnd = isoDateToUtcMidnightOrNull(decision.registrationEnd);
 
       // Enforce date-based closure if registrationEnd is already strictly before today.
       const effectiveStatus =

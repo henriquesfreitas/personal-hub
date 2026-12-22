@@ -1,12 +1,13 @@
 import { Router, type Request, type Response } from 'express';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import { NotFoundError } from '../lib/errors.js';
 import { prisma as defaultPrisma } from '../lib/prisma-client.js';
+import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
 import {
   listConcursosQuerySchema,
   updateConcursoSchema,
 } from '../validators/concurso-validator.js';
 import {
-  ConcursoSearchAlreadyRunningError,
   recoverStaleRunningRuns,
   reserveConcursoSearchRun,
   runConcursoSearch,
@@ -18,20 +19,20 @@ export interface ConcursoRouterDeps {
   executeSearch?: (db: PrismaClient, options: RunConcursoSearchOptions) => Promise<unknown>;
 }
 
+/**
+ * Concursos router mounted at `/api/concursos` behind `requirePermission('CONCURSOS')`.
+ */
 export function createConcursoRouter(deps: ConcursoRouterDeps = {}): Router {
   const db = deps.db ?? defaultPrisma;
   const executeSearch = deps.executeSearch ?? runConcursoSearch;
   const router = Router();
 
-  /** GET /api/concursos — lists persisted concursos with summary counts and active run info. */
-  router.get('/concursos', async (req: Request, res: Response) => {
-    const parsedQuery = listConcursosQuerySchema.safeParse(req.query);
-    if (!parsedQuery.success) {
-      res.status(400).json({ error: 'Invalid query parameters', details: parsedQuery.error.issues });
-      return;
-    }
-
-    const { status, locationScope, includeDismissed, favoritesOnly, search } = parsedQuery.data;
+  router.get('/', async (req: Request, res: Response) => {
+    const { status, locationScope, includeDismissed, favoritesOnly, search } = parseOrThrow(
+      listConcursosQuerySchema,
+      req.query,
+      'Invalid query parameters',
+    );
 
     await recoverStaleRunningRuns(db);
 
@@ -105,51 +106,7 @@ export function createConcursoRouter(deps: ConcursoRouterDeps = {}): Router {
     res.json({ items, counts, activeRun });
   });
 
-  /** PATCH /api/concursos/:id — updates user curation fields or manual status override. */
-  router.patch('/concursos/:id', async (req: Request, res: Response) => {
-    const parsedBody = updateConcursoSchema.safeParse(req.body);
-    if (!parsedBody.success) {
-      res.status(400).json({ error: 'Validation failed', details: parsedBody.error.issues });
-      return;
-    }
-
-    const id = req.params['id'] as string;
-    const existing = await db.concurso.findUnique({
-      where: { id },
-      select: { id: true, status: true, closedAt: true },
-    });
-
-    if (!existing) {
-      res.status(404).json({ error: 'Concurso not found' });
-      return;
-    }
-
-    const data: Prisma.ConcursoUpdateInput = {};
-    if (parsedBody.data.isFavorite !== undefined) data.isFavorite = parsedBody.data.isFavorite;
-    if (parsedBody.data.isDismissed !== undefined) data.isDismissed = parsedBody.data.isDismissed;
-    if (parsedBody.data.notes !== undefined) {
-      data.notes = parsedBody.data.notes && parsedBody.data.notes.length > 0 ? parsedBody.data.notes : null;
-    }
-    if (parsedBody.data.status !== undefined) {
-      data.status = parsedBody.data.status;
-      if (parsedBody.data.status === 'CLOSED') {
-        data.closedAt = existing.closedAt ?? new Date();
-      } else {
-        data.closedAt = null;
-        data.missedFullRunsCount = 0;
-      }
-    }
-
-    const updated = await db.concurso.update({
-      where: { id },
-      data,
-    });
-
-    res.json(updated);
-  });
-
-  /** GET /api/concursos/runs — returns recent search runs with per-site source logs. */
-  router.get('/concursos/runs', async (_req: Request, res: Response) => {
+  router.get('/runs', async (_req: Request, res: Response) => {
     await recoverStaleRunningRuns(db);
 
     const runs = await db.concursoSearchRun.findMany({
@@ -165,40 +122,61 @@ export function createConcursoRouter(deps: ConcursoRouterDeps = {}): Router {
     res.json({ runs });
   });
 
-  /** POST /api/concursos/runs — triggers an asynchronous manual search run (202 Accepted). */
-  router.post('/concursos/runs', async (_req: Request, res: Response) => {
-    try {
-      const reserved = await reserveConcursoSearchRun(db, 'MANUAL_UI');
+  router.post('/runs', async (_req: Request, res: Response) => {
+    const reserved = await reserveConcursoSearchRun(db, 'MANUAL_UI');
 
-      // Fire and forget so the HTTP request never hits Nginx's 60s proxy timeout.
-      void executeSearch(db, {
+    // Fire and forget so the HTTP request never hits Nginx's 60s proxy timeout.
+    void executeSearch(db, {
+      trigger: 'MANUAL_UI',
+      existingRunId: reserved.id,
+      notifyTelegram: false,
+      allowEmailFallback: false,
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[concursos] Manual search run ${reserved.id} failed: ${message}`);
+    });
+
+    res.status(202).json({
+      run: {
+        id: reserved.id,
+        status: 'RUNNING',
         trigger: 'MANUAL_UI',
-        existingRunId: reserved.id,
-        notifyTelegram: false,
-        allowEmailFallback: false,
-      }).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`[concursos] Manual search run ${reserved.id} failed: ${message}`);
-      });
+        startedAt: reserved.startedAt,
+      },
+    });
+  });
 
-      res.status(202).json({
-        run: {
-          id: reserved.id,
-          status: 'RUNNING',
-          trigger: 'MANUAL_UI',
-          startedAt: reserved.startedAt,
-        },
-      });
-    } catch (error: unknown) {
-      if (error instanceof ConcursoSearchAlreadyRunningError) {
-        res.status(409).json({
-          error: error.message,
-          activeRunId: error.activeRunId,
-        });
-        return;
-      }
-      throw error;
+  router.patch('/:id', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const body = parseOrThrow(updateConcursoSchema, req.body);
+
+    const existing = await db.concurso.findUnique({
+      where: { id },
+      select: { id: true, status: true, closedAt: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundError('Concurso not found');
     }
+
+    const data: Prisma.ConcursoUpdateInput = {};
+    if (body.isFavorite !== undefined) data.isFavorite = body.isFavorite;
+    if (body.isDismissed !== undefined) data.isDismissed = body.isDismissed;
+    if (body.notes !== undefined) {
+      data.notes = body.notes && body.notes.length > 0 ? body.notes : null;
+    }
+    if (body.status !== undefined) {
+      data.status = body.status;
+      if (body.status === 'CLOSED') {
+        data.closedAt = existing.closedAt ?? new Date();
+      } else {
+        data.closedAt = null;
+        data.missedFullRunsCount = 0;
+      }
+    }
+
+    const updated = await db.concurso.update({ where: { id }, data });
+    res.json(updated);
   });
 
   return router;

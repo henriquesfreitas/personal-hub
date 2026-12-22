@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flattenZodErrors, isoDateSchema } from '../lib/validation.js';
 import { stockTickerSchema } from './investment-validator.js';
 import type {
   ApproveCorporateEventInput,
@@ -23,13 +24,7 @@ export const CORPORATE_EVENT_TYPES = [
 
 export const CORPORATE_EVENT_STATUSES = ['PENDING', 'APPROVED', 'DISMISSED'] as const;
 
-const isoDateString = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be in YYYY-MM-DD format')
-  .refine((value) => {
-    const parsed = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-  }, 'date must be a valid calendar date');
+const isoDateString = isoDateSchema;
 
 export const corporateEventSuggestedActionSchema = z.object({
   applyOrder: z.boolean().default(false),
@@ -159,12 +154,7 @@ export function validateApproveCorporateEventInput(raw: unknown):
     };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 export const listCorporateEventsQuerySchema = z.object({
@@ -186,10 +176,5 @@ export function validateListCorporateEventsQuery(raw: unknown):
   if (parsed.success) {
     return { success: true, data: parsed.data };
   }
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }

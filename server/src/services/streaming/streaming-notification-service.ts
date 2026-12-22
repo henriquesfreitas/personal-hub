@@ -4,11 +4,12 @@ import type {
   StreamingSourceStatus,
   StreamingSyncStatus,
 } from '../../generated/prisma/client.js';
+import { formatBrasiliaTimestamp } from '../../lib/date.js';
 import {
+  sendJobErrorEmail,
   sendTelegramMessage,
   type SendTelegramOptions,
-} from '../concursos/concurso-notification-service.js';
-import { sendJobErrorEmail } from '../../jobs/job-error-email.js';
+} from '../../lib/notifications.js';
 
 export interface NotifiableWatchlistTitle {
   id: string;
@@ -69,11 +70,7 @@ function formatTitleBlock(item: NotifiableWatchlistTitle): string[] {
 }
 
 export function buildStreamingNotificationText(payload: StreamingNotificationPayload): string {
-  const checkedAt = (payload.checkedAt ?? new Date()).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
+  const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
 
   const lines: string[] = [];
 
@@ -161,11 +158,7 @@ export function formatStreamingStatusStdout(summary: StreamingStdoutSummary): st
   const lines: string[] = ['🎬 Finance Manager — Streaming Catalog (HBO Max & Globoplay IMDb ≥ 7.0)'];
 
   if (summary.latestRun) {
-    const when = summary.latestRun.startedAt.toLocaleString('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    const when = formatBrasiliaTimestamp(summary.latestRun.startedAt);
     lines.push(
       `Último sync: ${when} — ${summary.latestRun.status} (${String(summary.latestRun.sourcesSucceededCount)}/${String(summary.latestRun.sourcesCheckedCount)} fontes OK)`,
     );

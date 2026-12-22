@@ -1,217 +1,85 @@
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod';
+import { ForbiddenError, UnauthorizedError } from '../lib/errors.js';
 import { prisma } from '../lib/prisma-client.js';
+import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
+import { createBudgetService } from '../services/budget-service.js';
+import { budgetItemSchema, createBudgetSchema } from '../validators/budget-validator.js';
 
-const createBudgetSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-});
-
-const budgetItemSchema = z.object({
-  value: z.number().finite()
-    .refine((value) => Math.abs(value) < 1e16, 'Value is outside the supported range')
-    .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7, 'Value may have at most two decimal places'),
-  itemDate: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/).refine((value) => {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-  }),
-  description: z.string().trim().max(500).nullable().optional(),
-  additionalInfo: z.string().trim().max(2000).nullable().optional(),
-  isPaid: z.boolean().optional().default(false),
-});
-
-function adminIdFromRequest(req: Request, res: Response): string | null {
+function requireAdminId(req: Request): string {
   if (!req.adminId) {
-    res.status(401).json({ error: 'Authentication required' });
-    return null;
+    throw new UnauthorizedError('Authentication required');
   }
   return req.adminId;
-}
-
-function validationError(res: Response, error: z.ZodError): void {
-  res.status(400).json({ error: 'Validation failed', details: error.issues });
 }
 
 function hasAdminPermission(req: Request): boolean {
   return req.permissions?.includes('ADMIN') ?? false;
 }
 
+/**
+ * Budgets router mounted at `/api/budgets` behind `requirePermission('BUDGET')`.
+ */
 export function createBudgetRouter(): Router {
   const router = Router();
+  const service = createBudgetService(prisma);
 
-  router.get('/budgets/users', async (req: Request, res: Response) => {
+  router.get('/users', async (req: Request, res: Response) => {
     if (!hasAdminPermission(req)) {
-      res.status(403).json({ error: 'Permission denied' });
-      return;
+      throw new ForbiddenError('Permission denied');
     }
-    const users = await prisma.adminUser.findMany({
-      where: { budgets: { some: {} } },
-      select: {
-        id: true,
-        username: true,
-        budgets: {
-          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-          select: { id: true, name: true, createdAt: true },
-        },
-      },
-      orderBy: { username: 'asc' },
-    });
-    res.json(users);
+    res.json(await service.listUsersWithBudgets());
   });
 
-  router.get('/budgets', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const budgets = await prisma.budget.findMany({
-      where: { ownerId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-    });
-    res.json(budgets);
+  router.get('/', async (req: Request, res: Response) => {
+    res.json(await service.listBudgets(requireAdminId(req)));
   });
 
-  router.post('/budgets', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const result = createBudgetSchema.safeParse(req.body);
-    if (!result.success) {
-      validationError(res, result.error);
-      return;
-    }
-    const budget = await prisma.budget.create({ data: { ...result.data, ownerId } });
-    res.status(201).json(budget);
+  router.post('/', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const data = parseOrThrow(createBudgetSchema, req.body);
+    res.status(201).json(await service.createBudget(ownerId, data));
   });
 
-  router.put('/budgets/:budgetId', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const result = createBudgetSchema.safeParse(req.body);
-    if (!result.success) {
-      validationError(res, result.error);
-      return;
-    }
-    const budgetId = req.params['budgetId'] as string;
-    const existing = await prisma.budget.findFirst({
-      where: { id: budgetId, ...(hasAdminPermission(req) ? {} : { ownerId }) },
-      select: { id: true },
-    });
-    if (!existing) {
-      res.status(404).json({ error: 'Budget not found' });
-      return;
-    }
-    const budget = await prisma.budget.update({ where: { id: budgetId }, data: result.data });
-    res.json(budget);
+  router.put('/:budgetId', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    const data = parseOrThrow(createBudgetSchema, req.body);
+    res.json(await service.updateBudget(budgetId, ownerId, hasAdminPermission(req), data));
   });
 
-  router.delete('/budgets/:budgetId', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const budgetId = req.params['budgetId'] as string;
-    const where = { id: budgetId, ...(hasAdminPermission(req) ? {} : { ownerId }) };
-    const existing = await prisma.budget.findFirst({
-      where,
-      select: { id: true, _count: { select: { items: true } } },
-    });
-    if (!existing) {
-      res.status(404).json({ error: 'Budget not found' });
-      return;
-    }
-    if (existing._count.items > 0) {
-      res.status(409).json({ error: 'Budget must be empty before it can be deleted' });
-      return;
-    }
-    const deleted = await prisma.budget.deleteMany({ where: { ...where, items: { none: {} } } });
-    if (deleted.count === 0) {
-      res.status(409).json({ error: 'Budget must be empty before it can be deleted' });
-      return;
-    }
+  router.delete('/:budgetId', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    await service.deleteBudget(budgetId, ownerId, hasAdminPermission(req));
     res.status(204).end();
   });
 
-  router.get('/budgets/:budgetId', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const budget = await prisma.budget.findFirst({
-      where: { id: req.params['budgetId'] as string, ...(hasAdminPermission(req) ? {} : { ownerId }) },
-      include: { items: { orderBy: [{ itemDate: 'desc' }, { createdAt: 'desc' }] } },
-    });
-    if (!budget) {
-      res.status(404).json({ error: 'Budget not found' });
-      return;
-    }
-    res.json(budget);
+  router.get('/:budgetId', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    res.json(await service.getBudget(budgetId, ownerId, hasAdminPermission(req)));
   });
 
-  router.post('/budgets/:budgetId/items', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const result = budgetItemSchema.safeParse(req.body);
-    if (!result.success) {
-      validationError(res, result.error);
-      return;
-    }
-    const budgetId = req.params['budgetId'] as string;
-    const budget = await prisma.budget.findFirst({ where: { id: budgetId, ...(hasAdminPermission(req) ? {} : { ownerId }) }, select: { id: true } });
-    if (!budget) {
-      res.status(404).json({ error: 'Budget not found' });
-      return;
-    }
-    const item = await prisma.budgetItem.create({
-      data: {
-        budgetId,
-        value: result.data.value,
-        itemDate: new Date(`${result.data.itemDate}T00:00:00.000Z`),
-        description: result.data.description || null,
-        additionalInfo: result.data.additionalInfo || null,
-        isPaid: result.data.isPaid,
-      },
-    });
-    res.status(201).json(item);
+  router.post('/:budgetId/items', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    const data = parseOrThrow(budgetItemSchema, req.body);
+    res.status(201).json(await service.createItem(budgetId, ownerId, hasAdminPermission(req), data));
   });
 
-  router.put('/budgets/:budgetId/items/:itemId', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const result = budgetItemSchema.safeParse(req.body);
-    if (!result.success) {
-      validationError(res, result.error);
-      return;
-    }
-    const budgetId = req.params['budgetId'] as string;
-    const itemId = req.params['itemId'] as string;
-    const existing = await prisma.budgetItem.findFirst({
-      where: { id: itemId, budgetId, ...(hasAdminPermission(req) ? {} : { budget: { ownerId } }) },
-      select: { id: true },
-    });
-    if (!existing) {
-      res.status(404).json({ error: 'Budget item not found' });
-      return;
-    }
-    const item = await prisma.budgetItem.update({
-      where: { id: itemId },
-      data: {
-        value: result.data.value,
-        itemDate: new Date(`${result.data.itemDate}T00:00:00.000Z`),
-        description: result.data.description || null,
-        additionalInfo: result.data.additionalInfo || null,
-        isPaid: result.data.isPaid,
-      },
-    });
-    res.json(item);
+  router.put('/:budgetId/items/:itemId', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    const itemId = parseUuidParam(req.params['itemId'], 'itemId');
+    const data = parseOrThrow(budgetItemSchema, req.body);
+    res.json(await service.updateItem(budgetId, itemId, ownerId, hasAdminPermission(req), data));
   });
 
-  router.delete('/budgets/:budgetId/items/:itemId', async (req: Request, res: Response) => {
-    const ownerId = adminIdFromRequest(req, res);
-    if (!ownerId) return;
-    const budgetId = req.params['budgetId'] as string;
-    const itemId = req.params['itemId'] as string;
-    const existing = await prisma.budgetItem.findFirst({
-      where: { id: itemId, budgetId, ...(hasAdminPermission(req) ? {} : { budget: { ownerId } }) },
-      select: { id: true },
-    });
-    if (!existing) {
-      res.status(404).json({ error: 'Budget item not found' });
-      return;
-    }
-    await prisma.budgetItem.delete({ where: { id: itemId } });
+  router.delete('/:budgetId/items/:itemId', async (req: Request, res: Response) => {
+    const ownerId = requireAdminId(req);
+    const budgetId = parseUuidParam(req.params['budgetId'], 'budgetId');
+    const itemId = parseUuidParam(req.params['itemId'], 'itemId');
+    await service.deleteItem(budgetId, itemId, ownerId, hasAdminPermission(req));
     res.status(204).end();
   });
 

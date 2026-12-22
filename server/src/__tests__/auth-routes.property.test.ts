@@ -14,6 +14,7 @@ function makeFakeAuthService(token = VALID_TOKEN): AuthService {
     authenticate: vi.fn().mockResolvedValue({ token, adminId: 'admin-1' }),
     validateSession: vi.fn().mockResolvedValue(null),
     invalidateSession: vi.fn().mockResolvedValue(undefined),
+    pruneExpiredSessions: vi.fn().mockResolvedValue(0),
     isRateLimited: vi.fn().mockReturnValue(false),
     recordFailedAttempt: vi.fn(),
     clearFailedAttempts: vi.fn(),

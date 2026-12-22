@@ -69,7 +69,7 @@ function makeFakePrisma(overrides: {
   orderUpdate?: ReturnType<typeof vi.fn>;
   investmentUpdate?: ReturnType<typeof vi.fn>;
 } = {}) {
-  return {
+  const client = {
     investment: {
       findUnique: overrides.investmentFindUnique ?? vi.fn().mockResolvedValue(null),
       update: overrides.investmentUpdate ?? vi.fn().mockResolvedValue({}),
@@ -80,6 +80,10 @@ function makeFakePrisma(overrides: {
       create: overrides.orderCreate ?? vi.fn().mockResolvedValue({}),
       update: overrides.orderUpdate ?? vi.fn().mockResolvedValue({}),
     },
+  };
+  return {
+    ...client,
+    $transaction: vi.fn(async (fn: (tx: typeof client) => Promise<unknown>) => fn(client)),
   } as unknown as PrismaClient;
 }
 
@@ -380,20 +384,6 @@ describe('createOrder', () => {
     expect(createCall.data.averagePriceAtSell).toBeNull();
   });
 
-  it('rejects invalid input (e.g. negative quantity)', async () => {
-    const db = makeFakePrisma();
-    const svc = createOrderService(db);
-
-    await expect(
-      svc.createOrder('inv-1', {
-        type: 'BUY',
-        quantity: -5,
-        price: 10,
-        orderDate: '2025-01-01',
-      }),
-    ).rejects.toThrow();
-  });
-
   it('persists code and maturityDate and preserves exact remaining principal on partial CDB redemption', async () => {
     const investment = makeInvestmentRow({ ticker: 'CDB-BANCO-INTER-DI' });
     const buy1 = makeOrderRow({ id: 'o1', type: 'BUY', quantity: 2000, price: 1, code: 'CDB52675207' });
@@ -553,23 +543,19 @@ describe('updateOrder', () => {
     ).rejects.toThrow('archived');
   });
 
-  it('rolls back and throws when edit would result in negative position', async () => {
+  it('validates in-memory inside $transaction and throws without writing when edit would result in negative position', async () => {
     const investment = makeInvestmentRow();
     const originalOrder = {
-      ...makeOrderRow({ type: 'BUY', quantity: 100, price: 10 }),
+      ...makeOrderRow({ id: 'order-1', type: 'BUY', quantity: 100, price: 10 }),
       investmentId: 'inv-1',
     };
-    // After update, the order becomes a SELL of 200, but there's nothing to sell
-    const afterUpdateOrders = [
-      makeOrderRow({ id: 'order-1', type: 'SELL', quantity: 200, price: 15 }),
-    ];
 
     const orderUpdate = vi.fn().mockResolvedValue({});
     const db = makeFakePrisma({
       investmentFindUnique: vi.fn().mockResolvedValue(investment),
       orderFindUnique: vi.fn().mockResolvedValue(originalOrder),
       orderUpdate,
-      orderFindMany: vi.fn().mockResolvedValue(afterUpdateOrders),
+      orderFindMany: vi.fn().mockResolvedValue([originalOrder]),
     });
 
     const svc = createOrderService(db);
@@ -577,8 +563,9 @@ describe('updateOrder', () => {
       svc.updateOrder('inv-1', 'order-1', { type: 'SELL', quantity: 200 }),
     ).rejects.toThrow('negative position');
 
-    // Should have been called twice: once for the update, once for the rollback
-    expect(orderUpdate).toHaveBeenCalledTimes(2);
+    // No compensating rollback needed — validation fails before any DB update runs.
+    expect(db.$transaction).toHaveBeenCalledOnce();
+    expect(orderUpdate).not.toHaveBeenCalled();
   });
 
   it('updates and clears code and maturityDate', async () => {

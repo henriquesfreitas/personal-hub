@@ -162,7 +162,7 @@ describe('CVM IPE source', () => {
 
     // Encode as Latin-1/Windows-1252 bytes
     const zipBuffer = buildTestZip('ipe_cia_aberta_2026.csv', Buffer.from(csvLines, 'latin1'));
-    expect(extractCsvFromZipBuffer(zipBuffer)).toContain('Incorporação');
+    expect(await extractCsvFromZipBuffer(zipBuffer)).toContain('Incorporação');
 
     const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response(new Uint8Array(zipBuffer), { status: 200 }),

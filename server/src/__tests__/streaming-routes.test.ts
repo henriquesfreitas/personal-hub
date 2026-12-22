@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { errorHandler } from '../middleware/error-middleware.js';
 import { createStreamingRouter } from '../routes/streaming-routes.js';
 import { ImdbCsvValidationError } from '../services/streaming/imdb-watchlist-service.js';
 import { StreamingSyncAlreadyRunningError } from '../services/streaming/streaming-sync-service.js';
 
+const TITLE_ID = '00000000-0000-4000-8000-000000000001';
+const MISSING_TITLE_ID = '00000000-0000-4000-8000-000000000099';
+
 function createMockDb() {
   const sampleRow = {
-    id: 'title-1',
+    id: TITLE_ID,
     imdbId: 'tt0903747',
     justwatchId: 'ts1',
     title: 'Breaking Bad',
@@ -56,7 +60,7 @@ function createMockDb() {
       findMany: vi.fn(async () => [sampleRow]),
       count: vi.fn(async () => 1),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        where.id === 'title-1' ? sampleRow : null,
+        where.id === TITLE_ID ? sampleRow : null,
       ),
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         ...sampleRow,
@@ -95,7 +99,8 @@ describe('streaming-routes', () => {
     const { db } = createMockDb();
     const app = express();
     app.use(express.json());
-    app.use('/api', createStreamingRouter({ db }));
+    app.use('/api/streaming', createStreamingRouter({ db }));
+    app.use(errorHandler);
 
     const res = await request(app).get(
       '/api/streaming/titles?view=CATALOG&platform=HBO_MAX&minVotes=1000&viewed=UNVIEWED&page=1&pageSize=24',
@@ -116,10 +121,11 @@ describe('streaming-routes', () => {
     const { db, mocks } = createMockDb();
     const app = express();
     app.use(express.json());
-    app.use('/api', createStreamingRouter({ db }));
+    app.use('/api/streaming', createStreamingRouter({ db }));
+    app.use(errorHandler);
 
     const res = await request(app)
-      .patch('/api/streaming/titles/title-1')
+      .patch(`/api/streaming/titles/${TITLE_ID}`)
       .send({ isViewed: true, notes: 'Must rewatch' });
 
     expect(res.status).toBe(200);
@@ -129,7 +135,7 @@ describe('streaming-routes', () => {
     expect(mocks.streamingTitle.update).toHaveBeenCalledOnce();
 
     const notFound = await request(app)
-      .patch('/api/streaming/titles/missing')
+      .patch(`/api/streaming/titles/${MISSING_TITLE_ID}`)
       .send({ isViewed: true });
     expect(notFound.status).toBe(404);
   });
@@ -138,7 +144,8 @@ describe('streaming-routes', () => {
     const { db } = createMockDb();
     const app = express();
     app.use(express.json());
-    app.use('/api', createStreamingRouter({ db }));
+    app.use('/api/streaming', createStreamingRouter({ db }));
+    app.use(errorHandler);
 
     const bad = await request(app)
       .put('/api/streaming/config')
@@ -160,7 +167,8 @@ describe('streaming-routes', () => {
     const executeSync = vi.fn(async () => ({}));
     const app = express();
     app.use(express.json());
-    app.use('/api', createStreamingRouter({ db, executeSync }));
+    app.use('/api/streaming', createStreamingRouter({ db, executeSync }));
+    app.use(errorHandler);
 
     const started = await request(app).post('/api/streaming/sync').send({ scope: 'ALL' });
     expect(started.status).toBe(202);
@@ -190,7 +198,8 @@ describe('streaming-routes', () => {
 
     const app = express();
     app.use(express.json({ limit: '6mb' }));
-    app.use('/api', createStreamingRouter({ db, importCsv }));
+    app.use('/api/streaming', createStreamingRouter({ db, importCsv }));
+    app.use(errorHandler);
 
     const ok = await request(app)
       .post('/api/streaming/watchlist/import-csv')

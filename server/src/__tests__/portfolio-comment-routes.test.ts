@@ -16,6 +16,7 @@ vi.mock('../lib/prisma-client.js', () => ({ prisma: fakePrisma }));
 
 const { createPortfolioCommentRouter } = await import('../routes/portfolio-comment-routes.js');
 const { requirePermission } = await import('../middleware/permission-middleware.js');
+const { errorHandler } = await import('../middleware/error-middleware.js');
 
 function buildApp(): express.Express {
   const app = express();
@@ -24,13 +25,14 @@ function buildApp(): express.Express {
     req.permissions = (req.header('x-permissions')?.split(',') ?? ['INVESTMENTS']) as AppPermission[];
     next();
   });
-  app.use('/api/investments', requirePermission('INVESTMENTS'));
-  app.use('/api', createPortfolioCommentRouter());
+  app.use('/api/investments/plan-comments', requirePermission('INVESTMENTS'), createPortfolioCommentRouter());
+  app.use(errorHandler);
   return app;
 }
 
+const NOTE_ID = '00000000-0000-4000-8000-000000000001';
 const now = new Date('2026-10-25T10:00:00.000Z');
-const row = { id: 'note-1', content: 'Plan note', createdAt: now, updatedAt: now };
+const row = { id: NOTE_ID, content: 'Plan note', createdAt: now, updatedAt: now };
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.restoreAllMocks());
@@ -57,8 +59,8 @@ describe('portfolio plan comment routes', () => {
     const app = buildApp();
 
     const created = await request(app).post('/api/investments/plan-comments').send({ content: 'Plan note' });
-    const updated = await request(app).put('/api/investments/plan-comments/note-1').send({ content: 'Updated plan' });
-    const deleted = await request(app).delete('/api/investments/plan-comments/note-1');
+    const updated = await request(app).put(`/api/investments/plan-comments/${NOTE_ID}`).send({ content: 'Updated plan' });
+    const deleted = await request(app).delete(`/api/investments/plan-comments/${NOTE_ID}`);
 
     expect(created.status).toBe(201);
     expect(updated.status).toBe(200);

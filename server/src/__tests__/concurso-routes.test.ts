@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
+import { errorHandler } from '../middleware/error-middleware.js';
 import { createConcursoRouter } from '../routes/concurso-routes.js';
 import { requirePermission } from '../middleware/permission-middleware.js';
 
@@ -29,8 +30,8 @@ function buildApp(fakeDb: ReturnType<typeof makeFakeDb>, executeSearch = vi.fn()
     req.permissions = (req.header('x-permissions')?.split(',') ?? ['CONCURSOS']) as AppPermission[];
     next();
   });
-  app.use('/api/concursos', requirePermission('CONCURSOS'));
-  app.use('/api', createConcursoRouter({ db: fakeDb as unknown as PrismaClient, executeSearch }));
+  app.use('/api/concursos', requirePermission('CONCURSOS'), createConcursoRouter({ db: fakeDb as unknown as PrismaClient, executeSearch }));
+  app.use(errorHandler);
   return app;
 }
 
@@ -104,23 +105,24 @@ describe('concurso routes', () => {
   });
 
   it('updates favorite, notes, and manual status via PATCH /api/concursos/:id', async () => {
+    const concursoId = '00000000-0000-4000-8000-000000000001';
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findUnique.mockResolvedValueOnce({ id: 'c-1', status: 'OPEN', closedAt: null });
+    fakeDb.concurso.findUnique.mockResolvedValueOnce({ id: concursoId, status: 'OPEN', closedAt: null });
     fakeDb.concurso.update.mockResolvedValueOnce({
-      id: 'c-1',
+      id: concursoId,
       status: 'CLOSED',
       isFavorite: true,
       notes: 'Estudar redes',
     });
 
     const res = await request(buildApp(fakeDb))
-      .patch('/api/concursos/c-1')
+      .patch(`/api/concursos/${concursoId}`)
       .send({ isFavorite: true, notes: ' Estudar redes ', status: 'CLOSED' });
 
     expect(res.status).toBe(200);
     expect(fakeDb.concurso.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'c-1' },
+        where: { id: concursoId },
         data: expect.objectContaining({
           isFavorite: true,
           notes: 'Estudar redes',
@@ -133,7 +135,9 @@ describe('concurso routes', () => {
 
   it('rejects empty PATCH body with 400', async () => {
     const fakeDb = makeFakeDb();
-    const res = await request(buildApp(fakeDb)).patch('/api/concursos/c-1').send({});
+    const res = await request(buildApp(fakeDb))
+      .patch('/api/concursos/00000000-0000-4000-8000-000000000001')
+      .send({});
     expect(res.status).toBe(400);
   });
 

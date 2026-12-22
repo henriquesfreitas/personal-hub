@@ -239,11 +239,16 @@ describe('verifyCandidatesWithGemini', () => {
     expect(result.decisions.get('sc:org-1')?.matches).toBe(true);
   });
 
-  it('forces matches=false when Gemini flags isTemporary=true and instructs Gemini on temporário and national SC/home-office rules for OPEN and UPCOMING', async () => {
-    let capturedPrompt = '';
+  it('forces matches=false when Gemini flags isTemporary=true and instructs Gemini via systemInstruction on temporário and national SC/home-office rules for OPEN and UPCOMING', async () => {
+    let capturedSystemInstruction = '';
+    let capturedUserContent = '';
     const fetchImpl = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { contents: Array<{ parts: Array<{ text: string }> }> };
-      capturedPrompt = body.contents[0]!.parts[0]!.text;
+      const body = JSON.parse(String(init?.body)) as {
+        systemInstruction?: { parts: Array<{ text: string }> };
+        contents: Array<{ parts: Array<{ text: string }> }>;
+      };
+      capturedSystemInstruction = body.systemInstruction?.parts[0]?.text ?? '';
+      capturedUserContent = body.contents[0]!.parts[0]!.text;
       return geminiOkResponse([
         {
           ...decisionPayload('sc:org-1'),
@@ -259,10 +264,11 @@ describe('verifyCandidatesWithGemini', () => {
       fetchImpl,
     });
 
-    expect(capturedPrompt).toContain('Sem temporários');
-    expect(capturedPrompt).toContain('OPEN e UPCOMING');
-    expect(capturedPrompt).toContain('historicamente oferecer');
-    expect(capturedPrompt).toContain('home office');
+    expect(capturedSystemInstruction).toContain('Sem temporários');
+    expect(capturedSystemInstruction).toContain('OPEN e UPCOMING');
+    expect(capturedSystemInstruction).toContain('historicamente oferecer');
+    expect(capturedSystemInstruction).toContain('home office');
+    expect(capturedUserContent).not.toContain('Sem temporários');
     expect(result.decisions.get('sc:org-1')?.matches).toBe(false);
   });
 

@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
+import { errorHandler } from '../middleware/error-middleware.js';
 import { requirePermission } from '../middleware/permission-middleware.js';
 import { createPromotionRouter } from '../routes/promotion-routes.js';
-import type { PromotionCouponService } from '../services/promotion-coupon-service.js';
-import { createPromotionService } from '../services/promotion-service.js';
+import type { PromotionCouponService } from '../services/promotions/promotion-coupon-service.js';
+import { createPromotionService } from '../services/promotions/promotion-service.js';
 
 function makeWatchRow(overrides: Record<string, unknown> = {}) {
   const now = new Date('2026-12-13T12:00:00.000Z');
@@ -70,13 +71,13 @@ function buildApp(
     req.permissions = (req.header('x-permissions')?.split(',') ?? ['PROMOTIONS']) as AppPermission[];
     next();
   });
-  app.use('/api/promotions', requirePermission('PROMOTIONS'));
   const service = createPromotionService({
     db: fakeDb as unknown as PrismaClient,
     fetchPrice,
     delayMs: 0,
   });
-  app.use('/api', createPromotionRouter(service, couponService));
+  app.use('/api/promotions', requirePermission('PROMOTIONS'), createPromotionRouter(service, couponService));
+  app.use(errorHandler);
   return app;
 }
 
@@ -135,31 +136,34 @@ describe('promotion routes', () => {
   });
 
   it('runs on-demand price check via POST /api/promotions/:id/check', async () => {
+    const watchId = '00000000-0000-4000-8000-000000000001';
     const fakeDb = makeFakeDb();
     const now = new Date('2026-12-13T12:00:00.000Z');
-    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(makeWatchRow({ currentPrice: null }));
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(makeWatchRow({ id: watchId, currentPrice: null }));
     fakeDb.promotionPriceCheck.create.mockResolvedValueOnce({
       id: 'chk-1',
-      watchId: 'watch-1',
+      watchId,
       price: { toNumber: () => 580 },
       status: 'OK',
       provider: 'direct',
       errorMessage: null,
       checkedAt: now,
     });
-    fakeDb.promotionWatch.update.mockResolvedValueOnce(makeWatchRow());
+    fakeDb.promotionWatch.update.mockResolvedValueOnce(makeWatchRow({ id: watchId }));
 
-    const res = await request(buildApp(fakeDb)).post('/api/promotions/watch-1/check');
+    const res = await request(buildApp(fakeDb)).post(`/api/promotions/${watchId}/check`);
     expect(res.status).toBe(200);
     expect(res.body.watch.currentPrice).toBe(580);
     expect(res.body.check.status).toBe('OK');
   });
 
   it('marks an item as bought via POST /api/promotions/:id/bought', async () => {
+    const watchId = '00000000-0000-4000-8000-000000000001';
     const fakeDb = makeFakeDb();
-    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(makeWatchRow());
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(makeWatchRow({ id: watchId }));
     fakeDb.promotionWatch.update.mockResolvedValueOnce(
       makeWatchRow({
+        id: watchId,
         status: 'BOUGHT',
         boughtPrice: { toNumber: () => 550 },
         boughtAt: new Date('2026-12-13T15:00:00.000Z'),
@@ -167,7 +171,7 @@ describe('promotion routes', () => {
     );
 
     const res = await request(buildApp(fakeDb))
-      .post('/api/promotions/watch-1/bought')
+      .post(`/api/promotions/${watchId}/bought`)
       .send({ boughtPrice: 550 });
 
     expect(res.status).toBe(200);
@@ -179,7 +183,7 @@ describe('promotion routes', () => {
     const fakeDb = makeFakeDb();
     fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(null);
 
-    const res = await request(buildApp(fakeDb)).delete('/api/promotions/missing-id');
+    const res = await request(buildApp(fakeDb)).delete('/api/promotions/00000000-0000-4000-8000-000000000099');
     expect(res.status).toBe(404);
   });
 

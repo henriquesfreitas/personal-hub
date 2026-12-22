@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchProductPrice, sanitizeErrorMessage } from '../services/promotion-price-fetcher.js';
+import { fetchProductPrice, sanitizeErrorMessage } from '../services/promotions/promotion-price-fetcher.js';
 
 const publicLookup = vi.fn().mockResolvedValue([{ address: '52.94.236.248', family: 4 }]);
 

@@ -1,5 +1,5 @@
 import { load } from 'cheerio';
-import type { PromotionCouponDiscountType, PromotionStore } from '../generated/prisma/client.js';
+import type { PromotionCouponDiscountType, PromotionStore } from '../../generated/prisma/client.js';
 import { parseBrlPrice } from './promotion-price-parsers.js';
 import type {
   OnPageCouponInfo,

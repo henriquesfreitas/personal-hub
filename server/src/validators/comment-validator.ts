@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flattenZodErrors } from '../lib/validation.js';
 import type { CreateCommentInput, UpdateCommentInput } from '../types/comment.js';
 
 const contentSchema = z
@@ -26,21 +27,12 @@ export const updateCommentSchema = z.object({
   content: contentSchema,
 });
 
-function flattenErrors(error: z.ZodError): Record<string, string[]> {
-  const errors: Record<string, string[]> = {};
-  for (const issue of error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return errors;
-}
-
 export function validateCreateCommentInput(raw: unknown):
   | { success: true; data: CreateCommentInput }
   | { success: false; errors: Record<string, string[]> } {
   const parsed = createCommentSchema.safeParse(raw);
   if (parsed.success) return { success: true, data: parsed.data };
-  return { success: false, errors: flattenErrors(parsed.error) };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 export function validateUpdateCommentInput(raw: unknown):
@@ -48,5 +40,5 @@ export function validateUpdateCommentInput(raw: unknown):
   | { success: false; errors: Record<string, string[]> } {
   const parsed = updateCommentSchema.safeParse(raw);
   if (parsed.success) return { success: true, data: parsed.data };
-  return { success: false, errors: flattenErrors(parsed.error) };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }

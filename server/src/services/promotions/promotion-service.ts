@@ -6,7 +6,9 @@ import type {
   PromotionStatus,
   PromotionStore,
   PromotionWatch,
-} from '../generated/prisma/client.js';
+} from '../../generated/prisma/client.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js';
+import { toIsoOrNull, toNumberOrNull } from '../../lib/text.js';
 import {
   evaluatePromotionAlert,
   type PromotionAlertEvaluation,
@@ -27,7 +29,7 @@ import type {
   CreatePromotionInput,
   MarkBoughtInput,
   UpdatePromotionInput,
-} from '../validators/promotion-validators.js';
+} from '../../validators/promotion-validators.js';
 
 export interface PromotionPriceCheckDto {
   id: string;
@@ -72,46 +74,25 @@ export interface PromotionCheckResult {
   alertEvaluation: PromotionAlertEvaluation;
 }
 
-export class PromotionNotFoundError extends Error {
+export class PromotionNotFoundError extends NotFoundError {
   constructor(message = 'Promotion watch not found') {
     super(message);
     this.name = 'PromotionNotFoundError';
   }
 }
 
-export class PromotionInvalidStateError extends Error {
+export class PromotionInvalidStateError extends BadRequestError {
   constructor(message: string) {
     super(message);
     this.name = 'PromotionInvalidStateError';
   }
 }
 
-export class PromotionCheckInProgressError extends Error {
+export class PromotionCheckInProgressError extends ConflictError {
   constructor(message = 'A batch price check is already in progress') {
     super(message);
     this.name = 'PromotionCheckInProgressError';
   }
-}
-
-interface DecimalLike {
-  toNumber(): number;
-}
-
-function toNumberOrNull(value: DecimalLike | number | string | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  if (typeof value === 'object' && typeof value.toNumber === 'function') {
-    return value.toNumber();
-  }
-  return null;
-}
-
-function toIsoOrNull(value: Date | null | undefined): string | null {
-  return value ? value.toISOString() : null;
 }
 
 export function serializePriceCheck(row: PromotionPriceCheck): PromotionPriceCheckDto {

@@ -5,8 +5,8 @@ import {
   buildPromotionStdoutSummary,
   runPromotionPriceAlertsJob,
 } from '../jobs/promotion-price-alerts.js';
-import type { PromotionCouponService } from '../services/promotion-coupon-service.js';
-import type { PromotionService, PromotionWatchDto } from '../services/promotion-service.js';
+import type { PromotionCouponService } from '../services/promotions/promotion-coupon-service.js';
+import type { PromotionService, PromotionWatchDto } from '../services/promotions/promotion-service.js';
 
 function makeWatchDto(overrides: Partial<PromotionWatchDto> = {}): PromotionWatchDto {
   return {

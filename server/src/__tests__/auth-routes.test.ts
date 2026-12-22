@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express, { type Application } from 'express';
 import cookieParser from 'cookie-parser';
+import { errorHandler } from '../middleware/error-middleware.js';
+import { TooManyRequestsError, UnauthorizedError } from '../lib/errors.js';
 import type { AuthService } from '../services/auth-service.js';
 
 // ─── Fake auth service ────────────────────────────────────────────────────────
@@ -11,6 +13,7 @@ function makeFakeAuthService(overrides: Partial<AuthService> = {}): AuthService 
     authenticate: vi.fn(),
     validateSession: vi.fn().mockResolvedValue(null),
     invalidateSession: vi.fn().mockResolvedValue(undefined),
+    pruneExpiredSessions: vi.fn().mockResolvedValue(0),
     isRateLimited: vi.fn().mockReturnValue(false),
     recordFailedAttempt: vi.fn(),
     clearFailedAttempts: vi.fn(),
@@ -28,12 +31,7 @@ function buildApp(authService: AuthService): Application {
   app.use(express.json());
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(authService));
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : 'Internal server error';
-      res.status(500).json({ error: message });
-    },
-  );
+  app.use(errorHandler);
   return app;
 }
 
@@ -142,7 +140,7 @@ describe('POST /api/auth/login', () => {
   });
 
   it('returns 401 when authenticate throws "Invalid credentials"', async () => {
-    vi.mocked(authService.authenticate).mockRejectedValueOnce(new Error('Invalid credentials'));
+    vi.mocked(authService.authenticate).mockRejectedValueOnce(new UnauthorizedError('Invalid credentials'));
     const app = buildApp(authService);
 
     const res = await request(app).post('/api/auth/login').send(VALID_BODY);
@@ -153,7 +151,7 @@ describe('POST /api/auth/login', () => {
 
   it('returns 429 with Retry-After header when rate-limited', async () => {
     vi.mocked(authService.authenticate).mockRejectedValueOnce(
-      new Error('Too many login attempts. Try again in 15 minutes.'),
+      new TooManyRequestsError('Too many login attempts. Try again in 15 minutes.', 900),
     );
     const app = buildApp(authService);
 
@@ -175,7 +173,7 @@ describe('POST /api/auth/login', () => {
   });
 
   it('does not set a cookie on failed authentication', async () => {
-    vi.mocked(authService.authenticate).mockRejectedValueOnce(new Error('Invalid credentials'));
+    vi.mocked(authService.authenticate).mockRejectedValueOnce(new UnauthorizedError('Invalid credentials'));
     const app = buildApp(authService);
 
     const res = await request(app).post('/api/auth/login').send(VALID_BODY);

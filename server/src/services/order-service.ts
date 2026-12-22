@@ -1,6 +1,18 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
-import type { CreateOrderInput, UpdateOrderInput, OrderRecord, OrderType, OrderWithTicker, ComputedPosition } from '../types/order.js';
-import { validateCreateOrderInput, validateUpdateOrderInput } from '../validators/order-validator.js';
+import { isoDateToUtcNoon } from '../lib/date.js';
+import {
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '../lib/errors.js';
+import type {
+  CreateOrderInput,
+  UpdateOrderInput,
+  OrderRecord,
+  OrderType,
+  OrderWithTicker,
+  ComputedPosition,
+} from '../types/order.js';
 import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
 import type { OrderEntry } from './weighted-average-calculator.js';
 
@@ -39,142 +51,142 @@ function toOrderRecord(record: {
   };
 }
 
+function normalizeOptionalCode(code: string | null | undefined): string | null | undefined {
+  if (code === undefined) return undefined;
+  if (code === null) return null;
+  const trimmed = code.trim();
+  return trimmed.length === 0 ? null : trimmed.toUpperCase();
+}
+
+function hasNegativePosition(entries: readonly OrderEntry[]): boolean {
+  let runningQuantity = 0;
+  for (const entry of entries) {
+    if (entry.type === 'BUY' || entry.type === 'BONUS') {
+      runningQuantity += entry.quantity;
+    } else if (entry.type === 'SPLIT') {
+      runningQuantity *= entry.quantity;
+    } else {
+      runningQuantity -= entry.quantity;
+      if (runningQuantity < 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Order service — all order-related database access goes through here.
- * Dependencies are injected so tests can supply fakes.
- *
- * @example
- *   const svc = createOrderService(prisma);
- *   const position = await svc.createOrder(investmentId, input);
+ * Multi-step invariants (position integrity + target quantity consumption)
+ * execute atomically inside `db.$transaction(...)` with in-memory validation
+ * prior to writes (no manual compensating rollbacks).
  */
 export function createOrderService(db: PrismaClient) {
   const calculator = createWeightedAverageCalculator();
 
   return {
     /**
-     * Validates input, verifies the investment exists and is active (not archived),
-     * checks SELL does not exceed current position, persists the order, and returns
-     * the updated computed position (including the new order).
-     *
-     * Throws with a descriptive message on any business rule violation.
+     * Verifies the investment exists and is active, checks SELL does not exceed
+     * current position, persists the order and consumes planned target quantity
+     * atomically in a transaction, and returns the updated computed position.
      */
     async createOrder(
       investmentId: string,
       input: CreateOrderInput,
     ): Promise<ComputedPosition> {
-      // 1. Re-validate the input (routes call this too, but service is the authority)
-      const validation = validateCreateOrderInput(input);
-      if (!validation.success) {
-        const first = Object.values(validation.errors)[0]?.[0] ?? 'Invalid input';
-        throw new Error(first);
-      }
-      const validated = validation.data;
+      return db.$transaction(async (tx) => {
+        const investment = await tx.investment.findUnique({ where: { id: investmentId } });
+        if (!investment) {
+          throw new NotFoundError(`Investment with id "${investmentId}" not found`);
+        }
+        if (investment.archivedAt !== null) {
+          throw new ConflictError(`Investment "${investment.ticker}" is already archived`);
+        }
 
-      // 2. Verify investment exists and is not archived
-      const investment = await db.investment.findUnique({ where: { id: investmentId } });
-      if (!investment) {
-        throw new Error(`Investment with id "${investmentId}" not found`);
-      }
-      if (investment.archivedAt !== null) {
-        throw new Error(`Investment "${investment.ticker}" is already archived`);
-      }
-
-      // 3. For SELL orders: fetch existing orders, validate against current position,
-      //    and snapshot the current weighted average price (preço médio).
-      let averagePriceAtSell: number | null = null;
-      if (validated.type === 'SELL') {
-        const existingOrders = await db.order.findMany({
+        const existingOrders = await tx.order.findMany({
           where: { investmentId },
           orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
         });
 
-        const entries: OrderEntry[] = existingOrders.map((o) => ({
+        const existingEntries: OrderEntry[] = existingOrders.map((o) => ({
           type: o.type as OrderType,
           quantity: o.quantity.toNumber(),
           price: o.price.toNumber(),
         }));
 
-        const currentPosition = calculator.computePosition(entries);
-
-        if (validated.quantity > currentPosition.quantity) {
-          throw new Error(
-            `Sell quantity (${validated.quantity}) exceeds available position (${currentPosition.quantity})`,
-          );
+        let averagePriceAtSell: number | null = null;
+        if (input.type === 'SELL') {
+          const currentPosition = calculator.computePosition(existingEntries);
+          if (input.quantity > currentPosition.quantity) {
+            throw new UnprocessableEntityError(
+              `Sell quantity (${String(input.quantity)}) exceeds available position (${String(currentPosition.quantity)})`,
+            );
+          }
+          // Auto-populate PM snapshot — use caller-supplied value if provided, otherwise computed.
+          averagePriceAtSell = input.averagePriceAtSell ?? currentPosition.averagePrice;
         }
 
-        // Auto-populate PM snapshot — use caller-supplied value if provided, otherwise computed
-        averagePriceAtSell = validated.averagePriceAtSell ?? currentPosition.averagePrice;
-      }
+        const normalizedCode = normalizeOptionalCode(input.code) ?? null;
 
-      // 4. Persist the new order
-      await db.order.create({
-        data: {
-          investmentId,
-          type: validated.type,
-          quantity: validated.quantity,
-          price: validated.price,
-          contractedRate: validated.contractedRate ?? null,
-          code: validated.code ?? null,
-          maturityDate: validated.maturityDate
-            ? new Date(`${validated.maturityDate}T12:00:00.000Z`)
-            : null,
-          averagePriceAtSell,
-          // Prisma expects a DateTime for @db.Date fields; noon UTC avoids TZ drift
-          orderDate: new Date(`${validated.orderDate}T12:00:00.000Z`),
-        },
-      });
+        await tx.order.create({
+          data: {
+            investmentId,
+            type: input.type,
+            quantity: input.quantity,
+            price: input.price,
+            contractedRate: input.contractedRate ?? null,
+            code: normalizedCode,
+            maturityDate: input.maturityDate ? isoDateToUtcNoon(input.maturityDate) : null,
+            averagePriceAtSell,
+            // Noon UTC avoids timezone drift on @db.Date columns.
+            orderDate: isoDateToUtcNoon(input.orderDate),
+          },
+        });
 
-      // A target buy quantity represents the remaining quantity intended for
-      // future BUY orders. Consume it after each BUY and never let it go below
-      // zero. Other order types do not affect this target.
-      if (validated.type === 'BUY' && investment.targetBuyQuantity !== null) {
-        const remainingTargetBuyQuantity = Math.max(
-          0,
-          investment.targetBuyQuantity.toNumber() - validated.quantity,
+        if (input.type === 'BUY' && investment.targetBuyQuantity !== null) {
+          const remainingTargetBuyQuantity = Math.max(
+            0,
+            investment.targetBuyQuantity.toNumber() - input.quantity,
+          );
+          await tx.investment.update({
+            where: { id: investmentId },
+            data: { targetBuyQuantity: remainingTargetBuyQuantity },
+          });
+        }
+
+        if (input.type === 'SELL' && investment.targetSellQuantity !== null) {
+          const remainingTargetSellQuantity = Math.max(
+            0,
+            investment.targetSellQuantity.toNumber() - input.quantity,
+          );
+          await tx.investment.update({
+            where: { id: investmentId },
+            data: { targetSellQuantity: remainingTargetSellQuantity },
+          });
+        }
+
+        const allOrders = await tx.order.findMany({
+          where: { investmentId },
+          orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
+        });
+
+        const updatedPosition = calculator.computePosition(
+          allOrders.map((o) => ({
+            type: o.type as OrderType,
+            quantity: o.quantity.toNumber(),
+            price: o.price.toNumber(),
+          })),
         );
 
-        await db.investment.update({
-          where: { id: investmentId },
-          data: { targetBuyQuantity: remainingTargetBuyQuantity },
-        });
-      }
-
-      // Consume the remaining planned sell quantity only when a SELL is recorded.
-      if (validated.type === 'SELL' && investment.targetSellQuantity !== null) {
-        const remainingTargetSellQuantity = Math.max(
-          0,
-          investment.targetSellQuantity.toNumber() - validated.quantity,
-        );
-
-        await db.investment.update({
-          where: { id: investmentId },
-          data: { targetSellQuantity: remainingTargetSellQuantity },
-        });
-      }
-
-      // 5. Re-fetch all orders (including the new one) sorted chronologically for position
-      const allOrders = await db.order.findMany({
-        where: { investmentId },
-        orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
+        return {
+          quantity: updatedPosition.quantity.toString(),
+          averagePrice: updatedPosition.averagePrice.toString(),
+        };
       });
-
-      const allEntries: OrderEntry[] = allOrders.map((o) => ({
-        type: o.type as OrderType,
-        quantity: o.quantity.toNumber(),
-        price: o.price.toNumber(),
-      }));
-
-      const updatedPosition = calculator.computePosition(allEntries);
-
-      return {
-        quantity: updatedPosition.quantity.toString(),
-        averagePrice: updatedPosition.averagePrice.toString(),
-      };
     },
 
     /**
      * Fetches all orders for an investment, sorted by orderDate DESC then createdAt DESC.
-     * Returns an empty array when the investment has no orders.
      */
     async listOrders(investmentId: string): Promise<OrderRecord[]> {
       const orders = await db.order.findMany({
@@ -187,10 +199,6 @@ export function createOrderService(db: PrismaClient) {
 
     /**
      * Fetches all orders across all investments, enriched with the display name.
-     * For FIXED_INCOME investments this is displayName (e.g. "CDB Banco Inter DI").
-     * For TREASURY investments this is the product short name (e.g. "IPCA+ 2026").
-     * For STOCK investments this is the ticker (e.g. "ITUB3").
-     * Sorted by orderDate DESC then createdAt DESC (latest first).
      */
     async listAllOrders(): Promise<OrderWithTicker[]> {
       const orders = await db.order.findMany({
@@ -215,187 +223,145 @@ export function createOrderService(db: PrismaClient) {
     },
 
     /**
-     * Updates an existing order's fields (type, quantity, price, and/or orderDate).
-     * After the update it re-validates that no SELL order exceeds the position at
-     * the time it was placed (chronological order integrity).
-     *
-     * Throws with a descriptive message when:
-     * - the order is not found
-     * - the owning investment is archived
-     * - the edit would leave the position in an invalid state (e.g. selling more than held)
-     *
-     * @example
-     *   await svc.updateOrder(investmentId, orderId, { price: 30.00 });
+     * Updates an existing order inside a transaction, validating chronological SELL
+     * integrity in-memory before writing (no compensating rollback).
      */
     async updateOrder(
       investmentId: string,
       orderId: string,
       input: UpdateOrderInput,
     ): Promise<ComputedPosition> {
-      // 1. Validate input
-      const validation = validateUpdateOrderInput(input);
-      if (!validation.success) {
-        const first = Object.values(validation.errors)[0]?.[0] ?? 'Invalid input';
-        throw new Error(first);
-      }
-
-      // 2. Verify order exists and belongs to this investment
-      const order = await db.order.findUnique({ where: { id: orderId } });
-      if (!order || order.investmentId !== investmentId) {
-        throw new Error(`Order with id "${orderId}" not found for this investment`);
-      }
-
-      // 3. Verify investment is not archived
-      const investment = await db.investment.findUnique({ where: { id: investmentId } });
-      if (!investment) {
-        throw new Error(`Investment with id "${investmentId}" not found`);
-      }
-      if (investment.archivedAt !== null) {
-        throw new Error(`Investment "${investment.ticker}" is already archived`);
-      }
-
-      // 4. Persist the update
-      await db.order.update({
-        where: { id: orderId },
-        data: {
-          ...(validation.data.type !== undefined && { type: validation.data.type }),
-          ...(validation.data.quantity !== undefined && { quantity: validation.data.quantity }),
-          ...(validation.data.price !== undefined && { price: validation.data.price }),
-          ...(validation.data.contractedRate !== undefined && { contractedRate: validation.data.contractedRate }),
-          ...(validation.data.code !== undefined && { code: validation.data.code }),
-          ...(validation.data.maturityDate !== undefined && {
-            maturityDate: validation.data.maturityDate
-              ? new Date(`${validation.data.maturityDate}T12:00:00.000Z`)
-              : null,
-          }),
-          ...(validation.data.averagePriceAtSell !== undefined && { averagePriceAtSell: validation.data.averagePriceAtSell }),
-          ...(validation.data.orderDate !== undefined && {
-            orderDate: new Date(`${validation.data.orderDate}T12:00:00.000Z`),
-          }),
-        },
-      });
-
-      // 5. Re-fetch all orders chronologically and validate SELL integrity
-      const allOrders = await db.order.findMany({
-        where: { investmentId },
-        orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
-      });
-
-      const allEntries: OrderEntry[] = allOrders.map((o) => ({
-        type: o.type as OrderType,
-        quantity: o.quantity.toNumber(),
-        price: o.price.toNumber(),
-      }));
-
-      // Validate that the updated order history never produces a negative position
-      let runningQuantity = 0;
-      for (const entry of allEntries) {
-        if (entry.type === 'BUY' || entry.type === 'BONUS') {
-          runningQuantity += entry.quantity;
-        } else if (entry.type === 'SPLIT') {
-          runningQuantity *= entry.quantity;
-        } else {
-          runningQuantity -= entry.quantity;
-          if (runningQuantity < 0) {
-            // Roll back the update by reverting to the original values
-            await db.order.update({
-              where: { id: orderId },
-              data: {
-                type: order.type,
-                quantity: order.quantity,
-                price: order.price,
-                orderDate: order.orderDate,
-                contractedRate: order.contractedRate,
-                averagePriceAtSell: order.averagePriceAtSell,
-                code: order.code,
-                maturityDate: order.maturityDate,
-              },
-            });
-            throw new Error(
-              `This edit would result in a negative position. A SELL order exceeds the available quantity at that point in time.`,
-            );
-          }
+      return db.$transaction(async (tx) => {
+        const order = await tx.order.findUnique({ where: { id: orderId } });
+        if (!order || order.investmentId !== investmentId) {
+          throw new NotFoundError(`Order with id "${orderId}" not found for this investment`);
         }
-      }
 
-      const updatedPosition = calculator.computePosition(allEntries);
-      return {
-        quantity: updatedPosition.quantity.toString(),
-        averagePrice: updatedPosition.averagePrice.toString(),
-      };
+        const investment = await tx.investment.findUnique({ where: { id: investmentId } });
+        if (!investment) {
+          throw new NotFoundError(`Investment with id "${investmentId}" not found`);
+        }
+        if (investment.archivedAt !== null) {
+          throw new ConflictError(`Investment "${investment.ticker}" is already archived`);
+        }
+
+        const existingOrders = await tx.order.findMany({
+          where: { investmentId },
+          orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
+        });
+
+        const nextOrderDateIso = input.orderDate ?? order.orderDate.toISOString().slice(0, 10);
+        const simulated = existingOrders
+          .map((o) => {
+            if (o.id === orderId) {
+              return {
+                type: (input.type ?? o.type) as OrderType,
+                quantity: input.quantity ?? o.quantity.toNumber(),
+                price: input.price ?? o.price.toNumber(),
+                orderDateIso: nextOrderDateIso,
+                createdAtMs: o.createdAt.getTime(),
+              };
+            }
+            return {
+              type: o.type as OrderType,
+              quantity: o.quantity.toNumber(),
+              price: o.price.toNumber(),
+              orderDateIso: o.orderDate.toISOString().slice(0, 10),
+              createdAtMs: o.createdAt.getTime(),
+            };
+          })
+          .sort((a, b) => {
+            if (a.orderDateIso !== b.orderDateIso) {
+              return a.orderDateIso.localeCompare(b.orderDateIso);
+            }
+            return a.createdAtMs - b.createdAtMs;
+          });
+
+        if (hasNegativePosition(simulated)) {
+          throw new UnprocessableEntityError(
+            'This edit would result in a negative position. A SELL order exceeds the available quantity at that point in time.',
+          );
+        }
+
+        const normalizedCode = normalizeOptionalCode(input.code);
+
+        await tx.order.update({
+          where: { id: orderId },
+          data: {
+            ...(input.type !== undefined && { type: input.type }),
+            ...(input.quantity !== undefined && { quantity: input.quantity }),
+            ...(input.price !== undefined && { price: input.price }),
+            ...(input.contractedRate !== undefined && { contractedRate: input.contractedRate }),
+            ...(normalizedCode !== undefined && { code: normalizedCode }),
+            ...(input.maturityDate !== undefined && {
+              maturityDate: input.maturityDate ? isoDateToUtcNoon(input.maturityDate) : null,
+            }),
+            ...(input.averagePriceAtSell !== undefined && {
+              averagePriceAtSell: input.averagePriceAtSell,
+            }),
+            ...(input.orderDate !== undefined && {
+              orderDate: isoDateToUtcNoon(input.orderDate),
+            }),
+          },
+        });
+
+        const updatedPosition = calculator.computePosition(simulated);
+        return {
+          quantity: updatedPosition.quantity.toString(),
+          averagePrice: updatedPosition.averagePrice.toString(),
+        };
+      });
     },
 
     /**
-     * Deletes an existing order and validates that removing it does not leave
-     * the position in an invalid state (e.g. a later SELL now exceeds quantity).
-     *
-     * Returns the updated computed position after deletion.
-     *
-     * Throws with a descriptive message when:
-     * - the order is not found or belongs to a different investment
-     * - the investment is archived
-     * - removing the order would produce a negative position at any point in time
-     *
-     * @example
-     *   await svc.deleteOrder(investmentId, orderId);
+     * Deletes an existing order inside a transaction after confirming remaining
+     * orders never produce a negative position.
      */
     async deleteOrder(
       investmentId: string,
       orderId: string,
     ): Promise<ComputedPosition> {
-      // 1. Verify order exists and belongs to this investment
-      const order = await db.order.findUnique({ where: { id: orderId } });
-      if (!order || order.investmentId !== investmentId) {
-        throw new Error(`Order with id "${orderId}" not found for this investment`);
-      }
-
-      // 2. Verify investment is not archived
-      const investment = await db.investment.findUnique({ where: { id: investmentId } });
-      if (!investment) {
-        throw new Error(`Investment with id "${investmentId}" not found`);
-      }
-      if (investment.archivedAt !== null) {
-        throw new Error(`Investment "${investment.ticker}" is already archived`);
-      }
-
-      // 3. Simulate deletion: check remaining orders produce no negative position
-      const allOrders = await db.order.findMany({
-        where: { investmentId },
-        orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
-      });
-
-      const remainingEntries: OrderEntry[] = allOrders
-        .filter((o) => o.id !== orderId)
-        .map((o) => ({
-          type: o.type as OrderType,
-          quantity: o.quantity.toNumber(),
-          price: o.price.toNumber(),
-        }));
-
-      let runningQuantity = 0;
-      for (const entry of remainingEntries) {
-        if (entry.type === 'BUY' || entry.type === 'BONUS') {
-          runningQuantity += entry.quantity;
-        } else if (entry.type === 'SPLIT') {
-          runningQuantity *= entry.quantity;
-        } else {
-          runningQuantity -= entry.quantity;
-          if (runningQuantity < 0) {
-            throw new Error(
-              `Cannot delete this order: a later SELL order would exceed the available position.`,
-            );
-          }
+      return db.$transaction(async (tx) => {
+        const order = await tx.order.findUnique({ where: { id: orderId } });
+        if (!order || order.investmentId !== investmentId) {
+          throw new NotFoundError(`Order with id "${orderId}" not found for this investment`);
         }
-      }
 
-      // 4. Delete the order
-      await db.order.delete({ where: { id: orderId } });
+        const investment = await tx.investment.findUnique({ where: { id: investmentId } });
+        if (!investment) {
+          throw new NotFoundError(`Investment with id "${investmentId}" not found`);
+        }
+        if (investment.archivedAt !== null) {
+          throw new ConflictError(`Investment "${investment.ticker}" is already archived`);
+        }
 
-      const updatedPosition = calculator.computePosition(remainingEntries);
-      return {
-        quantity: updatedPosition.quantity.toString(),
-        averagePrice: updatedPosition.averagePrice.toString(),
-      };
+        const allOrders = await tx.order.findMany({
+          where: { investmentId },
+          orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
+        });
+
+        const remainingEntries: OrderEntry[] = allOrders
+          .filter((o) => o.id !== orderId)
+          .map((o) => ({
+            type: o.type as OrderType,
+            quantity: o.quantity.toNumber(),
+            price: o.price.toNumber(),
+          }));
+
+        if (hasNegativePosition(remainingEntries)) {
+          throw new UnprocessableEntityError(
+            'Cannot delete this order: a later SELL order would exceed the available position.',
+          );
+        }
+
+        await tx.order.delete({ where: { id: orderId } });
+
+        const updatedPosition = calculator.computePosition(remainingEntries);
+        return {
+          quantity: updatedPosition.quantity.toString(),
+          averagePrice: updatedPosition.averagePrice.toString(),
+        };
+      });
     },
   };
 }

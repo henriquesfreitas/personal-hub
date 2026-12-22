@@ -5,7 +5,7 @@ import {
   isPrivateIpAddress,
   parseProductUrl,
   readBoundedText,
-} from '../services/promotion-url-service.js';
+} from '../services/promotions/promotion-url-service.js';
 
 describe('promotion-url-service', () => {
   describe('parseProductUrl', () => {

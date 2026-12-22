@@ -9,8 +9,10 @@ import type {
   CorporateEventSourceFetchResult,
   MonitoredInvestmentTarget,
 } from '../../types/corporate-event.js';
+import { ConflictError } from '../../lib/errors.js';
+import { getTodaySaoPauloIso, isoDateToUtcNoonOrNull } from '../../lib/date.js';
+import { recoverStaleRuns, reserveSingleActiveRun } from '../../lib/sync-run.js';
 import { createWeightedAverageCalculator } from '../weighted-average-calculator.js';
-import { getTodaySaoPauloIso } from '../concursos/concurso-sync-service.js';
 import { parseCorporateEventSuggestedAction } from '../../validators/corporate-event-validator.js';
 import {
   buildTargetContextMap,
@@ -36,11 +38,11 @@ import {
 const STALE_RUNNING_RUN_MS = 15 * 60 * 1_000;
 const calculator = createWeightedAverageCalculator();
 
-export class CorporateEventCheckAlreadyRunningError extends Error {
+export class CorporateEventCheckAlreadyRunningError extends ConflictError {
   readonly activeRunId: string;
 
   constructor(activeRunId: string) {
-    super('A corporate events check run is already in progress');
+    super('A corporate events check run is already in progress', { activeRunId });
     this.name = 'CorporateEventCheckAlreadyRunningError';
     this.activeRunId = activeRunId;
   }
@@ -83,18 +85,7 @@ export async function recoverStaleCorporateEventRuns(
   db: PrismaClient,
   now: Date = new Date(),
 ): Promise<void> {
-  const cutoff = new Date(now.getTime() - STALE_RUNNING_RUN_MS);
-  await db.corporateEventCheckRun.updateMany({
-    where: {
-      status: 'RUNNING',
-      startedAt: { lt: cutoff },
-    },
-    data: {
-      status: 'FAILED',
-      finishedAt: now,
-      errorMessage: 'Run exceeded maximum execution window and was marked failed.',
-    },
-  });
+  await recoverStaleRuns(db.corporateEventCheckRun, STALE_RUNNING_RUN_MS, now);
 }
 
 /** Reserves a RUNNING CorporateEventCheckRun row, throwing if another run is active. */
@@ -103,26 +94,23 @@ export async function reserveCorporateEventCheckRun(
   trigger: CorporateEventRunTrigger,
   now: Date = new Date(),
 ): Promise<{ id: string; startedAt: Date }> {
-  await recoverStaleCorporateEventRuns(db, now);
-  const active = await db.corporateEventCheckRun.findFirst({
-    where: { status: 'RUNNING' },
-    select: { id: true },
-  });
-  if (active) {
-    throw new CorporateEventCheckAlreadyRunningError(active.id);
-  }
-
-  return db.corporateEventCheckRun.create({
-    data: {
-      trigger,
-      status: 'RUNNING',
-      startedAt: now,
-      aiProvider: 'gemini',
-      aiModel: process.env['GEMINI_MODEL'] ?? DEFAULT_GEMINI_PRIMARY_MODEL,
-      aiStatus: 'SKIPPED',
+  return reserveSingleActiveRun(
+    db.corporateEventCheckRun as unknown as Parameters<typeof reserveSingleActiveRun>[0],
+    {
+      staleMs: STALE_RUNNING_RUN_MS,
+      now,
+      data: {
+        trigger,
+        status: 'RUNNING',
+        startedAt: now,
+        aiProvider: 'gemini',
+        aiModel: process.env['GEMINI_MODEL'] ?? DEFAULT_GEMINI_PRIMARY_MODEL,
+        aiStatus: 'SKIPPED',
+      },
+      createAlreadyRunningError: (activeRunId) =>
+        new CorporateEventCheckAlreadyRunningError(activeRunId),
     },
-    select: { id: true, startedAt: true },
-  });
+  );
 }
 
 /** Loads active STOCK investments eligible for corporate events monitoring. */
@@ -185,12 +173,6 @@ export async function loadMonitoredInvestmentTargets(
   }
 
   return targets;
-}
-
-function isoDateToUtcNoon(iso: string | null): Date | null {
-  if (!iso) return null;
-  const parsed = new Date(`${iso}T12:00:00.000Z`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 async function fetchAllSources(
@@ -369,7 +351,7 @@ export async function runCorporateEventCheck(
         continue;
       }
 
-      const eventDateValue = isoDateToUtcNoon(analyzed.eventDate);
+      const eventDateValue = isoDateToUtcNoonOrNull(analyzed.eventDate);
       const announcedAtValue = analyzed.announcedAt ? new Date(analyzed.announcedAt) : null;
       const suggestedJson = analyzed.suggestedAction as unknown as Prisma.InputJsonValue;
 

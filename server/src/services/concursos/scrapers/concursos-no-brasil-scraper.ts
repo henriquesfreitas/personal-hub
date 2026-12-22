@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import type { ConcursoScraperOptions, RawConcursoListing, SourceScrapeResult } from '../types.js';
 import { cleanWhitespace, parseBrazilianDate, safeResolveUrl } from './pci-concursos-scraper.js';
-import { readBoundedText } from '../../promotion-url-service.js';
+import { readBoundedText } from '../../../lib/http-safe.js';
 
 export interface ConcursosNoBrasilTarget {
   sourceKey: string;

@@ -7,9 +7,9 @@ import type {
   CorporateEventStatus,
 } from '../../types/corporate-event.js';
 import type { OrderType } from '../../types/order.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import {
   parseCorporateEventSuggestedAction,
-  validateApproveCorporateEventInput,
 } from '../../validators/corporate-event-validator.js';
 import {
   createWeightedAverageCalculator,
@@ -19,25 +19,25 @@ import { recoverStaleCorporateEventRuns } from './corporate-event-sync-service.j
 
 const calculator = createWeightedAverageCalculator();
 
-export class CorporateEventNotFoundError extends Error {
+export class CorporateEventNotFoundError extends NotFoundError {
   constructor(message: string) {
     super(message);
     this.name = 'CorporateEventNotFoundError';
   }
 }
 
-export class CorporateEventConflictError extends Error {
+export class CorporateEventConflictError extends ConflictError {
   constructor(message: string) {
     super(message);
     this.name = 'CorporateEventConflictError';
   }
 }
 
-export class CorporateEventValidationError extends Error {
-  readonly details: Record<string, string[]>;
+export class CorporateEventValidationError extends BadRequestError {
+  override readonly details: Record<string, string[]>;
 
   constructor(message: string, details: Record<string, string[]> = {}) {
-    super(message);
+    super(message, details);
     this.name = 'CorporateEventValidationError';
     this.details = details;
   }
@@ -241,14 +241,15 @@ export function createCorporateEventService(db: PrismaClient): CorporateEventSer
      */
     async approveEvent(
       eventId: string,
-      rawInput: ApproveCorporateEventInput,
+      input: ApproveCorporateEventInput,
     ): Promise<CorporateEventRecord> {
-      const validation = validateApproveCorporateEventInput(rawInput);
-      if (!validation.success) {
-        const firstMsg = Object.values(validation.errors)[0]?.[0] ?? 'Validation failed';
-        throw new CorporateEventValidationError(firstMsg, validation.errors);
+      // Domain safety check: BONUS orders always require a positive IRPF attributed unit cost.
+      if (input.applyOrder && input.orderType === 'BONUS' && (input.orderPrice == null || input.orderPrice <= 0)) {
+        throw new CorporateEventValidationError(
+          'orderPrice must be greater than 0 for BONUS orders (IRPF attributed unit cost)',
+          { orderPrice: ['orderPrice must be greater than 0 for BONUS orders (IRPF attributed unit cost)'] },
+        );
       }
-      const input = validation.data;
 
       const updatedId = await db.$transaction(async (tx) => {
         const event = await tx.corporateEvent.findUnique({

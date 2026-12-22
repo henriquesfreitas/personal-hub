@@ -1,22 +1,17 @@
 import { Router, type Request, type Response } from 'express';
-import { createTreasuryProductService } from '../services/treasury-product-service.js';
 import { prisma } from '../lib/prisma-client.js';
+import { createTreasuryProductService } from '../services/treasury-product-service.js';
 
 /**
- * Creates and returns the treasury products router.
- * Provides the catalog of available Tesouro Direto products for the client dropdown.
- *
- * @example
- *   app.use('/api', createTreasuryProductRouter());
+ * Treasury products router mounted at `/api/treasury-products`
+ * behind `requirePermission('INVESTMENTS')`.
  */
 export function createTreasuryProductRouter(): Router {
   const router = Router();
   const service = createTreasuryProductService(prisma);
 
-  // GET /api/treasury-products — list all available treasury products
-  router.get('/treasury-products', async (_req: Request, res: Response) => {
-    const products = await service.listProducts();
-    res.json(products);
+  router.get('/', async (_req: Request, res: Response) => {
+    res.json(await service.listProducts());
   });
 
   return router;

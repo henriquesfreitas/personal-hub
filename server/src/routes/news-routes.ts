@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { BadGatewayError, BadRequestError, NotFoundError } from '../lib/errors.js';
 import {
   getClassifiedNewsFeed,
   getFilteredNewsFeed,
@@ -51,55 +52,46 @@ function feedIdentity(feedPath: string): FeedChannelIdentity {
   };
 }
 
-function sendFeedError(error: unknown, res: Response): void {
-  console.error(
-    JSON.stringify({
-      level: 'error',
-      message: 'Failed to load the news feed',
-      error: error instanceof Error ? error.message : String(error),
-    }),
-  );
-  res.status(502).json({ error: 'Unable to load the news feed' });
+function toFeedError(error: unknown): BadGatewayError {
+  const err = new BadGatewayError('Unable to load the news feed');
+  if (error instanceof Error) {
+    err.cause = error;
+  }
+  return err;
 }
 
-function parseOptionalSource(raw: unknown): NewsFeedSourceId | null {
+function parseOptionalSource(raw: unknown): NewsFeedSourceId {
   if (raw === undefined) return 'infomoney';
   const parsed = sourceSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) {
+    throw new BadRequestError('Unsupported news feed source');
+  }
+  return parsed.data;
 }
 
 /**
  * Public RSS feed routes (no authentication required so feed readers like
  * Feedly can poll them directly).
- *
- * - GET /news/feed             -> InfoMoney (default, or ?source=infomoney|tecnoblog)
- * - GET /news/feed/:source     -> Explicit source feed (/news/feed/infomoney, /news/feed/tecnoblog)
  */
 export function createPublicNewsFeedRouter(): Router {
   const router = Router();
 
   router.get('/news/feed', async (req: Request, res: Response) => {
     const source = parseOptionalSource(req.query['source']);
-    if (!source) {
-      res.status(400).json({ error: 'Unsupported news feed source' });
-      return;
-    }
-
     try {
       const xml = await getFilteredNewsFeed({ source }, feedIdentity(canonicalFeedPath(source)));
       res.set('Content-Type', 'application/rss+xml; charset=utf-8');
       res.set('Cache-Control', 'no-store');
       res.send(xml);
     } catch (error) {
-      sendFeedError(error, res);
+      throw toFeedError(error);
     }
   });
 
   router.get('/news/feed/:source', async (req: Request, res: Response) => {
     const parsed = sourceSchema.safeParse(req.params['source']);
     if (!parsed.success) {
-      res.status(404).json({ error: 'News feed source not found' });
-      return;
+      throw new NotFoundError('News feed source not found');
     }
 
     try {
@@ -111,7 +103,7 @@ export function createPublicNewsFeedRouter(): Router {
       res.set('Cache-Control', 'no-store');
       res.send(xml);
     } catch (error) {
-      sendFeedError(error, res);
+      throw toFeedError(error);
     }
   });
 
@@ -119,25 +111,19 @@ export function createPublicNewsFeedRouter(): Router {
 }
 
 /**
- * Admin-only JSON news routes (mounted under /api after authMiddleware and
- * requirePermission('ADMIN')).
+ * Admin-only JSON news routes mounted at `/api/news` behind `requirePermission('ADMIN')`.
  */
 export function createNewsApiRouter(): Router {
   const router = Router();
 
-  router.get('/news', async (req: Request, res: Response) => {
+  router.get('/', async (req: Request, res: Response) => {
     const source = parseOptionalSource(req.query['source']);
-    if (!source) {
-      res.status(400).json({ error: 'Unsupported news feed source' });
-      return;
-    }
-
     const feedPath = canonicalFeedPath(source);
     try {
       res.set('Cache-Control', 'no-store');
       res.json(await getClassifiedNewsFeed({ source }, feedIdentity(feedPath)));
     } catch (error) {
-      sendFeedError(error, res);
+      throw toFeedError(error);
     }
   });
 

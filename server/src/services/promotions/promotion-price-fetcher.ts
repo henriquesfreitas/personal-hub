@@ -1,11 +1,14 @@
-import type { PromotionFetchStatus, PromotionStore } from '../generated/prisma/client.js';
+import type { PromotionFetchStatus, PromotionStore } from '../../generated/prisma/client.js';
 import {
   assertSafePublicUrl,
-  detectStoreFromUrl,
-  extractExternalId,
   fetchWithSsrfProtection,
   readBoundedText,
+  sanitizeErrorMessage,
   type DnsLookupFn,
+} from '../../lib/http-safe.js';
+import {
+  detectStoreFromUrl,
+  extractExternalId,
 } from './promotion-url-service.js';
 import { parseBrlPrice, parseStoreHtml } from './promotion-price-parsers.js';
 import { extractAmazonOnPageCoupon } from './promotion-coupon-parsers.js';
@@ -36,7 +39,8 @@ export interface PriceFetcherDeps {
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const MAX_ERROR_LENGTH = 500;
+
+export { sanitizeErrorMessage };
 
 const BROWSER_LIKE_HEADERS: Record<string, string> = {
   'User-Agent':
@@ -45,17 +49,6 @@ const BROWSER_LIKE_HEADERS: Record<string, string> = {
   'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
   'Cache-Control': 'no-cache',
 };
-
-export function sanitizeErrorMessage(raw: string, secrets: Array<string | undefined>): string {
-  let clean = raw;
-  for (const secret of secrets) {
-    if (secret && secret.length > 0) {
-      clean = clean.replaceAll(secret, '[redacted]');
-    }
-  }
-  clean = clean.replace(/(api[_-]?key|token)\s*=\s*[^&\s]+/gi, '$1=[redacted]');
-  return clean.trim().slice(0, MAX_ERROR_LENGTH) || 'Unexpected fetch error';
-}
 
 async function fetchDirect(
   target: PriceFetchTarget,

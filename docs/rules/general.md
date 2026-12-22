@@ -6,7 +6,7 @@ Cross-app domain rules and operational invariants that apply across multiple mod
 
 - Admin sessions last at least **90 days**.
 - Session tokens are stored at rest as `SHA-256(token)` in `admin_sessions.token`; only the raw 256-bit random token is kept in the browser cookie.
-- Every authenticated request slides both the database session expiry and the browser cookie back to the configured lifetime (minimum 90 days), so users only need to log in again after 90 days of inactivity.
+- Every authenticated request slides the browser cookie back to the configured lifetime (minimum 90 days); the database session expiry is refreshed when it is more than **24 hours** stale (avoiding per-request write amplification), and expired sessions are opportunistically pruned on login.
 
 ## Access permissions
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Application } from 'express';
 import { createNewsApiRouter, createPublicNewsFeedRouter } from '../routes/news-routes.js';
+import { errorHandler } from '../middleware/error-middleware.js';
 import {
   clearNewsFeedCache,
   TECNOBLOG_FEED_TITLE,
@@ -11,7 +12,8 @@ import {
 function buildApp(): Application {
   const app = express();
   app.use(createPublicNewsFeedRouter());
-  app.use('/api', createNewsApiRouter());
+  app.use('/api/news', createNewsApiRouter());
+  app.use(errorHandler);
   return app;
 }
 

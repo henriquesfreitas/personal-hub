@@ -1,4 +1,4 @@
-import type { PromotionFetchStatus, PromotionStatus } from '../generated/prisma/client.js';
+import type { PromotionFetchStatus, PromotionStatus } from '../../generated/prisma/client.js';
 
 export interface PromotionAlertEvaluationInput {
   watchStatus: PromotionStatus;

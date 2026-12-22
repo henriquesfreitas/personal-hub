@@ -2,7 +2,7 @@ import express, { type Application, type Request, type Response, type NextFuncti
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { createInvestmentRouter } from './routes/investment-routes.js';
-import { createOrderRouter } from './routes/order-routes.js';
+import { createInvestmentOrderRouter, createOrdersRouter } from './routes/order-routes.js';
 import { createCommentRouter } from './routes/comment-routes.js';
 import { createPortfolioCommentRouter } from './routes/portfolio-comment-routes.js';
 import { createTreasuryProductRouter } from './routes/treasury-product-routes.js';
@@ -17,6 +17,7 @@ import { createStreamingRouter } from './routes/streaming-routes.js';
 import { createAuthService } from './services/auth-service.js';
 import { createAuthMiddleware } from './middleware/auth-middleware.js';
 import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
+import { errorHandler } from './middleware/error-middleware.js';
 import { requirePermission } from './middleware/permission-middleware.js';
 import { prisma } from './lib/prisma-client.js';
 
@@ -29,8 +30,7 @@ export function createApp(): Application {
   const app = express();
   app.disable('x-powered-by');
   // Single nginx reverse proxy in front of the server: trusting it makes
-  // req.protocol reflect X-Forwarded-Proto, which /news/feed relies on
-  // to build its canonical https self link for feed readers.
+  // req.protocol reflect X-Forwarded-Proto.
   app.set('trust proxy', 1);
   const corsOrigin = process.env['CORS_ORIGIN'] ?? 'http://localhost:5173';
 
@@ -55,27 +55,17 @@ export function createApp(): Application {
   const authService = createAuthService({ db: prisma });
   const authMiddleware = createAuthMiddleware({ authService });
 
-  // ── Routes ──────────────────────────────────────────────────────────────────
-
-  // /health is registered before any /api middleware — always exempt (Req 3.4)
+  // ── Public routes ───────────────────────────────────────────────────────────
   app.get('/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  // Auth routes registered BEFORE the global auth middleware so /api/auth/login
-  // is reachable without a session token (Req 3.4)
   app.use('/api/auth', createAuthRouter(authService));
-
-  // Public RSS feed endpoints — /news/feed and /news/feed/:source must stay
-  // open without a session so feed readers (e.g. Feedly) can poll them.
-  // The /api/news JSON endpoint and /news UI page are restricted to ADMIN below.
   app.use(createPublicNewsFeedRouter());
 
-  // Test-only reset route registered BEFORE global auth middleware so E2E tests
-  // can reset DB state without needing a valid session. Requires explicit opt-in.
+  // Test-only reset route requires explicit opt-in via env vars.
   if (process.env['NODE_ENV'] === 'test' && process.env['ALLOW_TEST_RESET'] === 'true') {
     app.post('/api/test/reset', async (_req: Request, res: Response) => {
-      // Comments and orders must be deleted before investments (ON DELETE RESTRICT)
       await prisma.promotionCouponMatch.deleteMany({});
       await prisma.promotionPriceCheck.deleteMany({});
       await prisma.promotionWatch.deleteMany({});
@@ -101,56 +91,29 @@ export function createApp(): Application {
     });
   }
 
-  // Global auth middleware — applies to all /api/* routes registered after this
-  // point. Routes above (/api/auth, /api/test/reset) are already matched by
-  // Express before reaching this middleware (Req 3.4)
+  // ── Authenticated routes with router-level RBAC ─────────────────────────────
   app.use('/api', authMiddleware);
   app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
 
-  app.use('/api/investments', requirePermission('INVESTMENTS'));
-  app.use('/api/orders', requirePermission('INVESTMENTS'));
-  app.use('/api/treasury-products', requirePermission('INVESTMENTS'));
-  app.use('/api/corporate-events', requirePermission('INVESTMENTS'));
-  app.use('/api/bills', requirePermission('BILLS_CONTROL'));
-  app.use('/api/budgets', requirePermission('BUDGET'));
-  app.use('/api/concursos', requirePermission('CONCURSOS'));
-  app.use('/api/promotions', requirePermission('PROMOTIONS'));
-  app.use('/api/news', requirePermission('ADMIN'));
-  app.use('/api/streaming', requirePermission('ADMIN'));
-  app.use('/api', createInvestmentRouter());
-  app.use('/api', createOrderRouter());
-  app.use('/api', createCommentRouter());
-  app.use('/api', createPortfolioCommentRouter());
-  app.use('/api', createTreasuryProductRouter());
-  app.use('/api', createCorporateEventRouter());
-  app.use('/api', createBillRouter());
-  app.use('/api', createBudgetRouter());
-  app.use('/api', createConcursoRouter());
-  app.use('/api', createPromotionRouter());
-  app.use('/api', createNewsApiRouter());
-  app.use('/api', createStreamingRouter());
+  app.use('/api/investments/plan-comments', requirePermission('INVESTMENTS'), createPortfolioCommentRouter());
+  app.use('/api/investments', requirePermission('INVESTMENTS'), createCommentRouter());
+  app.use('/api/investments', requirePermission('INVESTMENTS'), createInvestmentOrderRouter());
+  app.use('/api/investments', requirePermission('INVESTMENTS'), createInvestmentRouter());
+  app.use('/api/orders', requirePermission('INVESTMENTS'), createOrdersRouter());
+  app.use('/api/treasury-products', requirePermission('INVESTMENTS'), createTreasuryProductRouter());
+  app.use('/api/corporate-events', requirePermission('INVESTMENTS'), createCorporateEventRouter());
+  app.use('/api/bills', requirePermission('BILLS_CONTROL'), createBillRouter());
+  app.use('/api/budgets', requirePermission('BUDGET'), createBudgetRouter());
+  app.use('/api/concursos', requirePermission('CONCURSOS'), createConcursoRouter());
+  app.use('/api/promotions', requirePermission('PROMOTIONS'), createPromotionRouter());
+  app.use('/api/news', requirePermission('ADMIN'), createNewsApiRouter());
+  app.use('/api/streaming', requirePermission('ADMIN'), createStreamingRouter());
 
-  // ── Error handler (must be last) ─────────────────────────────────────────
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    const serializedErr = err instanceof Error
-      ? {
-          name: err.name,
-          message: err.message,
-          stack: err.stack,
-          ...('code' in err && err.code !== undefined ? { code: err.code } : {}),
-          ...('status' in err && err.status !== undefined ? { status: err.status } : {}),
-          ...('statusCode' in err && err.statusCode !== undefined ? { statusCode: err.statusCode } : {}),
-          ...('type' in err && err.type !== undefined ? { type: err.type } : {}),
-        }
-      : { value: String(err) };
-    console.error(JSON.stringify({ level: 'error', message, err: serializedErr }));
-    res.status(500).json({ error: 'Internal server error' });
-  });
+  // ── Centralized error handler (must be last) ────────────────────────────────
+  app.use(errorHandler);
 
   return app;
 }

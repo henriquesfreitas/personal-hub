@@ -1,23 +1,28 @@
 import 'dotenv/config';
-import { resolve } from 'node:path';
-import { createPrismaClient } from '../lib/create-prisma-client.js';
-import { deliverTargetPriceAlerts } from '../services/target-price-alert-delivery-service.js';
+import { isDirectExecution, runCronJob } from '../lib/cron-runner.js';
+import { formatBrasiliaTimestamp } from '../lib/date.js';
+import {
+  deliverWithTelegramFallback,
+  sendJobErrorEmail,
+  sendResendEmail,
+  sendTelegramMessage,
+} from '../lib/notifications.js';
+import { escapeHtml, formatCurrencyBrl as formatCurrency } from '../lib/text.js';
 import {
   createPromotionCouponService,
   type PromotionCouponService,
-} from '../services/promotion-coupon-service.js';
+} from '../services/promotions/promotion-coupon-service.js';
 import type {
   CouponSourceFetchLog,
   CouponSyncWatchAlert,
   PromotionCouponMatchDto,
-} from '../services/promotion-coupon-types.js';
+} from '../services/promotions/promotion-coupon-types.js';
 import {
   createPromotionService,
   type PromotionCheckResult,
   type PromotionService,
   type PromotionWatchDto,
-} from '../services/promotion-service.js';
-import { sendJobErrorEmail } from './job-error-email.js';
+} from '../services/promotions/promotion-service.js';
 
 export interface PromotionAlertEntry {
   watch: PromotionWatchDto;
@@ -35,21 +40,6 @@ export interface PromotionCouponSourceIssueEntry {
   target: string;
   status: 'BLOCKED' | 'ERROR';
   errorMessage: string | null;
-}
-
-const TELEGRAM_SAFE_CHUNK_LIMIT = 3_800;
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
 function formatStoreLabel(store: PromotionWatchDto['store']): string {
@@ -96,55 +86,12 @@ function formatCouponSourceIssueBlock(issue: PromotionCouponSourceIssueEntry): s
   return [`• ${label} (${issue.target}): ${issue.status}${details}`];
 }
 
-function formatBrasiliaTimestamp(date: Date = new Date()): string {
-  return date.toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
-}
-
 function formatIssueLineBlock(issue: PromotionCheckIssueEntry): string[] {
   const details = issue.errorMessage ? ` — ${issue.errorMessage}` : '';
   return [
     `• ${issue.watch.name} [${formatStoreLabel(issue.watch.store)}]: ${issue.status}${details}`,
     `  ${issue.watch.url}`,
   ];
-}
-
-function chunkTelegramMessage(text: string, maxLength: number = TELEGRAM_SAFE_CHUNK_LIMIT): string[] {
-  if (text.length <= maxLength) return [text];
-
-  const lines = text.split('\n');
-  const chunks: string[] = [];
-  let current = '';
-
-  for (const rawLine of lines) {
-    let line = rawLine;
-    while (line.length > maxLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-      chunks.push(line.slice(0, maxLength));
-      line = line.slice(maxLength);
-    }
-
-    const candidate = current ? `${current}\n${line}` : line;
-    if (candidate.length > maxLength) {
-      if (current) chunks.push(current);
-      current = line;
-    } else {
-      current = candidate;
-    }
-  }
-
-  if (current || chunks.length === 0) {
-    chunks.push(current);
-  }
-
-  if (chunks.length === 1) return chunks;
-  return chunks.map((chunk, idx) => `(${String(idx + 1)}/${String(chunks.length)})\n${chunk}`);
 }
 
 export function buildPromotionAlertText(
@@ -270,44 +217,6 @@ export function buildPromotionStdoutSummary(
   return lines.join('\n');
 }
 
-async function sendTelegramText(
-  text: string,
-  env: NodeJS.ProcessEnv = process.env,
-  fetchFn: typeof fetch = fetch,
-): Promise<void> {
-  const botToken = env['TELEGRAM_BOT_TOKEN'];
-  const chatId = env['TELEGRAM_CHAT_ID'];
-  if (!botToken && !chatId) {
-    throw new Error('Telegram is not configured');
-  }
-  if (!botToken || !chatId) {
-    throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be configured');
-  }
-
-  const chunks = chunkTelegramMessage(text);
-  for (const chunk of chunks) {
-    let response: Response;
-    try {
-      response = await fetchFn(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: chunk,
-          disable_web_page_preview: true,
-        }),
-      });
-    } catch {
-      // Never include fetch errors here: they can contain the token-bearing request URL.
-      throw new Error('Telegram request failed before receiving a response');
-    }
-
-    if (!response.ok) {
-      throw new Error(`Telegram message failed (HTTP ${String(response.status)})`);
-    }
-  }
-}
-
 async function sendPromotionAlertTelegram(
   alerts: PromotionAlertEntry[],
   issues: PromotionCheckIssueEntry[],
@@ -317,7 +226,7 @@ async function sendPromotionAlertTelegram(
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   const text = buildPromotionAlertText(alerts, issues, new Date(), couponAlerts, couponSourceIssues);
-  await sendTelegramText(text, env, fetchFn);
+  await sendTelegramMessage(text, { env, fetchImpl: fetchFn });
   console.log(
     `[promotion-alerts] Telegram accepted the message (${String(alerts.length)} price alert(s), ${String(couponAlerts.length)} coupon alert(s), ${String(issues.length + couponSourceIssues.length)} issue(s)).`,
   );
@@ -332,13 +241,6 @@ async function sendPromotionAlertEmail(
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
-  const recipient = env['BACKUP_NOTIFY_EMAIL'];
-  const sender = env['BACKUP_FROM_EMAIL'];
-  const apiKey = env['RESEND_API_KEY'];
-  if (!recipient || !sender || !apiKey) {
-    throw new Error('BACKUP_NOTIFY_EMAIL, BACKUP_FROM_EMAIL, and RESEND_API_KEY must be configured');
-  }
-
   const rows = alerts
     .map(({ watch, reason }) => {
       const priceText = watch.currentPrice !== null ? formatCurrency(watch.currentPrice) : 'N/A';
@@ -475,25 +377,13 @@ async function sendPromotionAlertEmail(
     ${cooldownNote}
   </body></html>`;
 
-  const response = await fetchFn('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: `Finance Manager <${sender}>`,
-      to: [recipient],
-      subject,
-      html,
-    }),
+  const result = await sendResendEmail({
+    subject,
+    html,
+    env,
+    fetchImpl: fetchFn,
   });
-
-  if (!response.ok) {
-    const details = await response.text();
-    throw new Error(`Resend email failed (HTTP ${String(response.status)}): ${details}`);
-  }
-  console.log(`[promotion-alerts] Resend accepted the email fallback (HTTP ${String(response.status)}).`);
+  console.log(`[promotion-alerts] Resend accepted the email fallback (HTTP ${String(result.status)}).`);
 }
 
 export interface PromotionAlertsJobOptions {
@@ -630,7 +520,7 @@ export async function runPromotionPriceAlertsJob(
       };
     }
 
-    const delivery = await deliverTargetPriceAlerts(
+    const delivery = await deliverWithTelegramFallback(
       () => sendPromotionAlertTelegram(alerts, issues, couponAlerts, couponSourceIssues, env, fetchFn),
       async (telegramError) => {
         emailState.fallbackAttempted = true;
@@ -677,7 +567,7 @@ export async function runPromotionPriceAlertsJob(
     console.error(`[promotion-alerts] Failed at ${new Date().toISOString()}: ${message}`);
     if (!emailState.fallbackAttempted && !printOnly) {
       try {
-        await sendTelegramText(buildPromotionJobFailureText(error), env, fetchFn);
+        await sendTelegramMessage(buildPromotionJobFailureText(error), { env, fetchImpl: fetchFn });
         console.log('[promotion-alerts] Failure alert accepted by Telegram.');
       } catch (telegramError: unknown) {
         const telegramMessage =
@@ -699,24 +589,18 @@ export async function runPromotionPriceAlertsJob(
   }
 }
 
-async function main(): Promise<void> {
-  const prisma = createPrismaClient();
-  const printOnly = process.argv.includes('--stdout');
-  try {
-    const couponService = createPromotionCouponService({ db: prisma });
-    const service = createPromotionService({ db: prisma, couponService });
-    const summary = await runPromotionPriceAlertsJob({ printOnly, service, couponService });
-    if (printOnly && summary.stdoutText) {
-      console.log(summary.stdoutText);
-    }
-  } finally {
-    await prisma.$disconnect();
-  }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === resolve(__filename)) {
-  main().catch((error: unknown) => {
-    console.error('Promotion alert job failed:', error);
-    process.exitCode = 1;
+if (isDirectExecution(__filename)) {
+  void runCronJob({
+    jobName: 'promotion price alerts',
+    logPrefix: 'promotion-alerts',
+    sendErrorEmailOnFailure: false,
+    async task(prisma, { printOnly }) {
+      const couponService = createPromotionCouponService({ db: prisma });
+      const service = createPromotionService({ db: prisma, couponService });
+      const summary = await runPromotionPriceAlertsJob({ printOnly, service, couponService });
+      if (printOnly && summary.stdoutText) {
+        console.log(summary.stdoutText);
+      }
+    },
   });
 }

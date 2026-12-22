@@ -1,6 +1,8 @@
 import express, { Router, type Request, type Response } from 'express';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import { NotFoundError } from '../lib/errors.js';
 import { prisma as defaultPrisma } from '../lib/prisma-client.js';
+import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
 import {
   importWatchlistCsvSchema,
   listStreamingTitlesQuerySchema,
@@ -8,17 +10,13 @@ import {
   updateStreamingConfigSchema,
   updateStreamingTitleSchema,
 } from '../validators/streaming-validator.js';
-import {
-  ImdbCsvValidationError,
-  validateImdbWatchlistUrl,
-} from '../services/streaming/imdb-watchlist-service.js';
+import { validateImdbWatchlistUrl } from '../services/streaming/imdb-watchlist-service.js';
 import {
   ensureStreamingConfig,
   importImdbWatchlistCsv,
   recoverStaleRunningRuns,
   reserveStreamingSyncRun,
   runStreamingSync,
-  StreamingSyncAlreadyRunningError,
   type ImportImdbWatchlistCsvOptions,
   type RunStreamingSyncOptions,
 } from '../services/streaming/streaming-sync-service.js';
@@ -106,20 +104,17 @@ function buildOrderBy(
   }
 }
 
+/**
+ * Streaming Catalog & IMDb Watchlist router mounted at `/api/streaming`
+ * behind `requirePermission('ADMIN')`.
+ */
 export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
   const db = deps.db ?? defaultPrisma;
   const executeSync = deps.executeSync ?? runStreamingSync;
   const importCsv = deps.importCsv ?? importImdbWatchlistCsv;
   const router = Router();
 
-  /** GET /api/streaming/titles — filtered, sorted, paginated titles + counts, genres, config, activeRun. */
-  router.get('/streaming/titles', async (req: Request, res: Response) => {
-    const parsedQuery = listStreamingTitlesQuerySchema.safeParse(req.query);
-    if (!parsedQuery.success) {
-      res.status(400).json({ error: 'Invalid query parameters', details: parsedQuery.error.issues });
-      return;
-    }
-
+  router.get('/titles', async (req: Request, res: Response) => {
     const {
       view,
       platform,
@@ -134,7 +129,7 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
       sortBy,
       page,
       pageSize,
-    } = parsedQuery.data;
+    } = parseOrThrow(listStreamingTitlesQuerySchema, req.query, 'Invalid query parameters');
 
     await recoverStaleRunningRuns(db);
     const config = await ensureStreamingConfig(db);
@@ -265,128 +260,85 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
     });
   });
 
-  /** PATCH /api/streaming/titles/:id — toggle isViewed (maintaining viewedAt) and/or update notes. */
-  router.patch('/streaming/titles/:id', async (req: Request, res: Response) => {
-    const parsedBody = updateStreamingTitleSchema.safeParse(req.body);
-    if (!parsedBody.success) {
-      res.status(400).json({ error: 'Validation failed', details: parsedBody.error.issues });
-      return;
-    }
+  router.patch('/titles/:id', async (req: Request, res: Response) => {
+    const id = parseUuidParam(req.params['id'], 'id');
+    const body = parseOrThrow(updateStreamingTitleSchema, req.body);
 
-    const id = req.params['id'] as string;
     const existing = await db.streamingTitle.findUnique({
       where: { id },
       select: { id: true, isViewed: true, viewedAt: true },
     });
 
     if (!existing) {
-      res.status(404).json({ error: 'Streaming title not found' });
-      return;
+      throw new NotFoundError('Streaming title not found');
     }
 
     const data: Prisma.StreamingTitleUpdateInput = {};
-    if (parsedBody.data.isViewed !== undefined) {
-      data.isViewed = parsedBody.data.isViewed;
-      if (parsedBody.data.isViewed) {
-        data.viewedAt = existing.viewedAt ?? new Date();
-      } else {
-        data.viewedAt = null;
-      }
+    if (body.isViewed !== undefined) {
+      data.isViewed = body.isViewed;
+      data.viewedAt = body.isViewed ? (existing.viewedAt ?? new Date()) : null;
     }
-    if (parsedBody.data.notes !== undefined) {
-      data.notes =
-        parsedBody.data.notes && parsedBody.data.notes.length > 0
-          ? parsedBody.data.notes
-          : null;
+    if (body.notes !== undefined) {
+      data.notes = body.notes && body.notes.length > 0 ? body.notes : null;
     }
 
-    const updated = await db.streamingTitle.update({
-      where: { id },
-      data,
-    });
-
+    const updated = await db.streamingTitle.update({ where: { id }, data });
     res.json(serializeTitle(updated));
   });
 
-  /** GET /api/streaming/config — returns current watchlist URL, auto-sync flag, and rating threshold. */
-  router.get('/streaming/config', async (_req: Request, res: Response) => {
+  router.get('/config', async (_req: Request, res: Response) => {
     const config = await ensureStreamingConfig(db);
     res.json(serializeConfig(config));
   });
 
-  /** PUT /api/streaming/config — updates watchlist URL, auto-sync toggle, or minimum IMDb rating. */
-  router.put('/streaming/config', async (req: Request, res: Response) => {
-    const parsedBody = updateStreamingConfigSchema.safeParse(req.body);
-    if (!parsedBody.success) {
-      res.status(400).json({ error: 'Validation failed', details: parsedBody.error.issues });
-      return;
-    }
+  router.put('/config', async (req: Request, res: Response) => {
+    const body = parseOrThrow(updateStreamingConfigSchema, req.body);
 
     await ensureStreamingConfig(db);
     const data: Prisma.StreamingConfigUpdateInput = {};
-    if (parsedBody.data.imdbWatchlistUrl !== undefined) {
-      data.imdbWatchlistUrl = validateImdbWatchlistUrl(parsedBody.data.imdbWatchlistUrl).toString();
+    if (body.imdbWatchlistUrl !== undefined) {
+      data.imdbWatchlistUrl = validateImdbWatchlistUrl(body.imdbWatchlistUrl).toString();
     }
-    if (parsedBody.data.watchlistAutoSyncEnabled !== undefined) {
-      data.watchlistAutoSyncEnabled = parsedBody.data.watchlistAutoSyncEnabled;
+    if (body.watchlistAutoSyncEnabled !== undefined) {
+      data.watchlistAutoSyncEnabled = body.watchlistAutoSyncEnabled;
     }
-    if (parsedBody.data.minImdbRating !== undefined) {
-      data.minImdbRating = parsedBody.data.minImdbRating;
+    if (body.minImdbRating !== undefined) {
+      data.minImdbRating = body.minImdbRating;
     }
 
     const updated = await db.streamingConfig.update({
       where: { id: 'default' },
       data,
     });
-
     res.json(serializeConfig(updated));
   });
 
-  /** POST /api/streaming/sync — triggers an async background sync (202 Accepted; 409 if running). */
-  router.post('/streaming/sync', async (req: Request, res: Response) => {
-    const parsedBody = triggerStreamingSyncSchema.safeParse(req.body);
-    if (!parsedBody.success) {
-      res.status(400).json({ error: 'Invalid sync payload', details: parsedBody.error.issues });
-      return;
-    }
+  router.post('/sync', async (req: Request, res: Response) => {
+    const body = parseOrThrow(triggerStreamingSyncSchema, req.body, 'Invalid sync payload');
+    const reserved = await reserveStreamingSyncRun(db, 'MANUAL_UI');
 
-    try {
-      const reserved = await reserveStreamingSyncRun(db, 'MANUAL_UI');
-      const scope = parsedBody.data.scope;
+    void executeSync(db, {
+      trigger: 'MANUAL_UI',
+      scope: body.scope,
+      existingRunId: reserved.id,
+      notifyTelegram: false,
+      allowEmailFallback: false,
+    }).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[streaming] Manual sync run ${reserved.id} failed: ${message}`);
+    });
 
-      void executeSync(db, {
+    res.status(202).json({
+      run: {
+        id: reserved.id,
+        status: 'RUNNING',
         trigger: 'MANUAL_UI',
-        scope,
-        existingRunId: reserved.id,
-        notifyTelegram: false,
-        allowEmailFallback: false,
-      }).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`[streaming] Manual sync run ${reserved.id} failed: ${message}`);
-      });
-
-      res.status(202).json({
-        run: {
-          id: reserved.id,
-          status: 'RUNNING',
-          trigger: 'MANUAL_UI',
-          startedAt: reserved.startedAt,
-        },
-      });
-    } catch (error: unknown) {
-      if (error instanceof StreamingSyncAlreadyRunningError) {
-        res.status(409).json({
-          error: error.message,
-          activeRunId: error.activeRunId,
-        });
-        return;
-      }
-      throw error;
-    }
+        startedAt: reserved.startedAt,
+      },
+    });
   });
 
-  /** GET /api/streaming/runs — returns the last 20 sync runs with per-source logs. */
-  router.get('/streaming/runs', async (_req: Request, res: Response) => {
+  router.get('/runs', async (_req: Request, res: Response) => {
     await recoverStaleRunningRuns(db);
 
     const runs = await db.streamingSyncRun.findMany({
@@ -402,29 +354,15 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
     res.json({ runs });
   });
 
-  /** POST /api/streaming/watchlist/import-csv — parses and imports an IMDb Watchlist CSV export. */
   router.post(
-    '/streaming/watchlist/import-csv',
+    '/watchlist/import-csv',
     express.json({ limit: '6mb' }),
     async (req: Request, res: Response) => {
-    const parsedBody = importWatchlistCsvSchema.safeParse(req.body);
-    if (!parsedBody.success) {
-      res.status(400).json({ error: 'Validation failed', details: parsedBody.error.issues });
-      return;
-    }
-
-    try {
-      const result = await importCsv(db, parsedBody.data.csvText, {
-        lookupAvailability: parsedBody.data.lookupAvailability,
+      const body = parseOrThrow(importWatchlistCsvSchema, req.body);
+      const result = await importCsv(db, body.csvText, {
+        lookupAvailability: body.lookupAvailability,
       });
       res.json(result);
-    } catch (error: unknown) {
-      if (error instanceof ImdbCsvValidationError) {
-        res.status(400).json({ error: error.message });
-        return;
-      }
-      throw error;
-    }
     },
   );
 

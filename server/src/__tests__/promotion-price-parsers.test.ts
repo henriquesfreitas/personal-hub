@@ -6,7 +6,7 @@ import {
   parseGenericStructuredData,
   parseMagaluHtml,
   parseStoreHtml,
-} from '../services/promotion-price-parsers.js';
+} from '../services/promotions/promotion-price-parsers.js';
 
 describe('promotion-price-parsers', () => {
   describe('parseBrlPrice', () => {

@@ -1,4 +1,4 @@
-import type { PromotionFetchStatus, PromotionStore } from '../generated/prisma/client.js';
+import type { PromotionFetchStatus, PromotionStore } from '../../generated/prisma/client.js';
 
 export interface ParsedPriceResult {
   status: Extract<PromotionFetchStatus, 'OK' | 'OUT_OF_STOCK' | 'BLOCKED' | 'ERROR'>;

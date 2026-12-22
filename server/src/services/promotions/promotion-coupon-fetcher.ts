@@ -2,10 +2,10 @@ import {
   assertSafePublicUrl,
   fetchWithSsrfProtection,
   readBoundedText,
+  sanitizeErrorMessage,
   type DnsLookupFn,
-} from './promotion-url-service.js';
+} from '../../lib/http-safe.js';
 import { detectBlockedPage } from './promotion-price-parsers.js';
-import { sanitizeErrorMessage } from './promotion-price-fetcher.js';
 import {
   buildCouponFingerprint,
   parseMelhoresCartoesHtml,

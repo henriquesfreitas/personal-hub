@@ -4,8 +4,8 @@ import {
   DEFAULT_GEMINI_PRIMARY_MODEL,
   evaluateCouponWithKeywords,
   matchCouponsWithGemini,
-} from '../services/gemini-promotion-coupon-matcher.js';
-import type { PromotionCouponWatchInput, ScrapedCoupon } from '../services/promotion-coupon-types.js';
+} from '../services/promotions/gemini-promotion-coupon-matcher.js';
+import type { PromotionCouponWatchInput, ScrapedCoupon } from '../services/promotions/promotion-coupon-types.js';
 
 const sampleWatch: PromotionCouponWatchInput = {
   id: 'watch-1',
@@ -183,7 +183,7 @@ describe('gemini-promotion-coupon-matcher', () => {
     );
 
     expect(result.aiStatus).toBe('OK');
-    expect(result.modelUsed).toBe(DEFAULT_GEMINI_FALLBACK_MODEL);
+    expect(result.modelUsed).toBe(`${DEFAULT_GEMINI_PRIMARY_MODEL} -> ${DEFAULT_GEMINI_FALLBACK_MODEL}`);
     expect(result.limitations[0]).toContain(DEFAULT_GEMINI_FALLBACK_MODEL);
   });
 

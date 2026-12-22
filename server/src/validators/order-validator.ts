@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flattenZodErrors, isoDateSchema } from '../lib/validation.js';
 import type { CreateOrderInput, UpdateOrderInput } from '../types/order.js';
 
 /**
@@ -21,9 +22,7 @@ export const createOrderSchema = z.object({
     .number()
     .min(0, 'price must be 0 or greater'),
 
-  orderDate: z
-    .string()
-    .date(),
+  orderDate: isoDateSchema,
 
   // Contracted rate at purchase time — optional, for TREASURY and FIXED_INCOME orders (e.g. 6.5 or 100)
   contractedRate: z
@@ -43,9 +42,7 @@ export const createOrderSchema = z.object({
     .optional(),
 
   // Optional maturity date per order tranche (YYYY-MM-DD)
-  maturityDate: z
-    .string()
-    .date()
+  maturityDate: isoDateSchema
     .nullable()
     .optional(),
 
@@ -59,7 +56,7 @@ export const createOrderSchema = z.object({
 }).superRefine((data, ctx) => {
   if (data.type !== 'SPLIT' && data.price <= 0) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'price must be greater than 0',
       path: ['price'],
     });
@@ -85,12 +82,7 @@ export function validateCreateOrderInput(raw: unknown):
   if (parsed.success) {
     return { success: true, data: parsed.data as CreateOrderInput };
   }
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -115,10 +107,7 @@ export const updateOrderSchema = z.object({
     .min(0, 'price must be 0 or greater')
     .optional(),
 
-  orderDate: z
-    .string()
-    .date()
-    .optional(),
+  orderDate: isoDateSchema.optional(),
 
   // Pass null to clear a previously recorded rate
   contractedRate: z
@@ -138,9 +127,7 @@ export const updateOrderSchema = z.object({
     .optional(),
 
   // Pass null to clear a previously recorded maturity date
-  maturityDate: z
-    .string()
-    .date()
+  maturityDate: isoDateSchema
     .nullable()
     .optional(),
 
@@ -174,10 +161,5 @@ export function validateUpdateOrderInput(raw: unknown):
     return { success: true, data: parsed.data as UpdateOrderInput };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }

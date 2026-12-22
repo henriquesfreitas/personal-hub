@@ -66,6 +66,7 @@ model Investment {
   comments               Comment[]
   corporateEvents        CorporateEvent[]
 
+  @@index([archivedAt, type])
   @@map("investments")
 }
 
@@ -91,6 +92,7 @@ model Order {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
+  @@index([investmentId, orderDate, createdAt])
   @@map("orders")
 }
 
@@ -102,6 +104,7 @@ model Comment {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
+  @@index([investmentId, createdAt])
   @@map("comments")
 }
 
@@ -231,7 +234,7 @@ model AdminSession {
   expiresAt DateTime
   createdAt DateTime  @default(now())
 
-  @@index([token])
+  @@index([adminId])
   @@index([expiresAt])
   @@map("admin_sessions")
 }
@@ -346,6 +349,7 @@ model ConcursoSearchRun {
   createdAt                DateTime                  @default(now())
   updatedAt                DateTime                  @updatedAt
 
+  @@index([status])
   @@index([startedAt])
   @@map("concurso_search_runs")
 }
@@ -577,6 +581,7 @@ model CorporateEventCheckRun {
   createdAt             DateTime                       @default(now())
   updatedAt             DateTime                       @updatedAt
 
+  @@index([status])
   @@index([startedAt])
   @@map("corporate_event_check_runs")
 }
@@ -702,6 +707,7 @@ model StreamingSyncRun {
   createdAt                   DateTime                 @default(now())
   updatedAt                   DateTime                 @updatedAt
 
+  @@index([status])
   @@index([startedAt])
   @@map("streaming_sync_runs")
 }

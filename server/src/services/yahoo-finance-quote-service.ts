@@ -8,67 +8,111 @@ interface CacheEntry {
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CACHE_ENTRIES = 500;
+const MAX_CONCURRENT_FETCHES = 5;
 
-// Module-level cache — lives for the process lifetime.
-// Using a plain Map is sufficient for a single-process dev/prod setup.
 const quoteCache = new Map<string, CacheEntry>();
+const inFlightRequests = new Map<string, Promise<MarketQuote | null>>();
+
+function pruneExpiredAndEnforceLimit(now: number): void {
+  for (const [key, entry] of quoteCache.entries()) {
+    if (now >= entry.expiresAt) {
+      quoteCache.delete(key);
+    }
+  }
+  while (quoteCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = quoteCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    quoteCache.delete(oldestKey);
+  }
+}
 
 /**
  * Returns the Yahoo Finance ticker symbol for a given user-provided ticker.
  * Rule: if the ticker has no dot suffix, append ".SA" (Brazilian B3 stocks).
  * Tickers that already carry a suffix (e.g. "BTC-USD", "AAPL") are used as-is.
- *
- * @example resolveYahooSymbol('ITUB3')  → 'ITUB3.SA'
- * @example resolveYahooSymbol('BTC-USD') → 'BTC-USD'
  */
 export function resolveYahooSymbol(ticker: string): string {
   return ticker.includes('.') ? ticker : `${ticker}.SA`;
 }
 
 /**
- * Fetches a single quote with 5-minute in-memory cache.
+ * Fetches a single quote with a bounded 5-minute LRU/TTL in-memory cache and
+ * in-flight request coalescing so concurrent callers share one Yahoo request.
  * Returns null on network failure or invalid ticker.
- *
- * @example
- *   const quote = await fetchQuote('ITUB3');
- *   // { currentPrice: 29.50, dailyChangePercent: 1.2 } | null
  */
 export async function fetchQuote(ticker: string): Promise<MarketQuote | null> {
   const symbol = resolveYahooSymbol(ticker);
+  const now = Date.now();
   const cached = quoteCache.get(symbol);
 
-  if (cached !== undefined && Date.now() < cached.expiresAt) {
-    return cached.value;
+  if (cached !== undefined) {
+    if (now < cached.expiresAt) {
+      // Refresh LRU insertion order on hit.
+      quoteCache.delete(symbol);
+      quoteCache.set(symbol, cached);
+      return cached.value;
+    }
+    quoteCache.delete(symbol);
   }
 
-  const quote = await fetchRawQuote(symbol);
-  // A transient Yahoo/network failure must not turn into a five-minute outage.
-  // Cache only usable quotes so the next request can try Yahoo again.
-  if (quote !== null) {
-    quoteCache.set(symbol, { value: quote, expiresAt: Date.now() + CACHE_TTL_MS });
+  const existingInFlight = inFlightRequests.get(symbol);
+  if (existingInFlight) {
+    return existingInFlight;
   }
-  return quote;
+
+  const pending = (async (): Promise<MarketQuote | null> => {
+    try {
+      const quote = await fetchRawQuote(symbol);
+      // Cache only usable quotes so transient Yahoo failures retry on the next request.
+      if (quote !== null) {
+        const writeNow = Date.now();
+        pruneExpiredAndEnforceLimit(writeNow);
+        quoteCache.set(symbol, { value: quote, expiresAt: writeNow + CACHE_TTL_MS });
+      }
+      return quote;
+    } finally {
+      inFlightRequests.delete(symbol);
+    }
+  })();
+
+  inFlightRequests.set(symbol, pending);
+  return pending;
 }
 
 /**
- * Batch-fetches quotes for multiple tickers concurrently.
+ * Batch-fetches quotes for multiple tickers with bounded concurrency.
  * Individual failures don't affect other tickers — each returns null independently.
- *
- * @example
- *   const quotes = await fetchQuotes(['ITUB3', 'VALE3']);
- *   // Map { 'ITUB3' => { currentPrice: 29.5, ... }, 'VALE3' => null }
  */
-export async function fetchQuotes(tickers: string[]): Promise<Map<string, MarketQuote | null>> {
-  const results = await Promise.all(
-    tickers.map(async (ticker) => {
+export async function fetchQuotes(
+  tickers: string[],
+  concurrency: number = MAX_CONCURRENT_FETCHES,
+): Promise<Map<string, MarketQuote | null>> {
+  if (tickers.length === 0) {
+    return new Map();
+  }
+
+  const results = new Map<string, MarketQuote | null>();
+  const workerCount = Math.min(Math.max(1, concurrency), tickers.length);
+  let cursor = 0;
+
+  async function worker(): Promise<void> {
+    while (cursor < tickers.length) {
+      const index = cursor;
+      cursor += 1;
+      const ticker = tickers[index];
+      if (ticker === undefined) continue;
       const quote = await fetchQuote(ticker);
-      return [ticker, quote] as const;
-    }),
-  );
-  return new Map(results);
+      results.set(ticker, quote);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
 
-/** Exposed for testing: clears the in-memory cache. */
+/** Exposed for testing: clears the in-memory cache and pending map. */
 export function clearQuoteCache(): void {
   quoteCache.clear();
+  inFlightRequests.clear();
 }

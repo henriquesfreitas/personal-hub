@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { ConflictError, NotFoundError, UnprocessableEntityError } from '../lib/errors.js';
+
+const INV_1 = '00000000-0000-4000-8000-000000000001';
+const ORD_1 = '00000000-0000-4000-8000-000000000011';
 
 const fakeService = {
   createOrder: vi.fn(),
@@ -16,16 +20,15 @@ vi.mock('../services/order-service.js', () => ({
 
 vi.mock('../lib/prisma-client.js', () => ({ prisma: {} }));
 
-const { createOrderRouter } = await import('../routes/order-routes.js');
+const { createInvestmentOrderRouter, createOrdersRouter } = await import('../routes/order-routes.js');
+const { errorHandler } = await import('../middleware/error-middleware.js');
 
 function buildApp(): express.Express {
   const app = express();
   app.use(express.json());
-  app.use('/api', createOrderRouter());
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    res.status(500).json({ error: message });
-  });
+  app.use('/api/investments', createInvestmentOrderRouter());
+  app.use('/api/orders', createOrdersRouter());
+  app.use(errorHandler);
   return app;
 }
 
@@ -42,18 +45,24 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('order routes', () => {
   it('lists all orders and investment-specific orders', async () => {
-    fakeService.listAllOrders.mockResolvedValueOnce([{ id: 'o-1' }]);
-    fakeService.listOrders.mockResolvedValueOnce([{ id: 'o-2' }]);
+    fakeService.listAllOrders.mockResolvedValueOnce([{ id: ORD_1 }]);
+    fakeService.listOrders.mockResolvedValueOnce([{ id: ORD_1 }]);
     const app = buildApp();
 
     const allRes = await request(app).get('/api/orders');
-    const byInvRes = await request(app).get('/api/investments/inv-1/orders');
+    const byInvRes = await request(app).get(`/api/investments/${INV_1}/orders`);
 
     expect(allRes.status).toBe(200);
-    expect(allRes.body).toEqual([{ id: 'o-1' }]);
+    expect(allRes.body).toEqual([{ id: ORD_1 }]);
     expect(byInvRes.status).toBe(200);
-    expect(byInvRes.body).toEqual([{ id: 'o-2' }]);
-    expect(fakeService.listOrders).toHaveBeenCalledWith('inv-1');
+    expect(byInvRes.body).toEqual([{ id: ORD_1 }]);
+    expect(fakeService.listOrders).toHaveBeenCalledWith(INV_1);
+  });
+
+  it('rejects non-UUID path params with 400', async () => {
+    const res = await request(buildApp()).get('/api/investments/not-a-uuid/orders');
+    expect(res.status).toBe(400);
+    expect(fakeService.listOrders).not.toHaveBeenCalled();
   });
 
   describe('POST /api/investments/:id/orders', () => {
@@ -61,12 +70,12 @@ describe('order routes', () => {
       fakeService.createOrder.mockResolvedValueOnce(samplePosition);
 
       const res = await request(buildApp())
-        .post('/api/investments/inv-1/orders')
+        .post(`/api/investments/${INV_1}/orders`)
         .send(validOrderPayload);
 
       expect(res.status).toBe(201);
       expect(res.body).toEqual(samplePosition);
-      expect(fakeService.createOrder).toHaveBeenCalledWith('inv-1', expect.objectContaining({
+      expect(fakeService.createOrder).toHaveBeenCalledWith(INV_1, expect.objectContaining({
         type: 'BUY',
         quantity: 10,
         price: 25.5,
@@ -75,7 +84,7 @@ describe('order routes', () => {
 
     it('returns 400 on invalid order payload without calling service', async () => {
       const res = await request(buildApp())
-        .post('/api/investments/inv-1/orders')
+        .post(`/api/investments/${INV_1}/orders`)
         .send({ type: 'BUY', quantity: -5, price: 10, orderDate: '2026-04-10' });
 
       expect(res.status).toBe(400);
@@ -86,16 +95,16 @@ describe('order routes', () => {
     it('maps service domain errors to 404, 409, and 422', async () => {
       const app = buildApp();
 
-      fakeService.createOrder.mockRejectedValueOnce(new Error('Investment with id "inv-1" not found'));
-      const notFound = await request(app).post('/api/investments/inv-1/orders').send(validOrderPayload);
+      fakeService.createOrder.mockRejectedValueOnce(new NotFoundError(`Investment with id "${INV_1}" not found`));
+      const notFound = await request(app).post(`/api/investments/${INV_1}/orders`).send(validOrderPayload);
       expect(notFound.status).toBe(404);
 
-      fakeService.createOrder.mockRejectedValueOnce(new Error('Investment "ITUB3" is already archived'));
-      const archived = await request(app).post('/api/investments/inv-1/orders').send(validOrderPayload);
+      fakeService.createOrder.mockRejectedValueOnce(new ConflictError('Investment "ITUB3" is already archived'));
+      const archived = await request(app).post(`/api/investments/${INV_1}/orders`).send(validOrderPayload);
       expect(archived.status).toBe(409);
 
-      fakeService.createOrder.mockRejectedValueOnce(new Error('Sell quantity exceeds available position'));
-      const oversell = await request(app).post('/api/investments/inv-1/orders').send(validOrderPayload);
+      fakeService.createOrder.mockRejectedValueOnce(new UnprocessableEntityError('Sell quantity exceeds available position'));
+      const oversell = await request(app).post(`/api/investments/${INV_1}/orders`).send(validOrderPayload);
       expect(oversell.status).toBe(422);
     });
   });
@@ -105,17 +114,17 @@ describe('order routes', () => {
       fakeService.updateOrder.mockResolvedValueOnce(samplePosition);
 
       const res = await request(buildApp())
-        .put('/api/investments/inv-1/orders/ord-1')
+        .put(`/api/investments/${INV_1}/orders/${ORD_1}`)
         .send({ quantity: 20 });
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual(samplePosition);
-      expect(fakeService.updateOrder).toHaveBeenCalledWith('inv-1', 'ord-1', { quantity: 20 });
+      expect(fakeService.updateOrder).toHaveBeenCalledWith(INV_1, ORD_1, { quantity: 20 });
     });
 
     it('returns 400 on invalid update payload', async () => {
       const res = await request(buildApp())
-        .put('/api/investments/inv-1/orders/ord-1')
+        .put(`/api/investments/${INV_1}/orders/${ORD_1}`)
         .send({ quantity: 0 });
 
       expect(res.status).toBe(400);
@@ -125,14 +134,14 @@ describe('order routes', () => {
     it('maps update errors to 404, 409, and 422', async () => {
       const app = buildApp();
 
-      fakeService.updateOrder.mockRejectedValueOnce(new Error('Order "ord-1" not found'));
-      expect((await request(app).put('/api/investments/inv-1/orders/ord-1').send({ quantity: 5 })).status).toBe(404);
+      fakeService.updateOrder.mockRejectedValueOnce(new NotFoundError(`Order "${ORD_1}" not found`));
+      expect((await request(app).put(`/api/investments/${INV_1}/orders/${ORD_1}`).send({ quantity: 5 })).status).toBe(404);
 
-      fakeService.updateOrder.mockRejectedValueOnce(new Error('Investment is already archived'));
-      expect((await request(app).put('/api/investments/inv-1/orders/ord-1').send({ quantity: 5 })).status).toBe(409);
+      fakeService.updateOrder.mockRejectedValueOnce(new ConflictError('Investment is already archived'));
+      expect((await request(app).put(`/api/investments/${INV_1}/orders/${ORD_1}`).send({ quantity: 5 })).status).toBe(409);
 
-      fakeService.updateOrder.mockRejectedValueOnce(new Error('Order update would leave a negative position'));
-      expect((await request(app).put('/api/investments/inv-1/orders/ord-1').send({ quantity: 5 })).status).toBe(422);
+      fakeService.updateOrder.mockRejectedValueOnce(new UnprocessableEntityError('Order update would leave a negative position'));
+      expect((await request(app).put(`/api/investments/${INV_1}/orders/${ORD_1}`).send({ quantity: 5 })).status).toBe(422);
     });
   });
 
@@ -140,24 +149,24 @@ describe('order routes', () => {
     it('deletes an order and returns the recomputed position', async () => {
       fakeService.deleteOrder.mockResolvedValueOnce(samplePosition);
 
-      const res = await request(buildApp()).delete('/api/investments/inv-1/orders/ord-1');
+      const res = await request(buildApp()).delete(`/api/investments/${INV_1}/orders/${ORD_1}`);
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual(samplePosition);
-      expect(fakeService.deleteOrder).toHaveBeenCalledWith('inv-1', 'ord-1');
+      expect(fakeService.deleteOrder).toHaveBeenCalledWith(INV_1, ORD_1);
     });
 
     it('maps delete errors to 404, 409, and 422', async () => {
       const app = buildApp();
 
-      fakeService.deleteOrder.mockRejectedValueOnce(new Error('Order not found'));
-      expect((await request(app).delete('/api/investments/inv-1/orders/ord-1')).status).toBe(404);
+      fakeService.deleteOrder.mockRejectedValueOnce(new NotFoundError('Order not found'));
+      expect((await request(app).delete(`/api/investments/${INV_1}/orders/${ORD_1}`)).status).toBe(404);
 
-      fakeService.deleteOrder.mockRejectedValueOnce(new Error('Investment is already archived'));
-      expect((await request(app).delete('/api/investments/inv-1/orders/ord-1')).status).toBe(409);
+      fakeService.deleteOrder.mockRejectedValueOnce(new ConflictError('Investment is already archived'));
+      expect((await request(app).delete(`/api/investments/${INV_1}/orders/${ORD_1}`)).status).toBe(409);
 
-      fakeService.deleteOrder.mockRejectedValueOnce(new Error('Cannot delete this order because a later SELL would go negative'));
-      expect((await request(app).delete('/api/investments/inv-1/orders/ord-1')).status).toBe(422);
+      fakeService.deleteOrder.mockRejectedValueOnce(new UnprocessableEntityError('Cannot delete this order because a later SELL would go negative'));
+      expect((await request(app).delete(`/api/investments/${INV_1}/orders/${ORD_1}`)).status).toBe(422);
     });
   });
 });

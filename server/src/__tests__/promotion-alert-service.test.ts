@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePromotionAlert } from '../services/promotion-alert-service.js';
+import { evaluatePromotionAlert } from '../services/promotions/promotion-alert-service.js';
 
 describe('evaluatePromotionAlert', () => {
   it('triggers FIRST_DROP when active item drops to or below target and has never alerted', () => {

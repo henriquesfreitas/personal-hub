@@ -6,7 +6,7 @@ import {
   matchesDomain,
   readBoundedText,
   type DnsLookupFn,
-} from '../promotion-url-service.js';
+} from '../../lib/http-safe.js';
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; FinanceManagerConcursosBot/1.0)';
 const DEFAULT_DETAIL_TIMEOUT_MS = 12_000;

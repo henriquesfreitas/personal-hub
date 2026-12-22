@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '../generated/prisma/client.js';
-import { createPromotionCouponService } from '../services/promotion-coupon-service.js';
-import type { ScrapedCoupon } from '../services/promotion-coupon-types.js';
+import { createPromotionCouponService } from '../services/promotions/promotion-coupon-service.js';
+import type { ScrapedCoupon } from '../services/promotions/promotion-coupon-types.js';
 
 function makeWatchRow(overrides: Record<string, unknown> = {}) {
   const now = new Date('2026-12-20T12:00:00.000Z');

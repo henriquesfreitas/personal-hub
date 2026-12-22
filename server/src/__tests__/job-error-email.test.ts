@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sendJobErrorEmail } from '../jobs/job-error-email.js';
+import { sendJobErrorEmail } from '../lib/notifications.js';
 
 describe('sendJobErrorEmail', () => {
   afterEach(() => {
@@ -37,6 +37,6 @@ describe('sendJobErrorEmail', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('domain not verified', { status: 403 })));
 
     await expect(sendJobErrorEmail('price target alerts', new Error('Telegram 429')))
-      .rejects.toThrow('Resend error email failed (HTTP 403): domain not verified');
+      .rejects.toThrow('Resend email failed (HTTP 403): domain not verified');
   });
 });

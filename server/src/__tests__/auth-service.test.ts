@@ -202,9 +202,35 @@ describe('validateSession', () => {
     expect(result).toEqual({ adminId: 'admin-1' });
   });
 
-  it('updates expiresAt (sliding window) on valid session using the hashed token', async () => {
+  it('does NOT write to DB when session expiry is within the 24-hour refresh threshold', async () => {
+    const hashed = hashSessionToken('fresh-tok');
+    const session = makeSession({
+      token: hashed,
+      expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
+    });
+    const sessionFindUnique = vi.fn().mockResolvedValue(session);
+    const sessionUpdate = vi.fn().mockResolvedValue({});
+    const db = makeFakePrisma({
+      adminSessionFindUnique: sessionFindUnique,
+      adminSessionUpdate: sessionUpdate,
+    });
+
+    const svc = createAuthService({ db });
+    const result = await svc.validateSession('fresh-tok');
+
+    expect(result).toEqual({ adminId: 'admin-1' });
+    expect(sessionFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { token: hashed } }),
+    );
+    expect(sessionUpdate).not.toHaveBeenCalled();
+  });
+
+  it('updates expiresAt (sliding window) when stored expiry is more than 24h stale using the hashed token', async () => {
     const hashed = hashSessionToken('tok');
-    const session = makeSession({ token: hashed });
+    const session = makeSession({
+      token: hashed,
+      expiresAt: new Date(Date.now() + 88 * 24 * 60 * 60 * 1000),
+    });
     const sessionFindUnique = vi.fn().mockResolvedValue(session);
     const sessionUpdate = vi.fn().mockResolvedValue({});
     const db = makeFakePrisma({

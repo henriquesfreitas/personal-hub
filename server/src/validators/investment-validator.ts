@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flattenZodErrors } from '../lib/validation.js';
 import type {
   CreateInvestmentInput,
   CreateTreasuryInvestmentInput,
@@ -118,12 +119,7 @@ export function validateCreateInvestmentInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -147,12 +143,7 @@ export function validateUpdateSectorInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -200,12 +191,7 @@ export function validateUpdateTargetPricesInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /** Recommendation score is an integer from 1 (lowest) to 5 (best), or null to clear it. */
@@ -220,12 +206,7 @@ export function validateUpdateInvestmentRecommendationInput(raw: unknown):
 
   if (parsed.success) return { success: true, data: parsed.data };
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -236,9 +217,7 @@ export function validateUpdateInvestmentRecommendationInput(raw: unknown):
  *   createTreasuryInvestmentSchema.parse({ treasuryProductId: 'some-uuid' })
  */
 export const createTreasuryInvestmentSchema = z.object({
-  treasuryProductId: z
-    .string({ error: 'treasuryProductId must be a string' })
-    .uuid('treasuryProductId must be a valid UUID'),
+  treasuryProductId: z.uuid('treasuryProductId must be a valid UUID'),
 });
 
 /**
@@ -257,12 +236,7 @@ export function validateCreateTreasuryInvestmentInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -300,12 +274,7 @@ export function validateCreateFixedIncomeInvestmentInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /**
@@ -339,12 +308,7 @@ export function validateUpdateCurrentValueInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }
 
 /** Zod schema for toggling corporate events monitoring on an active STOCK investment. */
@@ -363,10 +327,5 @@ export function validateUpdateCorporateEventMonitoringInput(raw: unknown):
     return { success: true, data: parsed.data };
   }
 
-  const errors: Record<string, string[]> = {};
-  for (const issue of parsed.error.issues) {
-    const field = issue.path.join('.') || '_root';
-    (errors[field] ??= []).push(issue.message);
-  }
-  return { success: false, errors };
+  return { success: false, errors: flattenZodErrors(parsed.error) };
 }

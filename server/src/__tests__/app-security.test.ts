@@ -54,12 +54,22 @@ describe('application security responses', () => {
     expect(response.headers['x-powered-by']).toBeUndefined();
   });
 
-  it('returns a generic error response while logging structured Error details including stack', async () => {
-    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('returns 400 on malformed JSON payloads instead of 500', async () => {
     const response = await request(createApp())
       .post('/api/auth/login')
       .set('Content-Type', 'application/json')
       .send('{"username":');
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: 'Invalid JSON payload' });
+  });
+
+  it('returns a generic 500 response while logging structured Error details including stack', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fakePrisma.adminSession.findUnique.mockRejectedValueOnce(new Error('DB connection lost'));
+    const response = await request(createApp())
+      .get('/api/investments')
+      .set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`);
 
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ error: 'Internal server error' });
@@ -69,9 +79,9 @@ describe('application security responses', () => {
       message: string;
       err: { name?: string; message?: string; stack?: string };
     };
-    expect(parsedLog.message).toContain('Unexpected end of JSON input');
-    expect(parsedLog.err.name).toBe('SyntaxError');
-    expect(parsedLog.err.stack).toContain('SyntaxError');
+    expect(parsedLog.message).toContain('DB connection lost');
+    expect(parsedLog.err.name).toBe('Error');
+    expect(parsedLog.err.stack).toContain('DB connection lost');
   });
 
   it('rejects state-changing /api requests from untrusted origins via CSRF middleware', async () => {

@@ -3,7 +3,9 @@ import type {
   PromotionCouponMatch,
   PromotionCouponSource,
   PromotionWatch,
-} from '../generated/prisma/client.js';
+} from '../../generated/prisma/client.js';
+import { ConflictError } from '../../lib/errors.js';
+import { toIsoOrNull, toNumberOrNull } from '../../lib/text.js';
 import {
   buildCouponFingerprint,
   calculateEstimatedCouponPrice,
@@ -26,27 +28,6 @@ import type {
   PromotionCouponWatchInput,
   StoreCouponTarget,
 } from './promotion-coupon-types.js';
-
-interface DecimalLike {
-  toNumber(): number;
-}
-
-function toNumberOrNull(value: DecimalLike | number | string | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  if (typeof value === 'object' && typeof value.toNumber === 'function') {
-    return value.toNumber();
-  }
-  return null;
-}
-
-function toIsoOrNull(value: Date | null | undefined): string | null {
-  return value ? value.toISOString() : null;
-}
 
 export function serializeCouponMatch(row: PromotionCouponMatch): PromotionCouponMatchDto {
   return {
@@ -74,7 +55,7 @@ export function serializeCouponMatch(row: PromotionCouponMatch): PromotionCoupon
   };
 }
 
-export class PromotionCouponSyncInProgressError extends Error {
+export class PromotionCouponSyncInProgressError extends ConflictError {
   constructor(message = 'A coupon check is already in progress') {
     super(message);
     this.name = 'PromotionCouponSyncInProgressError';

@@ -1,4 +1,10 @@
-import { inflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { inflateRaw as inflateRawCallback } from 'node:zlib';
+import { readBoundedBuffer } from '../../../lib/http-safe.js';
+
+const inflateRawAsync = promisify(inflateRawCallback);
+const MAX_CVM_ZIP_BYTES = 50 * 1024 * 1024;
+const MAX_CVM_UNCOMPRESSED_BYTES = 120 * 1024 * 1024;
 import type {
   CorporateEventSourceFetchResult,
   MonitoredInvestmentTarget,
@@ -42,7 +48,10 @@ const HIGH_SIGNAL_IPE_CATEGORIES: readonly RegExp[] = [
  * Extracts the first CSV file from a standard ZIP archive buffer using Node's built-in zlib.
  * Supports stored (method 0) and deflate (method 8) entries with zero external dependencies.
  */
-export function extractCsvFromZipBuffer(buffer: Buffer): string {
+export async function extractCsvFromZipBuffer(
+  buffer: Buffer,
+  maxOutputLength: number = MAX_CVM_UNCOMPRESSED_BYTES,
+): Promise<string> {
   // Locate End of Central Directory (EOCD) record signature 0x06054b50
   const minOffset = Math.max(0, buffer.length - 65_557);
   let eocdOffset = -1;
@@ -67,6 +76,7 @@ export function extractCsvFromZipBuffer(buffer: Buffer): string {
 
     const compressionMethod = buffer.readUInt16LE(cursor + 10);
     const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
     const fileNameLength = buffer.readUInt16LE(cursor + 28);
     const extraLength = buffer.readUInt16LE(cursor + 30);
     const commentLength = buffer.readUInt16LE(cursor + 32);
@@ -89,13 +99,28 @@ export function extractCsvFromZipBuffer(buffer: Buffer): string {
     const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compressedSize > buffer.length) {
+      throw new Error('Invalid ZIP archive: truncated entry payload');
+    }
+    if (uncompressedSize > maxOutputLength) {
+      throw new Error(
+        `ZIP entry uncompressed size (${String(uncompressedSize)} bytes) exceeds limit (${String(maxOutputLength)} bytes)`,
+      );
+    }
     const compressedSlice = buffer.subarray(dataStart, dataStart + compressedSize);
 
     let uncompressed: Buffer;
     if (compressionMethod === 0) {
+      if (compressedSlice.byteLength > maxOutputLength) {
+        throw new Error(
+          `ZIP entry exceeds maximum allowed uncompressed size (${String(maxOutputLength)} bytes)`,
+        );
+      }
       uncompressed = compressedSlice;
     } else if (compressionMethod === 8) {
-      uncompressed = inflateRawSync(compressedSlice);
+      uncompressed = (await inflateRawAsync(compressedSlice, {
+        maxOutputLength,
+      })) as Buffer;
     } else {
       throw new Error(`Unsupported ZIP compression method: ${String(compressionMethod)}`);
     }
@@ -263,8 +288,10 @@ export async function fetchCvmIpeCandidates(
 
     let csvText: string;
     try {
-      const arrayBuf = await response.arrayBuffer();
-      csvText = extractCsvFromZipBuffer(Buffer.from(arrayBuf));
+      const zipBuffer = await readBoundedBuffer(response, MAX_CVM_ZIP_BYTES, {
+        throwOnOverflow: true,
+      });
+      csvText = await extractCsvFromZipBuffer(zipBuffer, MAX_CVM_UNCOMPRESSED_BYTES);
     } catch (error: unknown) {
       failedYears += 1;
       lastError = error instanceof Error ? error.message : 'Failed to extract CVM IPE ZIP';

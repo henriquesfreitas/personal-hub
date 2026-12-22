@@ -295,23 +295,33 @@ describe('Protected route access', () => {
     expect(res.body).toMatchObject({ admin: { id: adminId } });
   });
 
-  it('refreshes session expiry on each validated request (sliding window, Req 2.2)', async () => {
+  it('throttles fresh session expiry writes and refreshes once >24h stale (sliding window, Req 2.2)', async () => {
     const cookie = await loginAndGetCookie();
 
-    // Record expiry before the second request
-    const [sessionBefore] = await prisma.adminSession.findMany({ where: { adminId } });
-    const expiryBefore = sessionBefore?.expiresAt.getTime() ?? 0;
+    // Fresh session (<24h stale) skips redundant DB writes
+    const [sessionFresh] = await prisma.adminSession.findMany({ where: { adminId } });
+    const freshExpiryBefore = sessionFresh?.expiresAt.getTime() ?? 0;
 
-    // Small pause so the update timestamp is measurably different
     await new Promise((r) => setTimeout(r, 50));
+    await request(app).get('/api/auth/me').set('Cookie', cookie);
+
+    const [sessionAfterFresh] = await prisma.adminSession.findMany({ where: { adminId } });
+    expect(sessionAfterFresh?.expiresAt.getTime()).toBe(freshExpiryBefore);
+
+    // Backdate expiresAt by 25 hours so the session exceeds the 24h refresh threshold
+    const staleExpiry = new Date(freshExpiryBefore - 25 * 60 * 60 * 1000);
+    await prisma.adminSession.update({
+      where: { id: sessionFresh!.id },
+      data: { expiresAt: staleExpiry },
+    });
 
     await request(app).get('/api/auth/me').set('Cookie', cookie);
 
-    const [sessionAfter] = await prisma.adminSession.findMany({ where: { adminId } });
-    const expiryAfter = sessionAfter?.expiresAt.getTime() ?? 0;
+    const [sessionAfterStale] = await prisma.adminSession.findMany({ where: { adminId } });
+    const expiryAfter = sessionAfterStale?.expiresAt.getTime() ?? 0;
 
-    // Expiry must have been pushed forward
-    expect(expiryAfter).toBeGreaterThan(expiryBefore);
+    // Expiry must have been pushed forward to ~full window again
+    expect(expiryAfter).toBeGreaterThan(freshExpiryBefore);
   });
 });
 

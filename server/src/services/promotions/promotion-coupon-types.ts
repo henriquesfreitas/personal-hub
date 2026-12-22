@@ -2,7 +2,7 @@ import type {
   PromotionCouponDiscountType,
   PromotionCouponSource,
   PromotionStore,
-} from '../generated/prisma/client.js';
+} from '../../generated/prisma/client.js';
 
 export interface StoreCouponTarget {
   storeKey: string;

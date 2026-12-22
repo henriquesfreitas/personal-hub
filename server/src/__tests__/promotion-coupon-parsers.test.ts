@@ -6,7 +6,7 @@ import {
   parseMelhoresCartoesHtml,
   parsePelandoStoreHtml,
   resolveStoreCouponTarget,
-} from '../services/promotion-coupon-parsers.js';
+} from '../services/promotions/promotion-coupon-parsers.js';
 
 describe('promotion-coupon-parsers', () => {
   it('resolves canonical store targets for Amazon, Magalu, and OTHER Brazilian retailers', () => {

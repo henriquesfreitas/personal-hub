@@ -4,9 +4,15 @@ import type {
   ConcursoStatus,
   ConcursoWorkMode,
 } from '../../generated/prisma/client.js';
-import { sendJobErrorEmail } from '../../jobs/job-error-email.js';
+import { formatBrasiliaTimestamp, formatDatePtBr } from '../../lib/date.js';
+import {
+  chunkTelegramMessage,
+  sendJobErrorEmail,
+  sendTelegramMessage,
+  type SendTelegramOptions,
+} from '../../lib/notifications.js';
 
-const TELEGRAM_SAFE_CHUNK_LIMIT = 3_800;
+export { chunkTelegramMessage, sendTelegramMessage, type SendTelegramOptions };
 
 export interface NotifiableConcurso {
   id: string;
@@ -32,19 +38,6 @@ export interface ConcursoNotificationPayload {
   limitations: readonly string[];
   errorMessage: string | null;
   checkedAt?: Date;
-}
-
-export interface SendTelegramOptions {
-  botToken?: string;
-  chatId?: string;
-  fetchImpl?: typeof fetch;
-}
-
-function formatDatePtBr(date: Date | null): string | null {
-  if (!date) return null;
-  const iso = date.toISOString().slice(0, 10);
-  const [year, month, day] = iso.split('-');
-  return day && month && year ? `${day}/${month}/${year}` : iso;
 }
 
 function formatLocationLabel(concurso: NotifiableConcurso): string {
@@ -87,11 +80,7 @@ export function shouldSendConcursoTelegram(payload: ConcursoNotificationPayload)
 }
 
 export function buildConcursoNotificationText(payload: ConcursoNotificationPayload): string {
-  const checkedAt = (payload.checkedAt ?? new Date()).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
+  const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
 
   const lines: string[] = [];
 
@@ -143,82 +132,6 @@ export function buildConcursoNotificationText(payload: ConcursoNotificationPaylo
   }
 
   return lines.join('\n');
-}
-
-/** Splits long Telegram messages safely on line boundaries under Telegram's 4096-char limit. */
-export function chunkTelegramMessage(text: string, maxLength: number = TELEGRAM_SAFE_CHUNK_LIMIT): string[] {
-  if (text.length <= maxLength) return [text];
-
-  const lines = text.split('\n');
-  const chunks: string[] = [];
-  let current = '';
-
-  for (const rawLine of lines) {
-    let line = rawLine;
-    while (line.length > maxLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-      chunks.push(line.slice(0, maxLength));
-      line = line.slice(maxLength);
-    }
-
-    const candidate = current ? `${current}\n${line}` : line;
-    if (candidate.length > maxLength) {
-      if (current) chunks.push(current);
-      current = line;
-    } else {
-      current = candidate;
-    }
-  }
-
-  if (current || chunks.length === 0) {
-    chunks.push(current);
-  }
-
-  if (chunks.length === 1) return chunks;
-  return chunks.map((chunk, idx) => `(${String(idx + 1)}/${String(chunks.length)})\n${chunk}`);
-}
-
-export async function sendTelegramMessage(
-  text: string,
-  options: SendTelegramOptions = {},
-): Promise<void> {
-  const botToken = options.botToken ?? process.env['TELEGRAM_BOT_TOKEN'];
-  const chatId = options.chatId ?? process.env['TELEGRAM_CHAT_ID'];
-  const fetchImpl = options.fetchImpl ?? fetch;
-
-  if (!botToken && !chatId) {
-    throw new Error('Telegram is not configured');
-  }
-  if (!botToken || !chatId) {
-    throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must both be configured');
-  }
-
-  const chunks = chunkTelegramMessage(text);
-  for (const chunk of chunks) {
-    let response: Response;
-    try {
-      response = await fetchImpl(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: chunk,
-          disable_web_page_preview: true,
-        }),
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {
-      // Never propagate fetch error directly — it can include the token-bearing URL.
-      throw new Error('Telegram request failed before receiving a response');
-    }
-
-    if (!response.ok) {
-      throw new Error(`Telegram message failed (HTTP ${String(response.status)})`);
-    }
-  }
 }
 
 export interface DeliverConcursoNotificationsOptions extends SendTelegramOptions {
@@ -280,11 +193,7 @@ export function formatActiveConcursosStdout(
   const lines: string[] = ['📋 Finance Manager — Concursos TI (SC / Remoto / Nacional)'];
 
   if (latestRun) {
-    const when = latestRun.startedAt.toLocaleString('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    const when = formatBrasiliaTimestamp(latestRun.startedAt);
     const statusIcon =
       latestRun.status === 'SUCCESS'
         ? '✅'

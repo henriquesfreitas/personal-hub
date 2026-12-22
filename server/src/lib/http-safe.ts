@@ -3,23 +3,20 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
-import type { PromotionStore } from '../generated/prisma/client.js';
-
-export interface ParsedProductUrl {
-  normalizedUrl: string;
-  store: PromotionStore;
-  externalId: string | null;
-}
 
 export type DnsLookupFn = (
   hostname: string,
   options: { all: true },
 ) => Promise<Array<{ address: string; family: number }>>;
 
-const MAX_URL_LENGTH = 2048;
+export interface SsrfSafeFetchOptions {
+  fetchFn?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
+  allowedDomains?: ReadonlySet<string>;
+}
 
-const AMAZON_HOSTS = new Set(['amazon.com.br', 'amzn.to', 'a.co']);
-const MAGALU_HOSTS = new Set(['magazineluiza.com.br', 'magalu.com', 'maga.lu']);
+const DEFAULT_MAX_URL_LENGTH = 2048;
+const DEFAULT_MAX_ERROR_LENGTH = 500;
 
 export function matchesDomain(hostname: string, domains: ReadonlySet<string>): boolean {
   const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
@@ -61,7 +58,7 @@ export function isPrivateIpAddress(rawIp: string): boolean {
   return ipv6.range() !== 'unicast';
 }
 
-function isDisallowedHostname(hostname: string): boolean {
+export function isDisallowedHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
   if (!lower) return true;
   if (
@@ -77,91 +74,67 @@ function isDisallowedHostname(hostname: string): boolean {
   if (isIP(stripped) !== 0) {
     return isPrivateIpAddress(stripped);
   }
-  // Reject single-label hostnames (e.g. Docker service names like "postgres", "server", "nginx")
+  // Reject single-label hostnames (e.g. Docker service names like "postgres", "server", "nginx").
   if (!lower.includes('.')) {
     return true;
   }
   return false;
 }
 
-export function detectStoreFromUrl(url: URL): PromotionStore {
-  if (matchesDomain(url.hostname, AMAZON_HOSTS)) {
-    return 'AMAZON_BR';
-  }
-  if (matchesDomain(url.hostname, MAGALU_HOSTS)) {
-    return 'MAGALU';
-  }
-  return 'OTHER';
-}
-
-export function extractExternalId(url: URL, store: PromotionStore): string | null {
-  if (store === 'AMAZON_BR') {
-    const match = url.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d|product)\/([A-Za-z0-9]{10})(?:[/?]|$)/i);
-    if (match?.[1]) {
-      return match[1].toUpperCase();
-    }
-    return null;
-  }
-  if (store === 'MAGALU') {
-    const match = url.pathname.match(/\/p\/([A-Za-z0-9]{6,20})(?:\/|$)/i);
-    if (match?.[1]) {
-      return match[1].toLowerCase();
-    }
-    return null;
-  }
-  return null;
-}
-
-export function parseProductUrl(rawUrl: string): ParsedProductUrl {
+/**
+ * Validates that a URL is HTTP/HTTPS, uses standard port 80/443, has no embedded
+ * credentials, and points to a public internet hostname.
+ */
+export function parsePublicHttpUrl(
+  rawUrl: string,
+  options: { maxLength?: number; label?: string } = {},
+): URL {
+  const maxLength = options.maxLength ?? DEFAULT_MAX_URL_LENGTH;
+  const label = options.label ?? 'URL';
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > MAX_URL_LENGTH) {
-    throw new Error('Product URL must be between 1 and 2048 characters');
+  if (!trimmed || trimmed.length > maxLength) {
+    throw new Error(`${label} must be between 1 and ${String(maxLength)} characters`);
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('Product URL must be a valid HTTP or HTTPS URL');
+    throw new Error(`${label} must be a valid HTTP or HTTPS URL`);
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Product URL must use HTTP or HTTPS');
+    throw new Error(`${label} must use HTTP or HTTPS`);
   }
   if (parsed.username || parsed.password) {
-    throw new Error('Product URL must not contain credentials');
+    throw new Error(`${label} must not contain credentials`);
   }
   if (parsed.port !== '' && parsed.port !== '80' && parsed.port !== '443') {
-    throw new Error('Product URL must use standard HTTP/HTTPS ports (80 or 443)');
+    throw new Error(`${label} must use standard HTTP/HTTPS ports (80 or 443)`);
   }
   if (isDisallowedHostname(parsed.hostname)) {
-    throw new Error('Product URL must point to a public internet host');
+    throw new Error(`${label} must point to a public internet host`);
   }
 
-  const store = detectStoreFromUrl(parsed);
-  const externalId = extractExternalId(parsed, store);
-  return {
-    normalizedUrl: parsed.toString(),
-    store,
-    externalId,
-  };
+  return parsed;
 }
 
 /**
  * Validates that a URL is HTTP/HTTPS, uses port 80/443, has a public hostname,
- * and resolves only to public IPs.
+ * and resolves exclusively to global unicast public IPs.
  */
 export async function assertSafePublicUrl(
   rawUrl: string,
   lookupFn: DnsLookupFn = dnsLookup,
+  options: { maxLength?: number; label?: string } = {},
 ): Promise<URL> {
-  const { normalizedUrl } = parseProductUrl(rawUrl);
-  const parsed = new URL(normalizedUrl);
+  const parsed = parsePublicHttpUrl(rawUrl, options);
+  const label = options.label ?? 'URL';
   const bareHost = parsed.hostname.replace(/^\[|\]$/g, '');
 
   if (isIP(bareHost) !== 0) {
     if (isPrivateIpAddress(bareHost)) {
-      throw new Error('Product URL resolves to a private IP address');
+      throw new Error(`${label} resolves to a private IP address`);
     }
     return parsed;
   }
@@ -170,16 +143,16 @@ export async function assertSafePublicUrl(
   try {
     records = await lookupFn(bareHost, { all: true });
   } catch {
-    throw new Error('Could not resolve product host');
+    throw new Error(`Could not resolve host for ${label}`);
   }
 
   if (records.length === 0) {
-    throw new Error('Could not resolve product host');
+    throw new Error(`Could not resolve host for ${label}`);
   }
 
   for (const record of records) {
     if (isPrivateIpAddress(record.address)) {
-      throw new Error('Product URL resolves to a private IP address');
+      throw new Error(`${label} resolves to a private IP address`);
     }
   }
 
@@ -197,12 +170,12 @@ export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Age
       lookup(hostname, options, callback) {
         const bareHost = hostname.trim().replace(/^\[|\]$/g, '');
         if (isDisallowedHostname(bareHost)) {
-          callback(new Error('Product URL must point to a public internet host'), []);
+          callback(new Error('URL must point to a public internet host'), []);
           return;
         }
         if (isIP(bareHost) !== 0) {
           if (isPrivateIpAddress(bareHost)) {
-            callback(new Error('Product URL resolves to a private IP address'), []);
+            callback(new Error('URL resolves to a private IP address'), []);
             return;
           }
           const family = isIP(bareHost);
@@ -217,12 +190,12 @@ export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Age
         void lookupFn(bareHost, { all: true })
           .then((records) => {
             if (records.length === 0) {
-              callback(new Error('Could not resolve product host'), []);
+              callback(new Error('Could not resolve host'), []);
               return;
             }
             for (const record of records) {
               if (isPrivateIpAddress(record.address)) {
-                callback(new Error('Product URL resolves to a private IP address'), []);
+                callback(new Error('URL resolves to a private IP address'), []);
                 return;
               }
             }
@@ -244,7 +217,7 @@ export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Age
           })
           .catch((error: unknown) => {
             callback(
-              error instanceof Error ? error : new Error('Could not resolve product host'),
+              error instanceof Error ? error : new Error('Could not resolve host'),
               [],
             );
           });
@@ -262,12 +235,6 @@ function getDefaultSsrfDispatcher(): Agent {
   return defaultSsrfDispatcher;
 }
 
-export interface SsrfSafeFetchOptions {
-  fetchFn?: typeof fetch;
-  dnsLookup?: DnsLookupFn;
-  allowedDomains?: ReadonlySet<string>;
-}
-
 /**
  * Executes a single HTTP request (no automatic redirects) with SSRF protection.
  * - Live traffic (no custom `fetchFn`) uses an IP-pinned undici `Agent` so DNS
@@ -279,15 +246,16 @@ export async function fetchWithSsrfProtection(
   init: RequestInit = {},
   options: SsrfSafeFetchOptions = {},
 ): Promise<{ url: URL; response: Response }> {
-  const { normalizedUrl } = parseProductUrl(rawUrl);
-  const parsed = new URL(normalizedUrl);
+  const parsed = parsePublicHttpUrl(rawUrl, { label: 'Product URL' });
 
   if (options.allowedDomains && !matchesDomain(parsed.hostname, options.allowedDomains)) {
     throw new Error(`URL host "${parsed.hostname}" is not in the allowed domains list`);
   }
 
   if (options.fetchFn) {
-    const safeUrl = await assertSafePublicUrl(parsed.toString(), options.dnsLookup);
+    const safeUrl = await assertSafePublicUrl(parsed.toString(), options.dnsLookup, {
+      label: 'Product URL',
+    });
     const response = await options.fetchFn(safeUrl.toString(), {
       ...init,
       redirect: 'manual',
@@ -320,14 +288,34 @@ export async function fetchWithSsrfProtection(
 }
 
 /**
- * Reads a response body as UTF-8 text capped strictly at `maxBytes` bytes so
- * oversized or malicious upstream responses cannot exhaust memory.
+ * Reads a response body as raw bytes capped strictly at `maxBytes` bytes.
+ * Throws if `maxBytes` is exceeded when `throwOnOverflow` is true (useful for ZIP downloads).
  */
-export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) {
-    const text = await response.text();
-    return text.slice(0, maxBytes);
+export async function readBoundedBuffer(
+  response: Response,
+  maxBytes: number,
+  options: { throwOnOverflow?: boolean } = {},
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers.get('content-length');
+  if (options.throwOnOverflow && contentLengthHeader) {
+    const declaredLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      throw new Error(
+        `Response body (${String(declaredLength)} bytes) exceeds maximum allowed size (${String(maxBytes)} bytes)`,
+      );
+    }
   }
+
+  if (!response.body) {
+    const arrayBuf = await response.arrayBuffer();
+    if (options.throwOnOverflow && arrayBuf.byteLength > maxBytes) {
+      throw new Error(
+        `Response body (${String(arrayBuf.byteLength)} bytes) exceeds maximum allowed size (${String(maxBytes)} bytes)`,
+      );
+    }
+    return Buffer.from(arrayBuf.byteLength > maxBytes ? arrayBuf.slice(0, maxBytes) : arrayBuf);
+  }
+
   const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -338,6 +326,11 @@ export async function readBoundedText(response: Response, maxBytes: number): Pro
       if (readResult.done) break;
       const value = readResult.value;
       const remaining = maxBytes - total;
+      if (options.throwOnOverflow && value.byteLength > remaining) {
+        throw new Error(
+          `Response body exceeds maximum allowed size (${String(maxBytes)} bytes)`,
+        );
+      }
       if (remaining <= 0) break;
       if (value.byteLength <= remaining) {
         chunks.push(value);
@@ -352,11 +345,36 @@ export async function readBoundedText(response: Response, maxBytes: number): Pro
     await reader.cancel().catch(() => undefined);
   }
 
-  const combined = new Uint8Array(total);
+  const combined = Buffer.allocUnsafe(total);
   let offset = 0;
   for (const chunk of chunks) {
     combined.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(combined);
+  return combined;
+}
+
+/**
+ * Reads a response body as UTF-8 text capped strictly at `maxBytes` bytes so
+ * oversized or malicious upstream responses cannot exhaust memory.
+ */
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const buffer = await readBoundedBuffer(response, maxBytes);
+  return new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+}
+
+/** Redacts secret strings and query parameters from error messages before logging or storing. */
+export function sanitizeErrorMessage(
+  raw: string,
+  secrets: ReadonlyArray<string | undefined> = [],
+  maxLength = DEFAULT_MAX_ERROR_LENGTH,
+): string {
+  let clean = raw;
+  for (const secret of secrets) {
+    if (secret && secret.length > 0) {
+      clean = clean.replaceAll(secret, '[redacted]');
+    }
+  }
+  clean = clean.replace(/(api[_-]?key|token)\s*=\s*[^&\s]+/gi, '$1=[redacted]');
+  return clean.trim().slice(0, maxLength) || 'Unexpected fetch error';
 }

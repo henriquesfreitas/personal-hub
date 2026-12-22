@@ -1,4 +1,6 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../lib/errors.js';
+import { normalizeText } from '../lib/text.js';
 import { fetchQuotes, resolveYahooSymbol } from './yahoo-finance-quote-service.js';
 import { fetchRawPriceHistory, type PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
 import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
@@ -91,9 +93,7 @@ function toRecord(row: InvestmentRow): InvestmentRecord {
  * when the caller does not provide an explicit ticker (e.g. "CDB Banco Inter DI" -> "CDB-BANCO-INTER-DI").
  */
 function slugifyFixedIncomeTicker(fixedIncomeType: FixedIncomeType, displayName: string): string {
-  const normalized = displayName
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  const normalized = normalizeText(displayName)
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '-');
   const base = trimDashes(normalized);
@@ -152,7 +152,7 @@ export function createInvestmentService(db: PrismaClient) {
     async createInvestment(data: CreateInvestmentInput): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { ticker: data.ticker } });
       if (existing) {
-        throw new Error(`Ticker "${data.ticker}" is already registered`);
+        throw new ConflictError(`Ticker "${data.ticker}" is already registered`);
       }
       const record = await db.investment.create({
         data: { ticker: data.ticker, sector: data.sector, type: 'STOCK' },
@@ -172,11 +172,11 @@ export function createInvestmentService(db: PrismaClient) {
         where: { id: data.treasuryProductId },
       });
       if (!product) {
-        throw new Error(`Treasury product with id "${data.treasuryProductId}" not found`);
+        throw new NotFoundError(`Treasury product with id "${data.treasuryProductId}" not found`);
       }
       const existing = await db.investment.findUnique({ where: { ticker: product.slug } });
       if (existing) {
-        throw new Error(`"${product.name}" is already registered`);
+        throw new ConflictError(`"${product.name}" is already registered`);
       }
       const record = await db.investment.create({
         data: {
@@ -204,7 +204,7 @@ export function createInvestmentService(db: PrismaClient) {
 
       const existing = await db.investment.findUnique({ where: { ticker } });
       if (existing) {
-        throw new Error(`"${data.displayName}" (${ticker}) is already registered`);
+        throw new ConflictError(`"${data.displayName}" (${ticker}) is already registered`);
       }
 
       const record = await db.investment.create({
@@ -276,7 +276,7 @@ export function createInvestmentService(db: PrismaClient) {
     /** Fetches a year's daily closing prices for a stock investment. */
     async getPriceHistory(id: string, range: PriceHistoryRange = '1Y') {
       const investment = await db.investment.findUnique({ where: { id }, select: { ticker: true, type: true } });
-      if (!investment) throw new Error(`Investment with id "${id}" not found`);
+      if (!investment) throw new NotFoundError(`Investment with id "${id}" not found`);
       if (investment.type !== 'STOCK') return [];
       return fetchRawPriceHistory(resolveYahooSymbol(investment.ticker), range);
     },
@@ -305,10 +305,10 @@ export function createInvestmentService(db: PrismaClient) {
     async archiveInvestment(id: string): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       if (existing.archivedAt !== null) {
-        throw new Error(`Investment "${existing.ticker}" is already archived`);
+        throw new ConflictError(`Investment "${existing.ticker}" is already archived`);
       }
       const record = await db.investment.update({
         where: { id },
@@ -325,7 +325,7 @@ export function createInvestmentService(db: PrismaClient) {
     async updateSector(id: string, sector: string): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       const record = await db.investment.update({
         where: { id },
@@ -346,7 +346,7 @@ export function createInvestmentService(db: PrismaClient) {
     async updateTargetPrices(id: string, data: UpdateTargetPricesInput): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       const record = await db.investment.update({
         where: { id },
@@ -365,7 +365,7 @@ export function createInvestmentService(db: PrismaClient) {
     async updateRecommendation(id: string, data: UpdateInvestmentRecommendationInput): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       const record = await db.investment.update({
         where: { id },
@@ -387,7 +387,7 @@ export function createInvestmentService(db: PrismaClient) {
     async updateCurrentValue(id: string, data: UpdateCurrentValueInput): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       const record = await db.investment.update({
         where: { id },
@@ -407,13 +407,13 @@ export function createInvestmentService(db: PrismaClient) {
     ): Promise<InvestmentRecord> {
       const existing = await db.investment.findUnique({ where: { id } });
       if (!existing) {
-        throw new Error(`Investment with id "${id}" not found`);
+        throw new NotFoundError(`Investment with id "${id}" not found`);
       }
       if (existing.archivedAt !== null) {
-        throw new Error(`Investment "${existing.ticker}" is already archived`);
+        throw new ConflictError(`Investment "${existing.ticker}" is already archived`);
       }
       if (existing.type !== 'STOCK') {
-        throw new Error('Corporate events monitoring is only available for stock investments');
+        throw new BadRequestError('Corporate events monitoring is only available for stock investments');
       }
       const record = await db.investment.update({
         where: { id },

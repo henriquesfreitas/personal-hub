@@ -7,6 +7,9 @@ import type {
   StreamingSyncStatus,
   StreamingSyncTrigger,
 } from '../../generated/prisma/client.js';
+import { ConflictError } from '../../lib/errors.js';
+import { recoverStaleRuns, reserveSingleActiveRun } from '../../lib/sync-run.js';
+import { toNumberOrNull } from '../../lib/text.js';
 import {
   fetchJustWatchCatalogSlice,
   lookupWatchlistAvailability,
@@ -42,11 +45,11 @@ import type {
 const STALE_RUNNING_RUN_MS = 20 * 60 * 1_000;
 const MAX_AVAILABILITY_LOOKUPS_PER_RUN = 25;
 
-export class StreamingSyncAlreadyRunningError extends Error {
+export class StreamingSyncAlreadyRunningError extends ConflictError {
   readonly activeRunId: string;
 
   constructor(activeRunId: string) {
-    super('A streaming sync run is already in progress');
+    super('A streaming sync run is already in progress', { activeRunId });
     this.name = 'StreamingSyncAlreadyRunningError';
     this.activeRunId = activeRunId;
   }
@@ -72,12 +75,6 @@ interface MergedCatalogEntry {
   globoplayUrl: string | null;
 }
 
-function toNullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
-}
-
 /** Ensures the singleton StreamingConfig row exists and returns it. */
 export async function ensureStreamingConfig(db: PrismaClient): Promise<StreamingConfig> {
   return db.streamingConfig.upsert({
@@ -97,18 +94,7 @@ export async function recoverStaleRunningRuns(
   db: PrismaClient,
   now: Date = new Date(),
 ): Promise<void> {
-  const cutoff = new Date(now.getTime() - STALE_RUNNING_RUN_MS);
-  await db.streamingSyncRun.updateMany({
-    where: {
-      status: 'RUNNING',
-      startedAt: { lt: cutoff },
-    },
-    data: {
-      status: 'FAILED',
-      finishedAt: now,
-      errorMessage: 'Run exceeded maximum execution window and was marked failed.',
-    },
-  });
+  await recoverStaleRuns(db.streamingSyncRun, STALE_RUNNING_RUN_MS, now);
 }
 
 /** Reserves a RUNNING StreamingSyncRun row, throwing if another run is active. */
@@ -117,23 +103,19 @@ export async function reserveStreamingSyncRun(
   trigger: StreamingSyncTrigger,
   now: Date = new Date(),
 ): Promise<{ id: string; startedAt: Date }> {
-  await recoverStaleRunningRuns(db, now);
-  const active = await db.streamingSyncRun.findFirst({
-    where: { status: 'RUNNING' },
-    select: { id: true },
-  });
-  if (active) {
-    throw new StreamingSyncAlreadyRunningError(active.id);
-  }
-
-  return db.streamingSyncRun.create({
-    data: {
-      trigger,
-      status: 'RUNNING',
-      startedAt: now,
+  return reserveSingleActiveRun(
+    db.streamingSyncRun as unknown as Parameters<typeof reserveSingleActiveRun>[0],
+    {
+      staleMs: STALE_RUNNING_RUN_MS,
+      now,
+      data: {
+        trigger,
+        status: 'RUNNING',
+        startedAt: now,
+      },
+      createAlreadyRunningError: (activeRunId) => new StreamingSyncAlreadyRunningError(activeRunId),
     },
-    select: { id: true, startedAt: true },
-  });
+  );
 }
 
 function mergeCatalogEntries(items: readonly NormalizedCatalogTitle[]): MergedCatalogEntry[] {
@@ -269,7 +251,7 @@ export async function runStreamingSync(
 
   try {
     const config = await ensureStreamingConfig(db);
-    const minImdbRating = toNullableNumber(config.minImdbRating) ?? 7.0;
+    const minImdbRating = toNumberOrNull(config.minImdbRating) ?? 7.0;
 
     const runCatalog = scope === 'ALL' || scope === 'CATALOG';
     const shouldSkipScheduledWatchlist =
@@ -502,7 +484,7 @@ export async function runStreamingSync(
       const globoClean = isSliceOk('GLOBOPLAY', 'MOVIE') && isSliceOk('GLOBOPLAY', 'SERIES');
 
       for (const row of byId.values()) {
-        const rating = toNullableNumber(row.imdbRating);
+        const rating = toNumberOrNull(row.imdbRating);
         const qualifiesForCatalogPrune = rating !== null && rating >= minImdbRating;
         if (!qualifiesForCatalogPrune) continue;
 
@@ -705,7 +687,7 @@ export async function runStreamingSync(
       id: row.id,
       title: row.title,
       mediaType: row.mediaType,
-      imdbRating: toNullableNumber(row.imdbRating),
+      imdbRating: toNumberOrNull(row.imdbRating),
       platforms: row.platforms,
       hboMaxUrl: row.hboMaxUrl,
       globoplayUrl: row.globoplayUrl,
