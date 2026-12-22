@@ -44,6 +44,23 @@ report_step() {
   printf 'BOT_STEP:%s\n' "$1"
 }
 
+NGINX_DEFAULT_CONF="nginx/conf.d/default.conf"
+SAVED_NGINX_CONF=""
+
+restore_nginx_conf() {
+  if [[ -n "$SAVED_NGINX_CONF" && -f "$SAVED_NGINX_CONF" ]]; then
+    mkdir -p "$(dirname "$NGINX_DEFAULT_CONF")"
+    cp "$SAVED_NGINX_CONF" "$NGINX_DEFAULT_CONF"
+    chmod 644 "$NGINX_DEFAULT_CONF"
+    rm -f "$SAVED_NGINX_CONF"
+    SAVED_NGINX_CONF=""
+  fi
+}
+
+trap restore_nginx_conf EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [[ "$MODE" == "restart" ]]; then
   report_step restart
   echo "→ Restarting all production Compose services..."
@@ -74,7 +91,25 @@ fi
 
 report_step pull
 echo "→ Pulling latest changes from origin/master..."
+# Production SSL scripts (setup-ssl.sh / setup-ssl-selfsigned.sh) overwrite the
+# tracked nginx/conf.d/default.conf with the host's HTTPS config. Preserve any
+# unstaged local Nginx config across the pull so upstream changes to the default
+# template never block git pull --ff-only.
+if [[ -f "$NGINX_DEFAULT_CONF" ]] \
+  && ! git diff --quiet -- "$NGINX_DEFAULT_CONF" \
+  && git diff --cached --quiet -- "$NGINX_DEFAULT_CONF"; then
+  tmp_nginx_conf="$(mktemp)"
+  if cp "$NGINX_DEFAULT_CONF" "$tmp_nginx_conf"; then
+    SAVED_NGINX_CONF="$tmp_nginx_conf"
+    git checkout -- "$NGINX_DEFAULT_CONF"
+  else
+    rm -f "$tmp_nginx_conf"
+    exit 1
+  fi
+fi
+
 git pull --ff-only origin master
+restore_nginx_conf
 
 if [[ "$MODE" == "pull" ]]; then
   echo "✓ Git pull completed successfully. Containers were not changed."

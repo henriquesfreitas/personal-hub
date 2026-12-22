@@ -279,7 +279,7 @@ The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your
 
 ### Routine production updates
 
-For routine updates on the VPS, run `bash scripts/update-prod.sh` with one of these modes. Pull and deployment modes require the `master` branch and pull `origin/master` with fast-forward only. Local uncommitted changes are allowed; the script continues only if the pull succeeds. Docker builds use the resulting working tree, including any remaining local changes. Restart and test modes skip Git; restart restarts all production Compose services, including Postgres, while test builds and runs the isolated test profile without changing live services:
+For routine updates on the VPS, run `bash scripts/update-prod.sh` with one of these modes. Pull and deployment modes require the `master` branch and pull `origin/master` with fast-forward only. Local uncommitted changes are allowed; the script continues only if the pull succeeds. Unstaged local SSL customizations in `nginx/conf.d/default.conf` are automatically preserved across `git pull --ff-only` so upstream changes to the pre-SSL default config do not block updates. Docker builds use the resulting working tree, including any remaining local changes. Restart and test modes skip Git; restart restarts all production Compose services, including Postgres, while test builds and runs the isolated test profile without changing live services:
 
 ```bash
 bash scripts/update-prod.sh auto          # pull master and rebuild/migrate/reload only what changed
