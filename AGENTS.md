@@ -31,7 +31,7 @@
 - Keep local and VPS setup paths reproducible and in sync. When setup requirements or runtime configuration change, inspect and update the applicable local setup flow (`README.md`, `docs/LOCAL_SETUP.md`, `docker-compose.dev.yml`, and `scripts/dev.mjs`) and VPS setup/deploy scripts (`docs/PRODUCTION_VPS_SETUP.md`, `scripts/setup-vps.sh`, `scripts/setup-prod-config.sh`, `scripts/deploy.sh`, `scripts/install-prod-test-schedule.sh`, and the SSL installers). Preserve environment-specific settings and never put secrets in repository setup files.
 - Preserve the existing English and Portuguese UI support when changing user-facing copy.
 - Do not hand-edit generated shadcn primitives under `client/src/components/ui/`; update them through the project's shadcn tooling when needed.
-- Preserve security boundaries: do not expose secrets, password hashes, or session tokens in client responses or logs. When changing routes, preserve authentication and permission checks.
+- Preserve security boundaries and public-repo privacy: do not expose secrets, password hashes, or session tokens in client responses or logs. Never commit real secrets, production domains/URLs, VPS IPs, personal financial data/ledgers/one-off seed scripts, personal account IDs (e.g. IMDb user IDs), or real personal/third-party names or paths—always use `*.example.com` domains, placeholder IDs, environment variables, or DB config (see [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md)). When changing routes, preserve authentication and permission checks.
 
 ## Documentation maintenance (existing & new modules)
 
@@ -52,7 +52,7 @@ Keep markdown documentation accurate and modular in the same change as code edit
 ## Tests and checks
 
 - For behavior changes, add or update focused tests where the project has test coverage for that area. Prefer tests for the changed behavior over arbitrary coverage targets.
-- Run the relevant checks when the user asks for verification or the task requires it. Report checks that were not run; do not claim they passed.
+- Keep `npm --prefix server run lint`, `npm --prefix client run lint`, builds, and affected tests clean (0 lint/type errors). Run the relevant checks when the user asks for verification or the task requires it. Report checks that were not run; do not claim they passed.
 
 ## Sources of truth
 

@@ -13,8 +13,11 @@ import { sanitizePosterUrl } from './justwatch-client.js';
 import { classifyStreamingMediaType } from './novela-classifier.js';
 import type { NormalizedWatchlistTitle, WatchlistFetchResult } from './types.js';
 
+const configuredDefaultWatchlistUrl = process.env['IMDB_WATCHLIST_URL']?.trim() ?? '';
 export const DEFAULT_IMDB_WATCHLIST_URL =
-  'https://www.imdb.com/pt/user/ur0000000/watchlist/';
+  configuredDefaultWatchlistUrl.length > 0
+    ? configuredDefaultWatchlistUrl
+    : 'https://www.imdb.com/user/ur0000000/watchlist/';
 
 const ALLOWED_IMDB_HOSTS = new Set(['imdb.com', 'www.imdb.com']);
 const MAX_URL_LENGTH = 500;

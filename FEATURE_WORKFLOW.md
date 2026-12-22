@@ -42,6 +42,7 @@ End by asking the user to approve or revise the plan. Do not edit files or begin
 - Follow the approved scope. If discovery during implementation requires a material change to scope or behavior, stop and present a revised plan for approval.
 - Add or update focused tests for changed behavior where appropriate. Run the checks the user requested or approved in the plan.
 - Do not add unrelated refactors or speculative improvements.
+- Follow `docs/ENGINEERING_STANDARDS.md` (reuse shared `server/src/lib/` and `client/src/` primitives, keep routes thin, and never commit real secrets, production URLs, VPS IPs, personal IDs, or personal financial data).
 - Update the affected `docs/rules/*.md` (and create a new module rule file + register it in `AGENTS.md` and `README.md` when adding a new module) and `docs/DATABASE_SCHEMA.md` when business rules or data models change.
 - Add tests if some business logic was added/changed
 

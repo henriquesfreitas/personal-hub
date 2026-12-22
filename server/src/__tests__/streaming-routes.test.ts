@@ -45,7 +45,7 @@ function createMockDb() {
 
   const config = {
     id: 'default',
-    imdbWatchlistUrl: 'https://www.imdb.com/pt/user/ur0000000/watchlist/',
+    imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
     watchlistAutoSyncEnabled: true,
     minImdbRating: 7.0,
     lastWatchlistSyncAt: null,

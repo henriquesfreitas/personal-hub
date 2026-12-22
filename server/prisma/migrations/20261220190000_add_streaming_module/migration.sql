@@ -51,7 +51,7 @@ CREATE TABLE "streaming_titles" (
 -- CreateTable
 CREATE TABLE "streaming_config" (
     "id" VARCHAR(40) NOT NULL DEFAULT 'default',
-    "imdbWatchlistUrl" VARCHAR(500) NOT NULL DEFAULT 'https://www.imdb.com/pt/user/ur0000000/watchlist/',
+    "imdbWatchlistUrl" VARCHAR(500) NOT NULL DEFAULT 'https://www.imdb.com/user/ur0000000/watchlist/',
     "watchlistAutoSyncEnabled" BOOLEAN NOT NULL DEFAULT true,
     "minImdbRating" DECIMAL(3,1) NOT NULL DEFAULT 7.0,
     "lastWatchlistSyncAt" TIMESTAMP(3),
@@ -130,5 +130,5 @@ ALTER TABLE "streaming_sync_source_logs" ADD CONSTRAINT "streaming_sync_source_l
 
 -- Seed default singleton config
 INSERT INTO "streaming_config" ("id", "imdbWatchlistUrl", "watchlistAutoSyncEnabled", "minImdbRating", "updatedAt")
-VALUES ('default', 'https://www.imdb.com/pt/user/ur0000000/watchlist/', true, 7.0, CURRENT_TIMESTAMP)
+VALUES ('default', 'https://www.imdb.com/user/ur0000000/watchlist/', true, 7.0, CURRENT_TIMESTAMP)
 ON CONFLICT ("id") DO NOTHING;
