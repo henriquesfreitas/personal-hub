@@ -3,7 +3,7 @@ import { useQueries } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { fetchInvestmentPriceHistory } from '@/services/investment-api-client';
 import { investmentsKeys } from '@/hooks/query-keys';
-import { formatCurrency, formatPercent } from '@/lib/format';
+import { formatCurrency, formatDateOnly, formatPercent } from '@/lib/format';
 import type { InvestmentListItem } from '@/types/investment';
 import {
   buildPortfolioValueSeries,
@@ -108,10 +108,18 @@ function VariationContent({
     x: plot.left + (index / Math.max(series.length - 1, 1)) * (plot.right - plot.left),
     y: plot.bottom - ((point.value - chartMin) / (chartMax - chartMin)) * (plot.bottom - plot.top),
   }));
-  const line = coordinates.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ');
-  const formatDate = (value: string): string => new Date(`${value}T00:00:00.000Z`).toLocaleDateString('pt-BR', {
-    day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
-  });
+  const line = coordinates
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${String(point.x)} ${String(point.y)}`)
+    .join(' ');
+  const firstDate = series[0]?.date;
+  const lastDate = series[series.length - 1]?.date;
+  const formatChartDate = (value: string | undefined): string =>
+    formatDateOnly(value, 'pt', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
 
   return (
     <div className="grid gap-5">
@@ -131,10 +139,10 @@ function VariationContent({
       <section aria-label="Daily portfolio variation chart">
         <p className="mb-2 text-sm font-medium">Portfolio value over the last 365 days</p>
         <svg
-          viewBox={`0 0 ${width} ${height}`}
+          viewBox={`0 0 ${String(width)} ${String(height)}`}
           className="h-56 w-full rounded-lg bg-[#202228] text-white"
           role="img"
-          aria-label={`Portfolio value chart from ${formatDate(series[0]!.date)} to ${formatDate(series[series.length - 1]!.date)}`}
+          aria-label={`Portfolio value chart from ${formatChartDate(firstDate)} to ${formatChartDate(lastDate)}`}
         >
           {[0, 1, 2, 3, 4].map((tick) => {
             const value = chartMin + ((chartMax - chartMin) * tick) / 4;
@@ -147,8 +155,8 @@ function VariationContent({
             );
           })}
           <path d={line} fill="none" stroke="#78c995" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-          <text x={plot.left} y={height - 7} fill="#a1a1aa" fontSize="11">{formatDate(series[0]!.date)}</text>
-          <text x={plot.right} y={height - 7} fill="#a1a1aa" fontSize="11" textAnchor="end">{formatDate(series[series.length - 1]!.date)}</text>
+          <text x={plot.left} y={height - 7} fill="#a1a1aa" fontSize="11">{formatChartDate(firstDate)}</text>
+          <text x={plot.right} y={height - 7} fill="#a1a1aa" fontSize="11" textAnchor="end">{formatChartDate(lastDate)}</text>
         </svg>
       </section>
       <p className="text-xs text-muted-foreground">

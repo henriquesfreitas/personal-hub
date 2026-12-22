@@ -58,13 +58,13 @@ export function EditOrderRow({
       price: parseFloat(order.price),
       orderDate: new Date(`${order.orderDate}T12:00:00`),
       contractedRate:
-        order.contractedRate !== null && order.contractedRate !== undefined
+        order.contractedRate !== null
           ? parseFloat(order.contractedRate)
           : null,
       code: order.code ?? '',
       maturityDate: order.maturityDate ? new Date(`${order.maturityDate}T12:00:00`) : null,
       averagePriceAtSell:
-        order.averagePriceAtSell !== null && order.averagePriceAtSell !== undefined
+        order.averagePriceAtSell !== null
           ? parseFloat(order.averagePriceAtSell)
           : null,
     },
@@ -99,20 +99,14 @@ export function EditOrderRow({
         ? values.maturityDate
         : null;
 
-    const {
-      code: _rawCode,
-      maturityDate: _rawMaturityDate,
-      contractedRate: _rawRate,
-      averagePriceAtSell: _rawPm,
-      ...baseValues
-    } = values;
-
     updateOrder.mutate(
       {
         orderId: order.id,
         data: {
-          ...baseValues,
+          type: values.type,
+          quantity: values.quantity,
           price: isPrincipalFixedIncome && values.type === 'BUY' ? 1 : values.price,
+          orderDate: values.orderDate,
           contractedRate,
           ...(isFixedIncome
             ? { code, maturityDate: values.type === 'BUY' ? maturityDate : null }
@@ -151,7 +145,7 @@ export function EditOrderRow({
   return (
     <TableRow>
       <TableCell colSpan={colSpan}>
-        <form onSubmit={handleSubmit(onSubmit)} className="grid gap-2" aria-label="Edit order">
+        <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="grid gap-2" aria-label="Edit order">
           <div className="grid grid-cols-2 gap-2">
             <div className="grid gap-1">
               <Controller
@@ -190,8 +184,7 @@ export function EditOrderRow({
                     aria-label="Order date"
                     aria-invalid={!!errors.orderDate}
                     value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
-                    onChange={(e) =>
-                      field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null)
+                    onChange={(e) => { field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null); }
                     }
                   />
                 )}
@@ -225,7 +218,7 @@ export function EditOrderRow({
                     placeholder="Amount Received (R$)"
                     aria-label="Amount Received"
                     value={receivedAmount}
-                    onChange={(e) => setReceivedAmount(e.target.value)}
+                    onChange={(e) => { setReceivedAmount(e.target.value); }}
                   />
                   {errors.price && (
                     <p className="text-xs text-destructive" role="alert">{errors.price.message}</p>
@@ -289,8 +282,7 @@ export function EditOrderRow({
                         aria-label="Maturity date"
                         aria-invalid={!!errors.maturityDate}
                         value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
-                        onChange={(e) =>
-                          field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null)
+                        onChange={(e) => { field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null); }
                         }
                       />
                     )}
@@ -362,7 +354,7 @@ export function EditOrderRow({
           <FutureOrderDateConfirmDialog
             date={pendingFutureEdit?.orderDate ?? null}
             isPending={updateOrder.isPending}
-            onCancel={() => setPendingFutureEdit(null)}
+            onCancel={() => { setPendingFutureEdit(null); }}
             onConfirm={handleConfirmFutureEdit}
           />
         </form>

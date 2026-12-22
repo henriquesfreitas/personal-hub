@@ -35,7 +35,7 @@ const stockSchema = z.object({
     .trim()
     .min(1, 'Ticker is required')
     .max(20, 'Ticker must be at most 20 characters')
-    .regex(/^[A-Za-z0-9.\-]+$/, 'Ticker must contain only letters, digits, dots, and hyphens'),
+    .regex(/^[A-Za-z0-9.-]+$/, 'Ticker must contain only letters, digits, dots, and hyphens'),
   sector: z.enum(VARIABLE_INCOME_SECTORS as [string, ...string[]], { error: 'Sector is required' }),
 });
 
@@ -58,7 +58,7 @@ const fixedIncomeSchema = z.object({
     .trim()
     .max(40, 'Code / Ticker must be at most 40 characters')
     .refine(
-      (v) => v.length === 0 || /^[A-Za-z0-9.\-]+$/.test(v),
+      (v) => v.length === 0 || /^[A-Za-z0-9.-]+$/.test(v),
       'Code / Ticker must contain only letters, digits, dots, and hyphens',
     )
     .optional(),
@@ -72,7 +72,7 @@ const fixedIncomeEtfSchema = z.object({
     .trim()
     .min(1, 'Ticker is required')
     .max(20, 'Ticker must be at most 20 characters')
-    .regex(/^[A-Za-z0-9.\-]+$/, 'Ticker must contain only letters, digits, dots, and hyphens'),
+    .regex(/^[A-Za-z0-9.-]+$/, 'Ticker must contain only letters, digits, dots, and hyphens'),
 });
 
 type FixedIncomeEtfFormValues = z.infer<typeof fixedIncomeEtfSchema>;
@@ -124,7 +124,7 @@ function StockForm({ onSuccess }: StockFormProps): React.JSX.Element {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-1.5">
+    <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-2">
         {/* Ticker */}
         <div className="flex flex-col gap-1.5">
@@ -219,7 +219,7 @@ function TreasuryForm({ onSuccess }: TreasuryFormProps): React.JSX.Element {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-1.5">
+    <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-2">
         {/* Product selector */}
         <div className="flex flex-col gap-1.5">
@@ -311,7 +311,7 @@ function FixedIncomeForm({ fixedIncomeType, onSuccess }: FixedIncomeFormProps): 
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-1.5">
+    <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="add-fixed-income-name">Name</Label>
@@ -406,7 +406,7 @@ function FixedIncomeEtfForm({ onSuccess }: FixedIncomeEtfFormProps): React.JSX.E
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-1.5">
+    <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="add-etf-rf-ticker">Ticker</Label>

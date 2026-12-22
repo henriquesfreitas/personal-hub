@@ -6,8 +6,6 @@ import { flattenZodErrors } from '../lib/validation.js';
 function isMalformedJsonError(err: unknown): boolean {
   return (
     err instanceof SyntaxError &&
-    typeof err === 'object' &&
-    err !== null &&
     'status' in err &&
     (err as { status: unknown }).status === 400 &&
     'body' in err
@@ -50,6 +48,7 @@ export function errorHandler(
   err: unknown,
   _req: Request,
   res: Response,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _next: NextFunction,
 ): void {
   if (err instanceof AppError) {

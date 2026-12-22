@@ -47,7 +47,7 @@ export function OrderModal({
             variant="link"
             size="sm"
             className="h-auto shrink-0 px-0"
-            onClick={() => onOpenTicker(investment)}
+            onClick={() => { onOpenTicker(investment); }}
           >
             <MessageCircle className="mr-1.5 h-4 w-4" />
             Open ticker

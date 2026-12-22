@@ -1,3 +1,4 @@
+import { readBoundedJson } from '../../../lib/http-safe.js';
 import type {
   CorporateEventSourceFetchResult,
   CorporateEventType,
@@ -20,6 +21,7 @@ export const B3_SUPPLEMENT_SOURCE_NAME = 'B3 Listed Supplement';
 const B3_SUPPLEMENT_BASE_URL =
   'https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/';
 const B3_REQUEST_TIMEOUT_MS = 15_000;
+const B3_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 interface B3StockDividendItem {
   assetIssued?: string;
@@ -195,7 +197,7 @@ export async function fetchB3SupplementCandidates(
 
     let payload: unknown;
     try {
-      payload = await response.json();
+      payload = await readBoundedJson(response, B3_MAX_RESPONSE_BYTES);
     } catch (error: unknown) {
       state.failedRoots += 1;
       state.lastErrorMessage = error instanceof Error ? error.message : 'Invalid JSON response';

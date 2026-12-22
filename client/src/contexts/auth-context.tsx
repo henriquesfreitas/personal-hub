@@ -23,8 +23,8 @@ export interface AuthState {
 }
 
 interface AuthActions {
-  login(username: string, password: string): Promise<void>;
-  logout(): Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 export interface AuthContextValue extends AuthState, AuthActions {}
@@ -36,7 +36,7 @@ interface AuthProviderProps {
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   const timeout = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error('Timeout')), ms),
+    setTimeout(() => { reject(new Error('Timeout')); }, ms),
   );
   return Promise.race([promise, timeout]);
 }

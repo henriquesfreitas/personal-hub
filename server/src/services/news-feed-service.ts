@@ -9,6 +9,7 @@
  */
 
 import { readBoundedText } from '../lib/http-safe.js';
+import { normalizeSearchText } from '../lib/text.js';
 
 export const NEWS_FEED_URL = 'https://www.infomoney.com.br/feed/';
 export const TECNOBLOG_FEED_URL = 'https://feeds.feedburner.com/tecnoblog';
@@ -303,16 +304,6 @@ function normalizePathPrefix(prefix: string): string {
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
 }
 
-/** Accent-stripped lowercase normalization for Portuguese/English keyword rules. */
-function normalizeSearchText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
 /** Reads and decodes the text of the first matching tag, or null if absent. */
 function tagText(xml: string, tag: string): string | null {
   const pattern = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i');
@@ -362,7 +353,7 @@ export function rewriteChannelSelfLink(xml: string, selfUrl: string): string {
     return tag.replace(/\bhref="[^"]*"/i, `href="${escapeXmlAttribute(selfUrl)}"`);
   });
 
-  return replacedFirst ? rewrittenHead + rest : xml;
+  return rewrittenHead !== head ? rewrittenHead + rest : xml;
 }
 
 /**
@@ -450,10 +441,14 @@ interface CompiledFilterRules {
   labels: string[];
 }
 
+function isCategoryList(rules: readonly string[] | NewsFeedFilterRules): rules is readonly string[] {
+  return Array.isArray(rules);
+}
+
 function compileFilterRules(
   rules: readonly string[] | NewsFeedFilterRules = EXCLUDED_CATEGORIES,
 ): CompiledFilterRules {
-  if (Array.isArray(rules)) {
+  if (isCategoryList(rules)) {
     return {
       excludedCategories: new Set(rules.map((category) => normalizeCategory(category))),
       excludedPathPrefixes: [],
@@ -462,7 +457,7 @@ function compileFilterRules(
     };
   }
 
-  const ruleObj = rules as NewsFeedFilterRules;
+  const ruleObj = rules;
   const categories = ruleObj.excludedCategories ?? [];
   const pathPrefixes = ruleObj.excludedPathPrefixes ?? [];
   const textRules = ruleObj.textRules ?? [];

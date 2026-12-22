@@ -187,7 +187,10 @@ case "$MODE" in
       esac
     done <<< "$CHANGED_FILES"
 
-    if [[ -f nginx/conf.d/default.conf ]] && grep -Eq 'location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{' nginx/conf.d/default.conf; then
+    if [[ -f nginx/conf.d/default.conf ]] && (
+      grep -Eq 'location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{' nginx/conf.d/default.conf ||
+      (grep -Eq 'location[[:space:]]+~[[:space:]]+\^/news/feed\(/\|\$\)[[:space:]]*\{' nginx/conf.d/default.conf && ! grep -Eq 'limit_req[[:space:]]+zone=news_feed\b' nginx/conf.d/default.conf)
+    ); then
       needs_nginx_reload=1
     fi
 
@@ -282,6 +285,10 @@ case "$MODE" in
       if [[ -f nginx/conf.d/default.conf ]] && grep -Eq 'location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{' nginx/conf.d/default.conf; then
         echo "→ Updating Nginx /news/feed location for multi-source RSS routes..."
         sed -i -E 's#location[[:space:]]+=[[:space:]]+/news/feed[[:space:]]*\{#location ~ ^/news/feed(/|$) {#g' nginx/conf.d/default.conf
+      fi
+      if [[ -f nginx/conf.d/default.conf ]] && grep -Eq 'location[[:space:]]+~[[:space:]]+\^/news/feed\(/\|\$\)[[:space:]]*\{' nginx/conf.d/default.conf && ! grep -Eq 'limit_req[[:space:]]+zone=news_feed\b' nginx/conf.d/default.conf; then
+        echo "→ Adding news_feed rate limit to Nginx /news/feed location..."
+        sed -i -E '/location[[:space:]]+~[[:space:]]+\^\/news\/feed\(\/\|\$\)[[:space:]]*\{/a\        limit_req zone=news_feed burst=10 nodelay;' nginx/conf.d/default.conf
       fi
       echo "→ Testing and reloading Nginx..."
       "${COMPOSE[@]}" exec -T nginx nginx -t

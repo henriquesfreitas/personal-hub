@@ -2,11 +2,12 @@ import * as cheerio from 'cheerio';
 import type { ConcursoCandidate, RawConcursoListing } from './types.js';
 import { cleanWhitespace, safeResolveUrl } from './scrapers/pci-concursos-scraper.js';
 import {
-  fetchWithSsrfProtection,
+  fetchWithSsrfRedirects,
   matchesDomain,
   readBoundedText,
   type DnsLookupFn,
 } from '../../lib/http-safe.js';
+import { normalizeSearchText } from '../../lib/text.js';
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; FinanceManagerConcursosBot/1.0)';
 const DEFAULT_DETAIL_TIMEOUT_MS = 12_000;
@@ -32,14 +33,7 @@ export function isAllowedConcursoDetailUrl(rawUrl: string): boolean {
   }
 }
 
-export function normalizeForSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const normalizeForSearch = normalizeSearchText;
 
 const REMOTE_PATTERNS: readonly RegExp[] = [
   /\bteletrabalho\b/,
@@ -401,51 +395,38 @@ export async function enrichCandidatesWithDetailPages(
       };
 
       try {
-        let currentUrl = candidate.sourceUrl;
-        let finalUrl = currentUrl;
-        let response: Response | null = null;
-
-        for (let hop = 0; hop <= MAX_DETAIL_REDIRECTS; hop += 1) {
-          if (!isAllowedConcursoDetailUrl(currentUrl)) {
-            throw new Error('disallowed detail domain');
-          }
-
-          const { url: safeUrl, response: hopResponse } = await fetchWithSsrfProtection(
-            currentUrl,
-            {
-              method: 'GET',
-              headers: {
-                'User-Agent': USER_AGENT,
-                Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-                'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
-              },
-              signal: AbortSignal.timeout(timeoutMs),
+        const { url: safeUrl, response } = await fetchWithSsrfRedirects(
+          candidate.sourceUrl,
+          {
+            method: 'GET',
+            headers: {
+              'User-Agent': USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
             },
-            {
-              allowedDomains: ALLOWED_CONCURSO_DETAIL_DOMAINS,
-              ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
-              ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
+            signal: AbortSignal.timeout(timeoutMs),
+          },
+          {
+            label: 'Concurso detail URL',
+            maxRedirects: MAX_DETAIL_REDIRECTS,
+            allowedDomains: ALLOWED_CONCURSO_DETAIL_DOMAINS,
+            validateUrl: (raw) => {
+              if (!isAllowedConcursoDetailUrl(raw)) {
+                throw new Error('disallowed detail domain');
+              }
+              return new URL(raw);
             },
-          );
-          finalUrl = safeUrl.toString();
-          response = hopResponse;
+            missingLocationMessage: (status) => `redirect HTTP ${String(status)} without Location`,
+            tooManyRedirectsMessage: 'too many redirects',
+            ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+            ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
+          },
+        );
+        const finalUrl = safeUrl.toString();
 
-          if (response.status >= 300 && response.status < 400) {
-            const location = response.headers.get('location');
-            if (!location) {
-              throw new Error(`redirect HTTP ${String(response.status)} without Location`);
-            }
-            if (hop === MAX_DETAIL_REDIRECTS) {
-              throw new Error('too many redirects');
-            }
-            currentUrl = new URL(location, safeUrl).toString();
-            continue;
-          }
-          break;
-        }
-
-        if (!response || !response.ok) {
-          recordFailure(response ? `HTTP ${String(response.status)}` : 'no response');
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          recordFailure(`HTTP ${String(response.status)}`);
           continue;
         }
 

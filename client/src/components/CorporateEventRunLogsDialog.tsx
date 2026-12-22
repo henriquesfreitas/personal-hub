@@ -8,11 +8,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import {
+  SyncRunLogsIssues,
+  SyncRunLogsTable,
+  SyncSourceStatusBadge,
+  type SyncRunLogsColumn,
+} from '@/components/SyncRunLogsView';
 import { useCorporateEventRuns } from '@/hooks/useCorporateEvents';
 import type { AppLanguage } from '@/i18n/language';
 import { corporateEventsCopy } from '@/i18n/corporate-events';
-import { formatDateTime } from '@/lib/format';
-import type { CorporateEventCheckRun } from '@/types/corporate-event';
+import { formatDateTime, formatDuration } from '@/lib/format';
+import type {
+  CorporateEventCheckRun,
+  CorporateEventCheckSourceLog,
+} from '@/types/corporate-event';
 
 export interface CorporateEventRunLogsDialogProps {
   open: boolean;
@@ -20,29 +29,6 @@ export interface CorporateEventRunLogsDialogProps {
   language: AppLanguage;
   isChecking: boolean;
   onCheckNow: () => void;
-}
-
-function formatRunDateTime(iso: string): string {
-  return formatDateTime(iso, 'pt', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function statusBadgeClass(status: string): string {
-  if (status === 'SUCCESS' || status === 'OK') {
-    return 'bg-green-500/15 text-green-700 dark:text-green-400';
-  }
-  if (status === 'PARTIAL' || status === 'WARNING') {
-    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
-  }
-  if (status === 'FAILED' || status === 'ERROR') {
-    return 'bg-destructive/15 text-destructive';
-  }
-  return 'bg-muted text-muted-foreground';
 }
 
 export function CorporateEventRunLogsDialog({
@@ -61,6 +47,48 @@ export function CorporateEventRunLogsDialog({
     if (trigger === 'TELEGRAM') return copy.runLogs.triggerTelegram;
     return copy.runLogs.triggerManual;
   }
+
+  const columns: SyncRunLogsColumn<CorporateEventCheckSourceLog>[] = [
+    {
+      key: 'source',
+      header: copy.runLogs.sourceCol,
+      render: (log) => <span className="font-medium">{log.sourceName}</span>,
+    },
+    {
+      key: 'status',
+      header: copy.runLogs.statusCol,
+      render: (log) => (
+        <SyncSourceStatusBadge
+          status={log.status}
+          label={log.httpStatus !== null ? `${log.status} (${String(log.httpStatus)})` : log.status}
+        />
+      ),
+    },
+    {
+      key: 'fetched',
+      header: copy.runLogs.fetchedCol,
+      align: 'right',
+      render: (log) => log.itemsFetched,
+    },
+    {
+      key: 'matched',
+      header: copy.runLogs.matchedCol,
+      align: 'right',
+      render: (log) => log.eventsMatched,
+    },
+    {
+      key: 'duration',
+      header: copy.runLogs.durationCol,
+      align: 'right',
+      render: (log) => formatDuration(log.durationMs),
+    },
+    {
+      key: 'notes',
+      header: copy.runLogs.notesCol,
+      className: 'text-muted-foreground',
+      render: (log) => log.errorMessage ?? log.warningMessage ?? '—',
+    },
+  ];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -102,16 +130,22 @@ export function CorporateEventRunLogsDialog({
             <p className="py-8 text-center text-sm text-muted-foreground">{copy.runLogs.empty}</p>
           ) : (
             runs.map((run) => (
-              <section key={run.id} className="rounded-xl border bg-card p-3.5 text-xs shadow-xs">
+              <section key={run.id} className="space-y-3 rounded-xl border bg-card p-3.5 text-xs shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`rounded-md px-2 py-0.5 font-semibold ${statusBadgeClass(run.status)}`}>
-                      {run.status}
-                    </span>
+                    <SyncSourceStatusBadge status={run.status} label={run.status} />
                     <span className="rounded-md bg-muted px-2 py-0.5 font-medium">
                       {triggerLabel(run.trigger)}
                     </span>
-                    <span className="text-muted-foreground">{formatRunDateTime(run.startedAt)}</span>
+                    <span className="text-muted-foreground">
+                      {formatDateTime(run.startedAt, language, {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
                     <span>
@@ -138,72 +172,13 @@ export function CorporateEventRunLogsDialog({
                   </div>
                 </div>
 
-                {run.errorMessage && (
-                  <p className="mt-2 rounded bg-destructive/10 px-2.5 py-1.5 text-destructive">
-                    {run.errorMessage}
-                  </p>
-                )}
+                <SyncRunLogsIssues
+                  errorMessage={run.errorMessage}
+                  limitations={run.limitations}
+                  limitationsHeading={copy.runLogs.limitations}
+                />
 
-                {run.limitations.length > 0 && (
-                  <div className="mt-2 rounded bg-amber-500/10 px-2.5 py-1.5 text-amber-900 dark:text-amber-200">
-                    <p className="font-semibold">{copy.runLogs.limitations}:</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                      {run.limitations.map((item, idx) => (
-                        <li key={idx}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {run.sourceLogs.length > 0 && (
-                  <div className="mt-3 overflow-x-auto rounded-md border">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-muted/50 text-muted-foreground">
-                        <tr>
-                          <th className="px-2.5 py-1.5 font-medium">{copy.runLogs.sourceCol}</th>
-                          <th className="px-2.5 py-1.5 font-medium">{copy.runLogs.statusCol}</th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">
-                            {copy.runLogs.fetchedCol}
-                          </th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">
-                            {copy.runLogs.matchedCol}
-                          </th>
-                          <th className="px-2.5 py-1.5 text-right font-medium">
-                            {copy.runLogs.durationCol}
-                          </th>
-                          <th className="px-2.5 py-1.5 font-medium">{copy.runLogs.notesCol}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y">
-                        {run.sourceLogs.map((log) => (
-                          <tr key={log.id}>
-                            <td className="px-2.5 py-1.5 font-medium">{log.sourceName}</td>
-                            <td className="px-2.5 py-1.5">
-                              <span
-                                className={`rounded px-1.5 py-0.5 font-semibold ${statusBadgeClass(log.status)}`}
-                              >
-                                {log.status}
-                                {log.httpStatus ? ` (${String(log.httpStatus)})` : ''}
-                              </span>
-                            </td>
-                            <td className="px-2.5 py-1.5 text-right tabular-nums">
-                              {log.itemsFetched}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-right tabular-nums">
-                              {log.eventsMatched}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-right tabular-nums">
-                              {log.durationMs}ms
-                            </td>
-                            <td className="px-2.5 py-1.5 text-muted-foreground">
-                              {log.errorMessage ?? log.warningMessage ?? '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <SyncRunLogsTable logs={run.sourceLogs} columns={columns} />
               </section>
             ))
           )}

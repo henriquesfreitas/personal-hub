@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { concursosCopy, type ConcursosLanguage } from '@/i18n/concursos';
 import { formatDateOnly } from '@/lib/format';
 import { safeHttpUrl } from '@/lib/safe-url';
@@ -368,7 +369,7 @@ export function ConcursoCard({
           <DialogHeader>
             <DialogTitle>{copy.notesDialogTitle}</DialogTitle>
           </DialogHeader>
-          <textarea
+          <Textarea
             rows={5}
             maxLength={2000}
             value={notesDraft}
@@ -376,7 +377,6 @@ export function ConcursoCard({
               setNotesDraft(event.target.value);
             }}
             placeholder={copy.notesPlaceholder}
-            className="w-full rounded-md border bg-background p-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <DialogFooter>
             <Button

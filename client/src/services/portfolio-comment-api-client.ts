@@ -21,6 +21,6 @@ export function updatePortfolioComment(id: string, content: string): Promise<Por
   });
 }
 
-export function deletePortfolioComment(id: string): Promise<void> {
-  return request<void>(`${endpoint}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deletePortfolioComment(id: string): Promise<void> {
+  await request<undefined>(`${endpoint}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

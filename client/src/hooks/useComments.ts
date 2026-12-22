@@ -18,7 +18,7 @@ import { commentsKeys } from './query-keys';
 export { commentsKeys };
 
 /** Shares one request across every row that displays its latest comment date. */
-export function useLatestCommentDates(): UseQueryResult<Record<string, string>, Error> {
+export function useLatestCommentDates(): UseQueryResult<Record<string, string>> {
   return useQuery({
     queryKey: commentsKeys.latestDates,
     queryFn: fetchLatestCommentDates,
@@ -30,7 +30,7 @@ export function useLatestCommentDates(): UseQueryResult<Record<string, string>, 
  * Fetches all comments for an investment, newest first.
  * staleTime: 0 ensures always-fresh data when the modal opens.
  */
-export function useComments(investmentId: string): UseQueryResult<CommentItem[], Error> {
+export function useComments(investmentId: string): UseQueryResult<CommentItem[]> {
   return useQuery({
     queryKey: commentsKeys.byInvestment(investmentId),
     queryFn: () => fetchComments(investmentId),
@@ -46,7 +46,8 @@ export function useCreateComment(
   return useMutation({
     mutationFn: (content: string) => createComment(investmentId, content),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: commentsKeys.all });
+      void qc.invalidateQueries({ queryKey: commentsKeys.byInvestment(investmentId) });
+      void qc.invalidateQueries({ queryKey: commentsKeys.latestDates });
     },
   });
 }
@@ -59,7 +60,8 @@ export function useUpdateComment(
     mutationFn: ({ commentId, content }: { commentId: string; content: string }) =>
       updateComment(investmentId, commentId, content),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: commentsKeys.all });
+      void qc.invalidateQueries({ queryKey: commentsKeys.byInvestment(investmentId) });
+      void qc.invalidateQueries({ queryKey: commentsKeys.latestDates });
     },
   });
 }
@@ -71,7 +73,8 @@ export function useDeleteComment(
   return useMutation({
     mutationFn: (commentId: string) => deleteComment(investmentId, commentId),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: commentsKeys.all });
+      void qc.invalidateQueries({ queryKey: commentsKeys.byInvestment(investmentId) });
+      void qc.invalidateQueries({ queryKey: commentsKeys.latestDates });
     },
   });
 }

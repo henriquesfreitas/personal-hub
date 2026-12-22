@@ -26,7 +26,7 @@ export { ordersKeys };
 export function useOrders(
   investmentId: string,
   enabled = true,
-): UseQueryResult<OrderListItem[], Error> {
+): UseQueryResult<OrderListItem[]> {
   return useQuery({
     queryKey: ordersKeys.byInvestment(investmentId),
     queryFn: () => fetchOrders(investmentId),
@@ -35,7 +35,7 @@ export function useOrders(
   });
 }
 
-export function useAllOrders(): UseQueryResult<OrderWithTicker[], Error> {
+export function useAllOrders(): UseQueryResult<OrderWithTicker[]> {
   return useQuery({
     queryKey: ordersKeys.listAll,
     queryFn: fetchAllOrders,

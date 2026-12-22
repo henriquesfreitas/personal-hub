@@ -191,7 +191,7 @@ export function ActivePromotionCard({
                           {couponCode ? (
                             <button
                               type="button"
-                              onClick={() => onCopyCouponCode(coupon.id, couponCode)}
+                              onClick={() => { onCopyCouponCode(coupon.id, couponCode); }}
                               className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary hover:bg-primary/20"
                               title={copy.couponCopyCode}
                             >
@@ -256,7 +256,7 @@ export function ActivePromotionCard({
             variant="outline"
             size="sm"
             disabled={isCheckingThis || isCheckAllPending}
-            onClick={() => onCheckOne(watch.id)}
+            onClick={() => { onCheckOne(watch.id); }}
           >
             {isCheckingThis ? (
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -265,22 +265,22 @@ export function ActivePromotionCard({
             )}
             {isCheckingThis ? copy.checking : copy.checkNow}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => onHistory(watch)}>
+          <Button variant="outline" size="sm" onClick={() => { onHistory(watch); }}>
             <History className="mr-1.5 h-3.5 w-3.5" />
             {copy.history}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => onEdit(watch)}>
+          <Button variant="outline" size="sm" onClick={() => { onEdit(watch); }}>
             <Pencil className="mr-1.5 h-3.5 w-3.5" />
             {copy.edit}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => onMarkBought(watch)}>
+          <Button variant="outline" size="sm" onClick={() => { onMarkBought(watch); }}>
             <ShoppingBag className="mr-1.5 h-3.5 w-3.5" />
             {copy.markBought}
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => onArchive(watch.id)}
+            onClick={() => { onArchive(watch.id); }}
             aria-label={copy.archive}
             title={copy.archive}
           >
@@ -290,7 +290,7 @@ export function ActivePromotionCard({
             variant="ghost"
             size="sm"
             className="text-destructive hover:text-destructive"
-            onClick={() => onDelete(watch.id)}
+            onClick={() => { onDelete(watch.id); }}
             aria-label={copy.delete}
             title={copy.delete}
           >

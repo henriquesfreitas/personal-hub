@@ -25,7 +25,7 @@ export const portfolioPlanCopy = {
     updated: 'Note updated',
     deleted: 'Note deleted',
     edited: '(edited)',
-    characterCount: (count: number) => `${count}/10000`,
+    characterCount: (count: number) => `${String(count)}/10000`,
   },
   pt: {
     link: 'Notas do plano de investimentos',
@@ -45,6 +45,6 @@ export const portfolioPlanCopy = {
     updated: 'Nota atualizada',
     deleted: 'Nota excluída',
     edited: '(editada)',
-    characterCount: (count: number) => `${count}/10000`,
+    characterCount: (count: number) => `${String(count)}/10000`,
   },
 } as const;

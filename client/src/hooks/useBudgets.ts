@@ -61,7 +61,7 @@ export function useCreateBudgetItem(budgetId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: CreateBudgetItemData) => createBudgetItem(budgetId, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.detail(budgetId) }),
   });
 }
 
@@ -70,7 +70,7 @@ export function useUpdateBudgetItem(budgetId: string) {
   return useMutation({
     mutationFn: ({ itemId, data }: { itemId: string; data: CreateBudgetItemData }) =>
       updateBudgetItem(budgetId, itemId, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.detail(budgetId) }),
   });
 }
 
@@ -78,6 +78,6 @@ export function useDeleteBudgetItem(budgetId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (itemId: string) => deleteBudgetItem(budgetId, itemId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: budgetsKeys.detail(budgetId) }),
   });
 }

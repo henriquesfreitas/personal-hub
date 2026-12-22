@@ -21,7 +21,7 @@ function buildTargetAlertText(alerts: ReturnType<typeof findReachedTargetAlerts>
       ...alert.reached.map((action) => {
         const target = action === 'SELL' ? alert.sellTarget : alert.buyTarget;
         const label = action === 'SELL' ? 'Sell target reached' : 'Buy target reached';
-        return `${label}: ${formatCurrencyBrl(target!)}`;
+        return `${label}: ${target !== null ? formatCurrencyBrl(target) : 'N/A'}`;
       }),
     ]),
   ].join('\n');
@@ -37,7 +37,7 @@ async function sendTargetAlertEmail(
         .map((action) => {
           const target = action === 'SELL' ? alert.sellTarget : alert.buyTarget;
           const label = action === 'SELL' ? 'Sell target reached' : 'Buy target reached';
-          return `<div><strong>${label}:</strong> ${formatCurrencyBrl(target!)}</div>`;
+          return `<div><strong>${label}:</strong> ${target !== null ? formatCurrencyBrl(target) : 'N/A'}</div>`;
         })
         .join('');
 
@@ -82,7 +82,7 @@ if (isDirectExecution(__filename)) {
     sendErrorEmailOnFailure: false,
     async task(prisma, { printOnly, log }) {
       const startedAt = new Date();
-      let failureEmailAttempted = false;
+      const emailState = { failureEmailAttempted: false };
       log(`[target-alerts] Started at ${startedAt.toISOString()}`);
 
       try {
@@ -144,7 +144,12 @@ if (isDirectExecution(__filename)) {
 
         for (const alert of alerts) {
           log(
-            `[target-alerts] ${alert.ticker}: price ${formatCurrencyBrl(alert.currentPrice)}; reached ${alert.reached.map((action) => `${action} ${formatCurrencyBrl(action === 'SELL' ? alert.sellTarget! : alert.buyTarget!)}`).join(', ')}.`,
+            `[target-alerts] ${alert.ticker}: price ${formatCurrencyBrl(alert.currentPrice)}; reached ${alert.reached
+              .map((action) => {
+                const target = action === 'SELL' ? alert.sellTarget : alert.buyTarget;
+                return `${action} ${target !== null ? formatCurrencyBrl(target) : 'N/A'}`;
+              })
+              .join(', ')}.`,
           );
         }
 
@@ -156,7 +161,7 @@ if (isDirectExecution(__filename)) {
             );
           },
           async (telegramError) => {
-            failureEmailAttempted = true;
+            emailState.failureEmailAttempted = true;
             await sendTargetAlertEmail(alerts, telegramError);
           },
         );
@@ -164,7 +169,7 @@ if (isDirectExecution(__filename)) {
           console.log('[target-alerts] Telegram failed; Resend accepted the email fallback.');
         }
       } catch (error: unknown) {
-        if (!failureEmailAttempted && !printOnly) {
+        if (!emailState.failureEmailAttempted) {
           try {
             await sendJobErrorEmail('price target alerts', error);
             console.log('[target-alerts] Failure email accepted by Resend.');

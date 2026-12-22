@@ -1,6 +1,7 @@
 import express, { type Application, type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { createInvestmentRouter } from './routes/investment-routes.js';
 import { createInvestmentOrderRouter, createOrdersRouter } from './routes/order-routes.js';
 import { createCommentRouter } from './routes/comment-routes.js';
@@ -35,6 +36,13 @@ export function createApp(): Application {
   const corsOrigin = process.env['CORS_ORIGIN'] ?? 'http://localhost:5173';
 
   // ── Middleware ──────────────────────────────────────────────────────────────
+  // API/RSS server does not serve HTML; leave document CSP to client/nginx.conf
+  // and allow cross-origin API/RSS reads without breaking CORS or feed readers.
+  app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    xFrameOptions: { action: 'deny' },
+  }));
   app.use(cors({
     origin: corsOrigin,
     credentials: true,
@@ -50,6 +58,10 @@ export function createApp(): Application {
   });
   app.use(cookieParser());
   app.use('/api', createCsrfMiddleware(corsOrigin));
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // ── Auth setup ──────────────────────────────────────────────────────────────
   const authService = createAuthService({ db: prisma });
@@ -93,10 +105,6 @@ export function createApp(): Application {
 
   // ── Authenticated routes with router-level RBAC ─────────────────────────────
   app.use('/api', authMiddleware);
-  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Cache-Control', 'no-store');
-    next();
-  });
 
   app.use('/api/investments/plan-comments', requirePermission('INVESTMENTS'), createPortfolioCommentRouter());
   app.use('/api/investments', requirePermission('INVESTMENTS'), createCommentRouter());

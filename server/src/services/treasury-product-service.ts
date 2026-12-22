@@ -11,6 +11,11 @@ function toRecord(row: { id: string; name: string; slug: string; createdAt: Date
   };
 }
 
+export interface TreasuryProductService {
+  listProducts(): Promise<TreasuryProductRecord[]>;
+  findById(id: string): Promise<TreasuryProductRecord | null>;
+}
+
 /**
  * Service for the treasury product catalog.
  * Products are stored in the DB so new ones can be added without a code deploy.
@@ -19,7 +24,7 @@ function toRecord(row: { id: string; name: string; slug: string; createdAt: Date
  *   const svc = createTreasuryProductService(prisma);
  *   const products = await svc.listProducts();
  */
-export function createTreasuryProductService(db: PrismaClient) {
+export function createTreasuryProductService(db: PrismaClient): TreasuryProductService {
   return {
     /** Returns all treasury products ordered alphabetically by name. */
     async listProducts(): Promise<TreasuryProductRecord[]> {
@@ -39,5 +44,3 @@ export function createTreasuryProductService(db: PrismaClient) {
     },
   };
 }
-
-export type TreasuryProductService = ReturnType<typeof createTreasuryProductService>;

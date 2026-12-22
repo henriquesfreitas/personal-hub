@@ -32,7 +32,7 @@ function escapeHtml(value: string): string {
 }
 
 function markdownCellHtml(value: string): string {
-  return escapeHtml(value).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  return escapeHtml(value).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 
 function parseCsvRecords(content: string): string[][] {
@@ -140,7 +140,7 @@ function copySafeNode(node: Node, target: Node): void {
   if (DROP_CONTENT_TAGS.has(tag)) return;
 
   if (!ALLOWED_TAGS.has(tag)) {
-    node.childNodes.forEach((child) => copySafeNode(child, target));
+    node.childNodes.forEach((child) => { copySafeNode(child, target); });
     return;
   }
 
@@ -156,7 +156,7 @@ function copySafeNode(node: Node, target: Node): void {
     }
   }
 
-  node.childNodes.forEach((child) => copySafeNode(child, clean));
+  node.childNodes.forEach((child) => { copySafeNode(child, clean); });
   target.appendChild(clean);
 }
 
@@ -164,6 +164,6 @@ function copySafeNode(node: Node, target: Node): void {
 export function sanitizeCommentHtml(content: string): string {
   const parsed = new DOMParser().parseFromString(convertPastedTables(content), 'text/html');
   const safeContainer = document.createElement('div');
-  parsed.body.childNodes.forEach((node) => copySafeNode(node, safeContainer));
+  parsed.body.childNodes.forEach((node) => { copySafeNode(node, safeContainer); });
   return safeContainer.innerHTML;
 }

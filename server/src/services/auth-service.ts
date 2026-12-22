@@ -44,6 +44,13 @@ const rateLimiter = createRateLimiter({
   lockoutMs: 15 * 60 * 1000,
 });
 
+// Distributed brute-force guard keyed by normalized username across IPs.
+const usernameRateLimiter = createRateLimiter({
+  maxAttempts: 10,
+  windowMs: 15 * 60 * 1000,
+  lockoutMs: 15 * 60 * 1000,
+});
+
 /** Only persist sliding-window DB expiry updates once the stored expiry is >24h stale. */
 export const SESSION_REFRESH_THRESHOLD_MS = 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
@@ -84,7 +91,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
 
   /** Removes expired session rows from PostgreSQL. */
   async function pruneExpiredSessions(): Promise<number> {
-    if (typeof db.adminSession?.deleteMany !== 'function') {
+    if (typeof (db.adminSession as { deleteMany?: unknown } | undefined)?.deleteMany !== 'function') {
       return 0;
     }
     const result = await db.adminSession.deleteMany({
@@ -104,7 +111,8 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     password: string,
     clientIp: string,
   ): Promise<LoginResult> {
-    if (rateLimiter.isLimited(clientIp)) {
+    const normalizedUsername = username.trim().toLowerCase();
+    if (rateLimiter.isLimited(clientIp) || usernameRateLimiter.isLimited(normalizedUsername)) {
       throw new TooManyRequestsError(
         'Too many login attempts. Try again in 15 minutes.',
         LOGIN_LOCKOUT_SECONDS,
@@ -125,11 +133,13 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
 
     if (!user || !passwordMatches) {
       rateLimiter.recordAttempt(clientIp);
+      usernameRateLimiter.recordAttempt(normalizedUsername);
       // Generic message — never reveal which field was wrong (Req 1.2, 6.2)
       throw new UnauthorizedError('Invalid credentials');
     }
 
     rateLimiter.reset(clientIp);
+    usernameRateLimiter.reset(normalizedUsername);
 
     const token = randomBytes(32).toString('hex'); // 256-bit opaque token (Req 2.1)
     const tokenHash = hashSessionToken(token);
@@ -208,7 +218,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     invalidateSession,
     pruneExpiredSessions,
     isRateLimited: (clientIp: string): boolean => rateLimiter.isLimited(clientIp),
-    recordFailedAttempt: (clientIp: string): void => rateLimiter.recordAttempt(clientIp),
-    clearFailedAttempts: (clientIp: string): void => rateLimiter.reset(clientIp),
+    recordFailedAttempt: (clientIp: string): void => {
+      rateLimiter.recordAttempt(clientIp);
+    },
+    clearFailedAttempts: (clientIp: string): void => {
+      rateLimiter.reset(clientIp);
+    },
   };
 }

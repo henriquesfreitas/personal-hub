@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Bell, CheckCircle2, Loader2, ShieldAlert, XCircle } from 'lucide-react';
+import { Bell, Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,54 +10,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  SyncRunLogsIssues,
+  SyncRunLogsTable,
+  SyncSourceStatusBadge,
+  type SyncRunLogsColumn,
+} from '@/components/SyncRunLogsView';
 import { streamingCopy, type StreamingLanguage } from '@/i18n/streaming';
-import { formatDateTime } from '@/lib/format';
-import type { StreamingSourceStatus, StreamingSyncRun } from '@/types/streaming';
+import { formatDateTime, formatDuration } from '@/lib/format';
+import type { StreamingSyncRun, StreamingSyncSourceLog } from '@/types/streaming';
 
 interface StreamingSyncLogsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   runs: StreamingSyncRun[];
   language: StreamingLanguage;
-}
-
-function SourceStatusBadge({
-  status,
-  label,
-}: {
-  status: StreamingSourceStatus;
-  label: string;
-}): React.JSX.Element {
-  if (status === 'OK') {
-    return (
-      <Badge variant="secondary" className="gap-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-        <CheckCircle2 aria-hidden="true" className="h-3 w-3" />
-        {label}
-      </Badge>
-    );
-  }
-  if (status === 'BLOCKED') {
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <ShieldAlert aria-hidden="true" className="h-3 w-3" />
-        {label}
-      </Badge>
-    );
-  }
-  if (status === 'WARNING') {
-    return (
-      <Badge variant="outline" className="gap-1 border-amber-500/50 text-amber-700 dark:text-amber-300">
-        <AlertTriangle aria-hidden="true" className="h-3 w-3" />
-        {label}
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="destructive" className="gap-1">
-      <XCircle aria-hidden="true" className="h-3 w-3" />
-      {label}
-    </Badge>
-  );
 }
 
 export function StreamingSyncLogsDialog({
@@ -73,6 +40,47 @@ export function StreamingSyncLogsDialog({
   const selectedRun =
     runs.find((run) => run.id === selectedRunId) ?? runs[0] ?? null;
 
+  const columns: SyncRunLogsColumn<StreamingSyncSourceLog>[] = [
+    {
+      key: 'source',
+      header: lCopy.sourceColumn,
+      render: (log) => <span className="font-medium text-foreground">{log.sourceName}</span>,
+    },
+    {
+      key: 'status',
+      header: lCopy.statusColumn,
+      render: (log) => (
+        <SyncSourceStatusBadge status={log.status} label={copy.sourceStatusLabels[log.status]} />
+      ),
+    },
+    {
+      key: 'http',
+      header: lCopy.httpColumn,
+      render: (log) => <span className="text-muted-foreground">{log.httpStatus ?? '—'}</span>,
+    },
+    {
+      key: 'fetched',
+      header: lCopy.fetchedColumn,
+      render: (log) => <span className="text-muted-foreground">{log.itemsFetched}</span>,
+    },
+    {
+      key: 'matched',
+      header: lCopy.matchedColumn,
+      render: (log) => <span className="text-muted-foreground">{log.itemsMatched}</span>,
+    },
+    {
+      key: 'time',
+      header: lCopy.timeColumn,
+      render: (log) => <span className="text-muted-foreground">{formatDuration(log.durationMs)}</span>,
+    },
+    {
+      key: 'notes',
+      header: lCopy.notesColumn,
+      className: 'max-w-xs text-muted-foreground',
+      render: (log) => log.errorMessage ?? log.warningMessage ?? '—',
+    },
+  ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card text-card-foreground sm:max-w-4xl">
@@ -85,7 +93,6 @@ export function StreamingSyncLogsDialog({
           <p className="py-8 text-center text-sm text-muted-foreground">{lCopy.noRuns}</p>
         ) : (
           <div className="space-y-4">
-            {/* Run selector pills */}
             <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
               {runs.map((run) => {
                 const active = selectedRun?.id === run.id;
@@ -152,62 +159,13 @@ export function StreamingSyncLogsDialog({
                   )}
                 </div>
 
-                {selectedRun.errorMessage && (
-                  <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
-                    {selectedRun.errorMessage}
-                  </p>
-                )}
+                <SyncRunLogsIssues
+                  errorMessage={selectedRun.errorMessage}
+                  limitations={selectedRun.limitations}
+                  limitationsHeading={lCopy.limitationsHeading}
+                />
 
-                {selectedRun.limitations.length > 0 && (
-                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
-                    <p className="mb-1 font-semibold">{lCopy.limitationsHeading}</p>
-                    <ul className="list-disc space-y-0.5 pl-4">
-                      {selectedRun.limitations.map((limitation, idx) => (
-                        <li key={idx}>{limitation}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                <div className="overflow-x-auto rounded-md border border-border bg-card">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-border bg-muted/50 text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">{lCopy.sourceColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.statusColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.httpColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.fetchedColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.matchedColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.timeColumn}</th>
-                        <th className="px-3 py-2 font-medium">{lCopy.notesColumn}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
-                      {selectedRun.sourceLogs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="px-3 py-2 font-medium text-foreground">{log.sourceName}</td>
-                          <td className="px-3 py-2">
-                            <SourceStatusBadge
-                              status={log.status}
-                              label={copy.sourceStatusLabels[log.status]}
-                            />
-                          </td>
-                          <td className="px-3 py-2 text-muted-foreground">
-                            {log.httpStatus ?? '—'}
-                          </td>
-                          <td className="px-3 py-2 text-muted-foreground">{log.itemsFetched}</td>
-                          <td className="px-3 py-2 text-muted-foreground">{log.itemsMatched}</td>
-                          <td className="px-3 py-2 text-muted-foreground">
-                            {(log.durationMs / 1000).toFixed(1)}s
-                          </td>
-                          <td className="max-w-xs px-3 py-2 text-muted-foreground">
-                            {log.errorMessage ?? log.warningMessage ?? '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SyncRunLogsTable logs={selectedRun.sourceLogs} columns={columns} />
               </div>
             )}
           </div>

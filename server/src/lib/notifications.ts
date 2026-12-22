@@ -200,6 +200,7 @@ export async function deliverWithTelegramFallback(
       throw new AggregateError(
         [telegramError, emailError],
         'Telegram delivery and email fallback both failed',
+        { cause: emailError },
       );
     }
   }

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { normalizeSearchText } from '../../lib/text.js';
 import type {
   CorporateEventType,
   MonitoredInvestmentTarget,
@@ -7,14 +8,7 @@ import type {
 } from '../../types/corporate-event.js';
 
 /** Normalizes Portuguese/diacritic text to lowercase ASCII for deterministic matching. */
-export function normalizeText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const normalizeText = normalizeSearchText;
 
 /**
  * Extracts the B3 issuing company 4-letter root from a ticker.

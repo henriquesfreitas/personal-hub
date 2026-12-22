@@ -1,4 +1,5 @@
 import type { StreamingMediaType, StreamingPlatform } from '../../generated/prisma/client.js';
+import { readBoundedJson } from '../../lib/http-safe.js';
 import { classifyStreamingMediaType } from './novela-classifier.js';
 import type {
   CatalogSliceFetchResult,
@@ -15,6 +16,7 @@ const DEFAULT_MAX_PAGES = 50;
 const DEFAULT_PAGE_DELAY_MS = 250;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_AVAILABILITY_LOOKUPS = 25;
+const JUSTWATCH_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 const FALLBACK_PACKAGE_SHORT_NAMES: Record<StreamingPlatform, readonly string[]> = {
   HBO_MAX: ['mxx', 'hbm', 'hbo'],
@@ -347,7 +349,7 @@ async function postGraphQl(
     throw new Error(`JustWatch GraphQL HTTP ${String(response.status)}`);
   }
 
-  const body = (await response.json()) as GraphQlResponse;
+  const body = await readBoundedJson<GraphQlResponse>(response, JUSTWATCH_MAX_RESPONSE_BYTES);
   if (body.errors && body.errors.length > 0 && !body.data) {
     const firstMessage = body.errors[0]?.message ?? 'Unknown GraphQL error';
     throw new Error(`JustWatch GraphQL error: ${firstMessage}`);

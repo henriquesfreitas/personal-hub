@@ -26,6 +26,10 @@ if [[ -z "${DOMAIN:-}" ]]; then
   echo "ERROR: DOMAIN not set in .env" >&2
   exit 1
 fi
+if [[ ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+  echo "ERROR: DOMAIN '$DOMAIN' contains invalid characters. Expected a hostname or IP address." >&2
+  exit 1
+fi
 
 EMAIL="${CERTBOT_EMAIL:-}"
 if [[ -z "$EMAIL" ]]; then

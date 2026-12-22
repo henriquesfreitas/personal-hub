@@ -99,11 +99,11 @@ export function PromotionHistorySection({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button variant="outline" size="sm" onClick={() => onHistory(watch)}>
+                    <Button variant="outline" size="sm" onClick={() => { onHistory(watch); }}>
                       <History className="mr-1.5 h-3.5 w-3.5" />
                       {copy.history}
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => onRestore(watch.id)}>
+                    <Button variant="outline" size="sm" onClick={() => { onRestore(watch.id); }}>
                       <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                       {copy.restore}
                     </Button>
@@ -111,7 +111,7 @@ export function PromotionHistorySection({
                       variant="ghost"
                       size="sm"
                       className="text-destructive hover:text-destructive"
-                      onClick={() => onDelete(watch.id)}
+                      onClick={() => { onDelete(watch.id); }}
                       aria-label={copy.delete}
                     >
                       <Trash2 className="h-4 w-4" />

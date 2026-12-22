@@ -177,7 +177,7 @@ function SortableTableHead({
       <button
         type="button"
         className="inline-flex max-w-full cursor-pointer items-center gap-0.5 hover:text-foreground focus-visible:outline-none focus-visible:underline"
-        onClick={() => onSort(sortKey)}
+        onClick={() => { onSort(sortKey); }}
         aria-label={`Sort by ${accessibleLabel}, ${nextDirection}`}
         title={title}
       >

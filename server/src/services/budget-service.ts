@@ -1,13 +1,51 @@
-import type { PrismaClient } from '../generated/prisma/client.js';
+import type { Budget, BudgetItem, PrismaClient } from '../generated/prisma/client.js';
 import { isoDateToUtcMidnight } from '../lib/date.js';
 import { ConflictError, NotFoundError } from '../lib/errors.js';
 import type { BudgetItemInput, CreateBudgetInput } from '../validators/budget-validator.js';
+
+export interface BudgetUserSummary {
+  id: string;
+  username: string;
+  budgets: Array<{ id: string; name: string; createdAt: Date }>;
+}
+
+export interface BudgetWithItems extends Budget {
+  items: BudgetItem[];
+}
+
+export interface BudgetService {
+  listUsersWithBudgets(): Promise<BudgetUserSummary[]>;
+  listBudgets(ownerId: string): Promise<Budget[]>;
+  createBudget(ownerId: string, input: CreateBudgetInput): Promise<Budget>;
+  getBudget(budgetId: string, ownerId: string, isAdmin: boolean): Promise<BudgetWithItems>;
+  updateBudget(
+    budgetId: string,
+    ownerId: string,
+    isAdmin: boolean,
+    input: CreateBudgetInput,
+  ): Promise<Budget>;
+  deleteBudget(budgetId: string, ownerId: string, isAdmin: boolean): Promise<void>;
+  createItem(
+    budgetId: string,
+    ownerId: string,
+    isAdmin: boolean,
+    input: BudgetItemInput,
+  ): Promise<BudgetItem>;
+  updateItem(
+    budgetId: string,
+    itemId: string,
+    ownerId: string,
+    isAdmin: boolean,
+    input: BudgetItemInput,
+  ): Promise<BudgetItem>;
+  deleteItem(budgetId: string, itemId: string, ownerId: string, isAdmin: boolean): Promise<void>;
+}
 
 /**
  * Budgets service encapsulating owner-scoping (non-ADMIN users only see/edit
  * their own budgets) and empty-budget deletion guards.
  */
-export function createBudgetService(db: PrismaClient) {
+export function createBudgetService(db: PrismaClient): BudgetService {
   function budgetScope(budgetId: string, ownerId: string, isAdmin: boolean) {
     return { id: budgetId, ...(isAdmin ? {} : { ownerId }) };
   }
@@ -153,5 +191,3 @@ export function createBudgetService(db: PrismaClient) {
     },
   };
 }
-
-export type BudgetService = ReturnType<typeof createBudgetService>;

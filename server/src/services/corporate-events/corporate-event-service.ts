@@ -13,6 +13,7 @@ import {
 } from '../../validators/corporate-event-validator.js';
 import {
   createWeightedAverageCalculator,
+  hasNegativePosition,
   type OrderEntry,
 } from '../weighted-average-calculator.js';
 import { recoverStaleCorporateEventRuns } from './corporate-event-sync-service.js';
@@ -129,20 +130,10 @@ function toEventRecord(row: EventRowWithInvestment): CorporateEventRecord {
  * to exceed available quantity.
  */
 function assertChronologicalSellIntegrity(entries: readonly OrderEntry[]): void {
-  let runningQuantity = 0;
-  for (const entry of entries) {
-    if (entry.type === 'BUY' || entry.type === 'BONUS') {
-      runningQuantity = round8(runningQuantity + entry.quantity);
-    } else if (entry.type === 'SPLIT') {
-      runningQuantity = round8(runningQuantity * entry.quantity);
-    } else {
-      runningQuantity = round8(runningQuantity - entry.quantity);
-      if (runningQuantity < -1e-8) {
-        throw new CorporateEventConflictError(
-          'Applying this corporate event order would cause a later SELL order to exceed the available position.',
-        );
-      }
-    }
+  if (hasNegativePosition(entries)) {
+    throw new CorporateEventConflictError(
+      'Applying this corporate event order would cause a later SELL order to exceed the available position.',
+    );
   }
 }
 

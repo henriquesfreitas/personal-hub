@@ -3,6 +3,7 @@ import { Loader2, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -176,13 +177,11 @@ export function StreamingWatchlistDialog({
           <h3 className="text-sm font-semibold text-foreground">{dCopy.csvHeading}</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">{dCopy.csvInstructions}</p>
           <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={lookupAvailability}
               onChange={(event) => {
                 setLookupAvailability(event.target.checked);
               }}
-              className="h-4 w-4 rounded border-input accent-primary"
             />
             <span>{dCopy.lookupAvailabilityLabel}</span>
           </label>
@@ -256,13 +255,12 @@ export function StreamingWatchlistDialog({
 
             <div className="flex flex-col justify-center">
               <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={effectiveAutoSync}
                   onChange={(event) => {
                     setAutoSyncDraft(event.target.checked);
                   }}
-                  className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
+                  className="mt-0.5"
                 />
                 <span>
                   {dCopy.autoSyncLabel}

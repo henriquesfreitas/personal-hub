@@ -1,6 +1,6 @@
 import {
   assertSafePublicUrl,
-  fetchWithSsrfProtection,
+  fetchWithSsrfRedirects,
   readBoundedText,
   sanitizeErrorMessage,
   type DnsLookupFn,
@@ -66,60 +66,23 @@ async function fetchPublicHtmlDirect(
   url: string,
   deps: CouponFetcherDeps,
 ): Promise<RawPageFetchResult> {
-  let currentUrl = url;
-
   try {
-    let response: Response | null = null;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const { url: safeUrl, response: hopResponse } = await fetchWithSsrfProtection(
-        currentUrl,
-        {
-          method: 'GET',
-          headers: BROWSER_LIKE_HEADERS,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        },
-        {
-          ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
-          ...(deps.dnsLookup ? { dnsLookup: deps.dnsLookup } : {}),
-        },
-      );
-      response = hopResponse;
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-          return {
-            status: 'ERROR',
-            httpStatus: response.status,
-            html: '',
-            provider: 'direct',
-            errorMessage: `Redirect response (HTTP ${String(response.status)}) had no Location header`,
-          };
-        }
-        if (hop === MAX_REDIRECTS) {
-          return {
-            status: 'ERROR',
-            httpStatus: response.status,
-            html: '',
-            provider: 'direct',
-            errorMessage: 'Too many redirects while fetching coupon page',
-          };
-        }
-        currentUrl = new URL(location, safeUrl).toString();
-        continue;
-      }
-      break;
-    }
-
-    if (!response) {
-      return {
-        status: 'ERROR',
-        httpStatus: null,
-        html: '',
-        provider: 'direct',
-        errorMessage: 'No HTTP response received from coupon source',
-      };
-    }
+    const { response } = await fetchWithSsrfRedirects(
+      url,
+      {
+        method: 'GET',
+        headers: BROWSER_LIKE_HEADERS,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      {
+        label: 'Coupon URL',
+        maxRedirects: MAX_REDIRECTS,
+        tooManyRedirectsMessage: 'Too many redirects while fetching coupon page',
+        noResponseMessage: 'No HTTP response received from coupon source',
+        ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
+        ...(deps.dnsLookup ? { dnsLookup: deps.dnsLookup } : {}),
+      },
+    );
 
     const html = await readBoundedText(response, MAX_BODY_BYTES);
     const blocked = detectBlockedPage(response.status, html);

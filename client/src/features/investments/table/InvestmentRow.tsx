@@ -138,7 +138,7 @@ export function InvestmentRow({
       <TableCell className="font-medium">
         <div className="flex flex-wrap items-center gap-1">
           <button
-            onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+            onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
             aria-label={`View comments for ${displayLabel}`}
             className={`cursor-pointer text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
           >
@@ -147,7 +147,7 @@ export function InvestmentRow({
           {pendingEventCount > 0 && onCorporateEventBadgeClick && (
             <button
               type="button"
-              onClick={() => onCorporateEventBadgeClick(investment.id)}
+              onClick={() => { onCorporateEventBadgeClick(investment.id); }}
               title={corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}
               aria-label={`${displayLabel}: ${corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}`}
               className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-500/30 dark:text-amber-300"
@@ -215,7 +215,7 @@ export function InvestmentRow({
       <TableCell className={`text-right ${sellTargetClass}`}>
         <EditablePriceCell
           value={targetSellPrice}
-          onSave={(value) => saveTarget('targetSellPrice', 'Target Sell', value)}
+          onSave={(value) => { saveTarget('targetSellPrice', 'Target Sell', value); }}
           isPending={isSavingTargets}
           className={sellTargetClass}
           ariaLabel={`Edit Target Sell price for ${displayLabel}`}
@@ -224,7 +224,7 @@ export function InvestmentRow({
       <TableCell className={`text-right ${buyTargetClass}`}>
         <EditablePriceCell
           value={targetBuyPrice}
-          onSave={(value) => saveTarget('targetBuyPrice', 'Target Buy', value)}
+          onSave={(value) => { saveTarget('targetBuyPrice', 'Target Buy', value); }}
           isPending={isSavingTargets}
           className={buyTargetClass}
           ariaLabel={`Edit Target Buy price for ${displayLabel}`}
@@ -233,7 +233,7 @@ export function InvestmentRow({
       <TableCell className="text-right">
         <EditablePriceCell
           value={targetBuyQuantity}
-          onSave={(value) => saveTarget('targetBuyQuantity', 'Target Buy Quantity', value)}
+          onSave={(value) => { saveTarget('targetBuyQuantity', 'Target Buy Quantity', value); }}
           isPending={isSavingTargets}
           formatValue={formatQuantity}
           step="0.00000001"
@@ -244,7 +244,7 @@ export function InvestmentRow({
       <TableCell className="text-right">
         <EditablePriceCell
           value={targetSellQuantity}
-          onSave={(value) => saveTarget('targetSellQuantity', 'Target Sell Quantity', value)}
+          onSave={(value) => { saveTarget('targetSellQuantity', 'Target Sell Quantity', value); }}
           isPending={isSavingTargets}
           formatValue={formatQuantity}
           step="0.00000001"
@@ -320,7 +320,7 @@ export function InvestmentRow({
             variant="ghost"
             size="sm"
             className="h-5 w-5 p-0"
-            onClick={() => onAddOrder(investment)}
+            onClick={() => { onAddOrder(investment); }}
             aria-label={`Add order for ${displayLabel}`}
           >
             <PlusCircle className="h-3.5 w-3.5" />
@@ -329,7 +329,7 @@ export function InvestmentRow({
             variant="ghost"
             size="sm"
             className="h-5 w-5 p-0 text-destructive hover:text-destructive"
-            onClick={() => onArchive(investment)}
+            onClick={() => { onArchive(investment); }}
             aria-label={`Archive ${displayLabel}`}
           >
             <Archive className="h-3.5 w-3.5" />
@@ -401,7 +401,7 @@ export function CompactInvestmentRow({
       <TableCell className="text-right">
         <EditablePriceCell
           value={investment.targetBuyQuantity !== null ? Number(investment.targetBuyQuantity) : null}
-          onSave={(value) => saveTarget('targetBuyQuantity', value)}
+          onSave={(value) => { saveTarget('targetBuyQuantity', value); }}
           isPending={isSavingTargets}
           formatValue={formatQuantity}
           step="0.00000001"
@@ -411,7 +411,7 @@ export function CompactInvestmentRow({
       <TableCell className="text-right">
         <EditablePriceCell
           value={investment.targetSellQuantity !== null ? Number(investment.targetSellQuantity) : null}
-          onSave={(value) => saveTarget('targetSellQuantity', value)}
+          onSave={(value) => { saveTarget('targetSellQuantity', value); }}
           isPending={isSavingTargets}
           formatValue={formatQuantity}
           step="0.00000001"

@@ -66,6 +66,7 @@ HELP_TEXT = (
     "/show concursos\n"
     "/show promos\n"
     "/show events\n"
+    "/show streaming\n"
     "/update auto\n"
     "/update pull\n"
     "/update restart\n"
@@ -300,6 +301,7 @@ class TelegramUpdateBot:
         concursos_command_prefix: list[str] | None = None,
         promos_command_prefix: list[str] | None = None,
         events_command_prefix: list[str] | None = None,
+        streaming_command_prefix: list[str] | None = None,
         git_monitor: Any = None,
         restart_command_prefix: list[str] | None = None,
     ) -> None:
@@ -324,6 +326,11 @@ class TelegramUpdateBot:
         self.events_command_prefix = events_command_prefix or [
             "/bin/bash",
             str(config.project_dir / "scripts" / "check-corporate-events.sh"),
+            "--stdout",
+        ]
+        self.streaming_command_prefix = streaming_command_prefix or [
+            "/bin/bash",
+            str(config.project_dir / "scripts" / "check-streaming.sh"),
             "--stdout",
         ]
         self.git_monitor = git_monitor if git_monitor is not None else GitMonitor(config.project_dir)
@@ -405,8 +412,10 @@ class TelegramUpdateBot:
                 self.start_promos_report()
             elif len(parts) == 2 and parts[1].lower() == "events":
                 self.start_events_report()
+            elif len(parts) == 2 and parts[1].lower() == "streaming":
+                self.start_streaming_report()
             else:
-                self.notify("Usage: /show <price|concursos|promos|events>")
+                self.notify("Usage: /show <price|concursos|promos|events|streaming>")
             return
         if command != "/update":
             self.notify(HELP_TEXT)
@@ -628,6 +637,49 @@ class TelegramUpdateBot:
             LOG.exception("Corporate events report failed")
             detail = self._redact(str(error), self.config.token)[:800]
             self.notify(f"❌ Corporate events report failed.\n{detail}")
+        finally:
+            with self._state_lock:
+                self._busy = False
+            self._poll_wakeup.set()
+
+    def start_streaming_report(self) -> None:
+        with self._state_lock:
+            already_running = self._busy
+            if not already_running:
+                self._busy = True
+        if already_running:
+            self.notify("A production operation is already running. Please wait for it to finish.")
+            return
+        self.notify("⏳ Loading streaming catalog and watchlist status.")
+        threading.Thread(target=self._run_streaming_report, daemon=True).start()
+
+    def _run_streaming_report(self) -> None:
+        try:
+            result = subprocess.run(
+                list(self.streaming_command_prefix),
+                cwd=self.config.project_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=120,
+            )
+            output = (result.stdout or "").strip()
+            if result.returncode != 0:
+                details = self._redact((result.stderr or output).strip(), self.config.token)
+                if len(details) > 1800:
+                    details = "…\n" + details[-1800:]
+                suffix = f"\n\nLast output:\n{details}" if details else ""
+                self.notify(f"❌ Streaming report failed (exit code {result.returncode}).{suffix}")
+            elif not output:
+                self.notify("No streaming catalog data was returned.")
+            else:
+                self.notify(output)
+        except subprocess.TimeoutExpired:
+            self.notify("❌ Streaming report timed out.")
+        except Exception as error:
+            LOG.exception("Streaming report failed")
+            detail = self._redact(str(error), self.config.token)[:800]
+            self.notify(f"❌ Streaming report failed.\n{detail}")
         finally:
             with self._state_lock:
                 self._busy = False

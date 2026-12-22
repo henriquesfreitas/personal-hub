@@ -13,8 +13,11 @@ import type {
   OrderWithTicker,
   ComputedPosition,
 } from '../types/order.js';
-import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
-import type { OrderEntry } from './weighted-average-calculator.js';
+import {
+  createWeightedAverageCalculator,
+  hasNegativePosition,
+  type OrderEntry,
+} from './weighted-average-calculator.js';
 
 /**
  * Converts a Prisma Order record to the plain OrderRecord shape.
@@ -58,30 +61,25 @@ function normalizeOptionalCode(code: string | null | undefined): string | null |
   return trimmed.length === 0 ? null : trimmed.toUpperCase();
 }
 
-function hasNegativePosition(entries: readonly OrderEntry[]): boolean {
-  let runningQuantity = 0;
-  for (const entry of entries) {
-    if (entry.type === 'BUY' || entry.type === 'BONUS') {
-      runningQuantity += entry.quantity;
-    } else if (entry.type === 'SPLIT') {
-      runningQuantity *= entry.quantity;
-    } else {
-      runningQuantity -= entry.quantity;
-      if (runningQuantity < 0) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 /**
  * Order service — all order-related database access goes through here.
  * Multi-step invariants (position integrity + target quantity consumption)
  * execute atomically inside `db.$transaction(...)` with in-memory validation
  * prior to writes (no manual compensating rollbacks).
  */
-export function createOrderService(db: PrismaClient) {
+export interface OrderService {
+  createOrder(investmentId: string, input: CreateOrderInput): Promise<ComputedPosition>;
+  listOrders(investmentId: string): Promise<OrderRecord[]>;
+  listAllOrders(): Promise<OrderWithTicker[]>;
+  updateOrder(
+    investmentId: string,
+    orderId: string,
+    input: UpdateOrderInput,
+  ): Promise<ComputedPosition>;
+  deleteOrder(investmentId: string, orderId: string): Promise<ComputedPosition>;
+}
+
+export function createOrderService(db: PrismaClient): OrderService {
   const calculator = createWeightedAverageCalculator();
 
   return {
@@ -109,7 +107,7 @@ export function createOrderService(db: PrismaClient) {
         });
 
         const existingEntries: OrderEntry[] = existingOrders.map((o) => ({
-          type: o.type as OrderType,
+          type: o.type,
           quantity: o.quantity.toNumber(),
           price: o.price.toNumber(),
         }));
@@ -172,7 +170,7 @@ export function createOrderService(db: PrismaClient) {
 
         const updatedPosition = calculator.computePosition(
           allOrders.map((o) => ({
-            type: o.type as OrderType,
+            type: o.type,
             quantity: o.quantity.toNumber(),
             price: o.price.toNumber(),
           })),
@@ -255,7 +253,7 @@ export function createOrderService(db: PrismaClient) {
           .map((o) => {
             if (o.id === orderId) {
               return {
-                type: (input.type ?? o.type) as OrderType,
+                type: input.type ?? o.type,
                 quantity: input.quantity ?? o.quantity.toNumber(),
                 price: input.price ?? o.price.toNumber(),
                 orderDateIso: nextOrderDateIso,
@@ -263,7 +261,7 @@ export function createOrderService(db: PrismaClient) {
               };
             }
             return {
-              type: o.type as OrderType,
+              type: o.type,
               quantity: o.quantity.toNumber(),
               price: o.price.toNumber(),
               orderDateIso: o.orderDate.toISOString().slice(0, 10),
@@ -343,7 +341,7 @@ export function createOrderService(db: PrismaClient) {
         const remainingEntries: OrderEntry[] = allOrders
           .filter((o) => o.id !== orderId)
           .map((o) => ({
-            type: o.type as OrderType,
+            type: o.type,
             quantity: o.quantity.toNumber(),
             price: o.price.toNumber(),
           }));
@@ -365,5 +363,3 @@ export function createOrderService(db: PrismaClient) {
     },
   };
 }
-
-export type OrderService = ReturnType<typeof createOrderService>;

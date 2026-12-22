@@ -16,9 +16,9 @@ export interface OrderListItem {
   /** Contracted rate at purchase time — e.g. "6.50" or "100.00". Null for stocks or when not recorded. */
   contractedRate: string | null;
   /** Optional contract or B3 code (e.g. "CDB52675207", "PETR17"). Null when not recorded. */
-  code?: string | null;
+  code: string | null;
   /** Optional maturity date ("YYYY-MM-DD"). Null when not recorded. */
-  maturityDate?: string | null;
+  maturityDate: string | null;
   /**
    * Weighted average price (preço médio) snapshot at sell time.
    * Null for BUY/BONUS/SPLIT and for historical SELL orders without a recorded PM.

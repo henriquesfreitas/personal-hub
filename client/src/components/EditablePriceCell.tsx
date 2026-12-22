@@ -83,7 +83,7 @@ export function EditablePriceCell({
         min="0"
         step={step}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => { setDraft(e.target.value); }}
         onBlur={commit}
         onKeyDown={handleKeyDown}
         disabled={isPending}

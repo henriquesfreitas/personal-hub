@@ -93,7 +93,7 @@ export function MobileInvestmentCard({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <button
               type="button"
-              onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+              onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
               aria-label={`View comments for ${displayLabel}`}
               className={`max-w-full break-words text-left text-base font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
             >
@@ -102,7 +102,7 @@ export function MobileInvestmentCard({
             {pendingEventCount > 0 && onCorporateEventBadgeClick && (
               <button
                 type="button"
-                onClick={() => onCorporateEventBadgeClick(investment.id)}
+                onClick={() => { onCorporateEventBadgeClick(investment.id); }}
                 title={corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}
                 aria-label={`${displayLabel}: ${corporateEventsCopy[language].monitoring.rowBadgeTitle(pendingEventCount)}`}
                 className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-800 hover:bg-amber-500/30 dark:text-amber-300"
@@ -125,10 +125,10 @@ export function MobileInvestmentCard({
           {investment.sector && <p className="mt-0.5 text-xs text-muted-foreground">{investment.sector}</p>}
         </div>
         <div className="flex shrink-0 gap-1">
-          <Button variant="outline" size="sm" className="h-9 px-2.5" onClick={() => onAddOrder(investment)} aria-label={`Add order for ${displayLabel}`}>
+          <Button variant="outline" size="sm" className="h-9 px-2.5" onClick={() => { onAddOrder(investment); }} aria-label={`Add order for ${displayLabel}`}>
             <PlusCircle className="mr-1.5 h-4 w-4" /> Order
           </Button>
-          <Button variant="ghost" size="sm" className="h-9 w-9 p-0 text-destructive hover:text-destructive" onClick={() => onArchive(investment)} aria-label={`Archive ${displayLabel}`}>
+          <Button variant="ghost" size="sm" className="h-9 w-9 p-0 text-destructive hover:text-destructive" onClick={() => { onArchive(investment); }} aria-label={`Archive ${displayLabel}`}>
             <Archive className="h-4 w-4" />
           </Button>
         </div>
@@ -192,7 +192,7 @@ export function MobileInvestmentCard({
             <span className="text-xs text-muted-foreground">Target sell</span>
             <EditablePriceCell
               value={investment.targetSellPrice !== null ? Number(investment.targetSellPrice) : null}
-              onSave={(value) => saveTarget('targetSellPrice', value)}
+              onSave={(value) => { saveTarget('targetSellPrice', value); }}
               isPending={isSavingTargets}
               ariaLabel={`Edit Target Sell price for ${displayLabel}`}
             />
@@ -201,7 +201,7 @@ export function MobileInvestmentCard({
             <span className="text-xs text-muted-foreground">Target buy</span>
             <EditablePriceCell
               value={investment.targetBuyPrice !== null ? Number(investment.targetBuyPrice) : null}
-              onSave={(value) => saveTarget('targetBuyPrice', value)}
+              onSave={(value) => { saveTarget('targetBuyPrice', value); }}
               isPending={isSavingTargets}
               ariaLabel={`Edit Target Buy price for ${displayLabel}`}
             />
@@ -210,7 +210,7 @@ export function MobileInvestmentCard({
             <span className="text-xs text-muted-foreground">Target buy quantity</span>
             <EditablePriceCell
               value={investment.targetBuyQuantity !== null ? Number(investment.targetBuyQuantity) : null}
-              onSave={(value) => saveTarget('targetBuyQuantity', value)}
+              onSave={(value) => { saveTarget('targetBuyQuantity', value); }}
               isPending={isSavingTargets}
               formatValue={formatQuantity}
               step="0.00000001"
@@ -221,7 +221,7 @@ export function MobileInvestmentCard({
             <span className="text-xs text-muted-foreground">Target sell quantity</span>
             <EditablePriceCell
               value={investment.targetSellQuantity !== null ? Number(investment.targetSellQuantity) : null}
-              onSave={(value) => saveTarget('targetSellQuantity', value)}
+              onSave={(value) => { saveTarget('targetSellQuantity', value); }}
               isPending={isSavingTargets}
               formatValue={formatQuantity}
               step="0.00000001"

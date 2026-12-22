@@ -1,14 +1,12 @@
 import { Router, type Request, type Response } from 'express';
-import { z } from 'zod';
-import { BadGatewayError, BadRequestError, NotFoundError } from '../lib/errors.js';
+import { BadGatewayError, NotFoundError } from '../lib/errors.js';
+import { newsSourceSchema, parseOptionalNewsSource } from '../validators/news-validator.js';
 import {
   getClassifiedNewsFeed,
   getFilteredNewsFeed,
   type FeedChannelIdentity,
   type NewsFeedSourceId,
 } from '../services/news-feed-service.js';
-
-const sourceSchema = z.enum(['infomoney', 'tecnoblog', 'tudocelular']);
 
 /**
  * Derives the canonical public origin from server configuration (`CORS_ORIGIN` or `DOMAIN`)
@@ -60,15 +58,6 @@ function toFeedError(error: unknown): BadGatewayError {
   return err;
 }
 
-function parseOptionalSource(raw: unknown): NewsFeedSourceId {
-  if (raw === undefined) return 'infomoney';
-  const parsed = sourceSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new BadRequestError('Unsupported news feed source');
-  }
-  return parsed.data;
-}
-
 /**
  * Public RSS feed routes (no authentication required so feed readers like
  * Feedly can poll them directly).
@@ -77,7 +66,7 @@ export function createPublicNewsFeedRouter(): Router {
   const router = Router();
 
   router.get('/news/feed', async (req: Request, res: Response) => {
-    const source = parseOptionalSource(req.query['source']);
+    const source = parseOptionalNewsSource(req.query['source']);
     try {
       const xml = await getFilteredNewsFeed({ source }, feedIdentity(canonicalFeedPath(source)));
       res.set('Content-Type', 'application/rss+xml; charset=utf-8');
@@ -89,7 +78,7 @@ export function createPublicNewsFeedRouter(): Router {
   });
 
   router.get('/news/feed/:source', async (req: Request, res: Response) => {
-    const parsed = sourceSchema.safeParse(req.params['source']);
+    const parsed = newsSourceSchema.safeParse(req.params['source']);
     if (!parsed.success) {
       throw new NotFoundError('News feed source not found');
     }
@@ -117,7 +106,7 @@ export function createNewsApiRouter(): Router {
   const router = Router();
 
   router.get('/', async (req: Request, res: Response) => {
-    const source = parseOptionalSource(req.query['source']);
+    const source = parseOptionalNewsSource(req.query['source']);
     const feedPath = canonicalFeedPath(source);
     try {
       res.set('Cache-Control', 'no-store');

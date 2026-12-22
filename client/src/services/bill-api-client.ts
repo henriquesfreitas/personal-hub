@@ -19,8 +19,8 @@ export function editBill(id: string, data: CreateBillData): Promise<Bill> {
   });
 }
 
-export function deleteBill(id: string): Promise<void> {
-  return request<void>(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteBill(id: string): Promise<void> {
+  await request<undefined>(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function updateBillPaid(id: string, isPaid: boolean): Promise<Bill> {

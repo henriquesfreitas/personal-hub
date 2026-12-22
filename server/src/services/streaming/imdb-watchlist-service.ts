@@ -4,7 +4,7 @@ import * as cheerio from 'cheerio';
 import type { StreamingMediaType } from '../../generated/prisma/client.js';
 import { BadRequestError } from '../../lib/errors.js';
 import {
-  fetchWithSsrfProtection,
+  fetchWithSsrfRedirects,
   isPrivateIpAddress,
   readBoundedText,
   type DnsLookupFn,
@@ -449,49 +449,33 @@ export async function fetchImdbWatchlist(
   let httpStatus: number | null = null;
 
   try {
-    let currentUrl = validateImdbWatchlistUrl(rawUrl);
-    let response: Response | null = null;
-
-    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-      const { response: hopResponse } = await fetchWithSsrfProtection(
-        currentUrl.toString(),
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-            'User-Agent':
-              'Mozilla/5.0 (compatible; FinanceManagerWatchlistSync/1.0; +https://github.com)',
-          },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    const { response } = await fetchWithSsrfRedirects(
+      rawUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+          'User-Agent':
+            'Mozilla/5.0 (compatible; FinanceManagerWatchlistSync/1.0; +https://github.com)',
         },
-        {
-          allowedDomains: ALLOWED_IMDB_HOSTS,
-          ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
-          ...(options.dnsLookupImpl ? { dnsLookup: options.dnsLookupImpl } : {}),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      {
+        label: 'IMDb watchlist URL',
+        maxRedirects: MAX_REDIRECT_HOPS,
+        allowedDomains: ALLOWED_IMDB_HOSTS,
+        validateUrl: validateImdbWatchlistUrl,
+        missingLocationMessage: () => 'IMDb returned a redirect without a Location header',
+        tooManyRedirectsMessage: 'IMDb watchlist URL exceeded maximum redirect hops',
+        noResponseMessage: 'No response received from IMDb',
+        onHop: (_safeUrl, hopResponse) => {
+          httpStatus = hopResponse.status;
         },
-      );
-      response = hopResponse;
-      httpStatus = response.status;
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-          throw new Error('IMDb returned a redirect without a Location header');
-        }
-        if (hop === MAX_REDIRECT_HOPS) {
-          throw new Error('IMDb watchlist URL exceeded maximum redirect hops');
-        }
-        const resolved = new URL(location, currentUrl);
-        currentUrl = validateImdbWatchlistUrl(resolved.toString());
-        continue;
-      }
-      break;
-    }
-
-    if (!response) {
-      throw new Error('No response received from IMDb');
-    }
+        ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+        ...(options.dnsLookupImpl ? { dnsLookup: options.dnsLookupImpl } : {}),
+      },
+    );
 
     const html = await readBoundedText(response, MAX_BODY_BYTES);
 

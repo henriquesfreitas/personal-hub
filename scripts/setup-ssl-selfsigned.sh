@@ -28,6 +28,10 @@ if [[ -z "$IP" ]]; then
   echo "ERROR: DOMAIN not set in .env. Set DOMAIN to your VPS public IP before running self-signed SSL setup." >&2
   exit 1
 fi
+if [[ ! "$IP" =~ ^[A-Za-z0-9]([A-Za-z0-9.:-]*[A-Za-z0-9])?$ ]]; then
+  echo "ERROR: DOMAIN '$IP' contains invalid characters. Expected an IP address or hostname." >&2
+  exit 1
+fi
 
 COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 

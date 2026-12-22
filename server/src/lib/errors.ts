@@ -93,7 +93,7 @@ export function getPrismaErrorCode(err: unknown): string | null {
   if (typeof err !== 'object' || err === null || !('code' in err)) {
     return null;
   }
-  const code = (err as { code: unknown }).code;
+  const code = err.code;
   return typeof code === 'string' && /^P\d{4}$/.test(code) ? code : null;
 }
 

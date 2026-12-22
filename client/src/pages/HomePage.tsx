@@ -192,14 +192,14 @@ export function HomePage(): React.JSX.Element {
       id: 'portfolio-allocation',
       label: 'Portfolio Allocation',
       icon: 'allocation',
-      onSelect: () => setAllocationDialogOpen(true),
+      onSelect: () => { setAllocationDialogOpen(true); },
     },
     ...(hasPlannedBuys
       ? [{
           id: 'planned-buys',
           label: 'Planned Buys',
           icon: 'planned-buys' as const,
-          onSelect: () => navigateToSection('planned-buys'),
+          onSelect: () => { navigateToSection('planned-buys'); },
         }]
       : []),
     ...(hasPlannedSells
@@ -207,7 +207,7 @@ export function HomePage(): React.JSX.Element {
           id: 'planned-sells',
           label: 'Planned Sells',
           icon: 'planned-sells' as const,
-          onSelect: () => navigateToSection('planned-sells'),
+          onSelect: () => { navigateToSection('planned-sells'); },
         }]
       : []),
     ...(hasWatchlist
@@ -215,7 +215,7 @@ export function HomePage(): React.JSX.Element {
           id: 'watchlist',
           label: 'Watchlist',
           icon: 'watchlist' as const,
-          onSelect: () => navigateToSection('watchlist'),
+          onSelect: () => { navigateToSection('watchlist'); },
         }]
       : []),
   ];
@@ -231,12 +231,12 @@ export function HomePage(): React.JSX.Element {
         searchSlot={(
           <TickerSearch
             investments={investments}
-            onSelect={(investment) => handleTickerClick(
+            onSelect={(investment) => { handleTickerClick(
               investment.id,
               getInvestmentDisplayName(investment),
               investment.sector,
               investment.recommendation,
-            )}
+            ); }}
           />
         )}
       />
@@ -251,7 +251,7 @@ export function HomePage(): React.JSX.Element {
           }}
           onSelectTicker={handleOpenCorporateEventsForTicker}
           onCheckNow={handleCheckCorporateEventsNow}
-          onOpenRunHistory={() => setRunLogsDialogOpen(true)}
+          onOpenRunHistory={() => { setRunLogsDialogOpen(true); }}
         />
 
         <section className="mb-6 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
@@ -286,7 +286,7 @@ export function HomePage(): React.JSX.Element {
           onArchive={handleArchiveClick}
           onTickerClick={handleTickerClick}
           watchlistOpen={watchlistOpen}
-          onToggleWatchlist={() => setWatchlistOpen((open) => !open)}
+          onToggleWatchlist={() => { setWatchlistOpen((open) => !open); }}
           pendingEventCountByInvestmentId={pendingEventCountByInvestmentId}
           onCorporateEventBadgeClick={handleOpenCorporateEventsForTicker}
           language={language}
@@ -330,10 +330,10 @@ export function HomePage(): React.JSX.Element {
         onOpenChange={setEventsDialogOpen}
         language={language}
         filterInvestmentId={eventsFilterInvestmentId}
-        onClearFilter={() => setEventsFilterInvestmentId(null)}
+        onClearFilter={() => { setEventsFilterInvestmentId(null); }}
         isChecking={isCheckingEvents}
         onCheckNow={handleCheckCorporateEventsNow}
-        onOpenRunHistory={() => setRunLogsDialogOpen(true)}
+        onOpenRunHistory={() => { setRunLogsDialogOpen(true); }}
       />
 
       <CorporateEventRunLogsDialog
@@ -365,7 +365,7 @@ export function HomePage(): React.JSX.Element {
         open={archiveDialogOpen}
         onOpenChange={handleArchiveDialogOpenChange}
         investment={archivingInvestment}
-        onSuccess={() => setArchivingInvestment(null)}
+        onSuccess={() => { setArchivingInvestment(null); }}
       />
       </main>
     </div>
@@ -432,7 +432,7 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
           autoComplete="off"
           placeholder="Search ticker or name"
           value={searchText}
-          onFocus={() => setIsOpen(true)}
+          onFocus={() => { setIsOpen(true); }}
           onChange={(event) => {
             setSearchText(event.target.value);
             setIsOpen(true);
@@ -456,8 +456,8 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
               type="button"
               role="option"
               aria-selected="false"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => selectInvestment(investment)}
+              onMouseDown={(event) => { event.preventDefault(); }}
+              onClick={() => { selectInvestment(investment); }}
               className="flex w-full flex-col rounded-sm px-3 py-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
             >
               <span className="text-sm font-semibold">{getInvestmentDisplayName(investment)}</span>

@@ -59,15 +59,15 @@ export interface InvestmentRecord {
    */
   currentValue: string | null;
   /** Human-readable name for FIXED_INCOME investments (e.g. "CDB Banco Inter DI"). */
-  displayName?: string | null;
+  displayName: string | null;
   /** Subtype for FIXED_INCOME investments. Null for STOCK and TREASURY. */
-  fixedIncomeType?: FixedIncomeType | null;
+  fixedIncomeType: FixedIncomeType | null;
   /** FK to treasury_products; only set when type = TREASURY. */
   treasuryProductId: string | null;
   /** Full display name from the treasury product catalog. Null for STOCK investments. */
   treasuryProductName: string | null;
   /** Explicit watchlist opt-in for corporate events monitoring. */
-  monitorCorporateEvents?: boolean;
+  monitorCorporateEvents: boolean;
   createdAt: string;
   updatedAt: string;
 }

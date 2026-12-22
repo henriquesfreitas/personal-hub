@@ -17,26 +17,23 @@ export function savePromotionsLanguage(language: PromotionsLanguage): void {
   saveAppLanguage(language);
 }
 
+function matchesHost(hostname: string, domains: readonly string[]): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, '');
+  return domains.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`));
+}
+
 export function detectStorePreview(rawUrl: string): PromotionStore | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
   try {
-    const host = new URL(trimmed).hostname.toLowerCase();
-    if (
-      host === 'amazon.com.br' ||
-      host.endsWith('.amazon.com.br') ||
-      host === 'amzn.to' ||
-      host === 'a.co'
-    ) {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    if (matchesHost(parsed.hostname, ['amazon.com.br', 'amzn.to', 'a.co'])) {
       return 'AMAZON_BR';
     }
-    if (
-      host === 'magazineluiza.com.br' ||
-      host.endsWith('.magazineluiza.com.br') ||
-      host === 'magalu.com' ||
-      host.endsWith('.magalu.com') ||
-      host === 'maga.lu'
-    ) {
+    if (matchesHost(parsed.hostname, ['magazineluiza.com.br', 'magalu.com', 'maga.lu'])) {
       return 'MAGALU';
     }
     return 'OTHER';

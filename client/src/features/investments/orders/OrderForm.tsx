@@ -152,7 +152,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
   const needsHiddenPrice = usesTotalDerivedPrice || isPrincipalFixedIncome;
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="grid gap-4">
+    <form onSubmit={(e) => { void handleSubmit(onSubmit)(e); }} className="grid gap-4">
       <div className="grid gap-1.5">
         <Label htmlFor="order-type">Type</Label>
         <Controller
@@ -213,7 +213,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
             step="any"
             placeholder="2400.00"
             value={totalAmount}
-            onChange={(e) => setTotalAmount(e.target.value)}
+            onChange={(e) => { setTotalAmount(e.target.value); }}
           />
           {totalAmount && quantity > 0 && !Number.isNaN(parseFloat(totalAmount)) && (
             <p className="text-xs text-muted-foreground">
@@ -239,7 +239,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
             step="any"
             placeholder="5000.00"
             value={totalAmount}
-            onChange={(e) => setTotalAmount(e.target.value)}
+            onChange={(e) => { setTotalAmount(e.target.value); }}
           />
           {totalAmount && quantity > 0 && !Number.isNaN(parseFloat(totalAmount)) && (
             <p className="text-xs text-muted-foreground">
@@ -329,8 +329,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
                 type="date"
                 aria-invalid={!!errors.maturityDate}
                 value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
-                onChange={(e) =>
-                  field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null)
+                onChange={(e) => { field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null); }
                 }
               />
             )}
@@ -354,8 +353,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
               type="date"
               aria-invalid={!!errors.orderDate}
               value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
-              onChange={(e) =>
-                field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null)
+              onChange={(e) => { field.onChange(e.target.value ? new Date(`${e.target.value}T12:00:00`) : null); }
               }
             />
           )}
@@ -373,7 +371,7 @@ export function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): Re
       <FutureOrderDateConfirmDialog
         date={pendingFutureOrder?.orderDate ?? null}
         isPending={createOrder.isPending}
-        onCancel={() => setPendingFutureOrder(null)}
+        onCancel={() => { setPendingFutureOrder(null); }}
         onConfirm={handleConfirmFutureOrder}
       />
     </form>

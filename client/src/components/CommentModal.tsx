@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, ListOrdered } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -43,13 +43,12 @@ export function CommentModal({
   onOpenCorporateEvents,
   language = 'en',
 }: CommentModalProps): React.JSX.Element | null {
-  const [showInvestmentDetails, setShowInvestmentDetails] = useState(false);
-  useEffect(() => {
-    setShowInvestmentDetails(false);
-  }, [open, investmentId]);
+  const [expandedDetailsKey, setExpandedDetailsKey] = useState<string | null>(null);
 
   if (!investmentId || !ticker) return null;
 
+  const detailsKey = `${investmentId}-${String(open)}`;
+  const showInvestmentDetails = expandedDetailsKey === detailsKey;
   const displayTitle = investment ? getInvestmentDisplayName(investment) : ticker;
 
   return (
@@ -63,7 +62,7 @@ export function CommentModal({
               variant="link"
               size="sm"
               className="h-auto shrink-0 px-0"
-              onClick={() => onOpenOrders(investmentId)}
+              onClick={() => { onOpenOrders(investmentId); }}
             >
               <ListOrdered className="mr-1.5 h-4 w-4" />
               Open orders
@@ -82,7 +81,7 @@ export function CommentModal({
           )}
 
           <TickerOrderHistory
-            key={`${investmentId}-${open}`}
+            key={detailsKey}
             investmentId={investmentId}
             ticker={displayTitle}
           />
@@ -93,7 +92,9 @@ export function CommentModal({
                 variant="ghost"
                 className="flex w-full justify-between px-3 py-3 text-left"
                 aria-expanded={showInvestmentDetails}
-                onClick={() => setShowInvestmentDetails((visible) => !visible)}
+                onClick={() => {
+                  setExpandedDetailsKey((current) => (current === detailsKey ? null : detailsKey));
+                }}
               >
                 <span className="font-semibold">Investment Details</span>
                 {showInvestmentDetails ? (

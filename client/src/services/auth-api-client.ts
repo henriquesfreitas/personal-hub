@@ -20,8 +20,8 @@ export function login(username: string, password: string): Promise<AuthResponse>
  * Invalidates the current session and clears the session cookie.
  * POST /api/auth/logout
  */
-export function logout(): Promise<void> {
-  return request<void>('/api/auth/logout', {
+export async function logout(): Promise<void> {
+  await request<undefined>('/api/auth/logout', {
     method: 'POST',
     skipAuthHandler: true,
   });

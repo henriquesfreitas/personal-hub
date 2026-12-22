@@ -1,4 +1,9 @@
-import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import type {
+  Bill,
+  BillMonthSettlement,
+  Prisma,
+  PrismaClient,
+} from '../generated/prisma/client.js';
 import { isoDateToUtcMidnight } from '../lib/date.js';
 import { NotFoundError } from '../lib/errors.js';
 import type { BillMutationInput } from '../validators/bill-validator.js';
@@ -35,11 +40,21 @@ function buildBillData(input: BillMutationInput) {
   };
 }
 
+export interface BillService {
+  listBills(): Promise<Bill[]>;
+  listSettlements(): Promise<BillMonthSettlement[]>;
+  upsertSettlement(month: string, settlementPaid: boolean): Promise<BillMonthSettlement>;
+  createBill(input: BillMutationInput): Promise<Bill>;
+  updateBill(id: string, input: BillMutationInput): Promise<Bill>;
+  deleteBill(id: string): Promise<void>;
+  updatePaid(id: string, isPaid: boolean): Promise<Bill>;
+}
+
 /**
  * Bills Control service. Every mutation that modifies a bill runs atomically
  * with the affected month settlement reset inside `db.$transaction(...)`.
  */
-export function createBillService(db: PrismaClient) {
+export function createBillService(db: PrismaClient): BillService {
   return {
     listBills() {
       return db.bill.findMany({
@@ -116,5 +131,3 @@ export function createBillService(db: PrismaClient) {
     },
   };
 }
-
-export type BillService = ReturnType<typeof createBillService>;

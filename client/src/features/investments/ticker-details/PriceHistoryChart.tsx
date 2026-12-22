@@ -17,7 +17,7 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
       if (entry) setWidth(Math.max(280, Math.round(entry.contentRect.width)));
     });
     observer.observe(chart);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); };
   }, []);
 
   const points = data.filter((point) => Number.isFinite(point.price));
@@ -33,10 +33,14 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
     x: plot.left + (index / Math.max(points.length - 1, 1)) * (plot.right - plot.left),
     y: plot.bottom - ((point.price - chartMin) / (chartMax - chartMin)) * (plot.bottom - plot.top),
   }));
-  const line = coordinates.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ');
+  const line = coordinates
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${String(point.x)} ${String(point.y)}`)
+    .join(' ');
+  const firstCoordinate = coordinates[0];
+  const lastCoordinate = coordinates[coordinates.length - 1];
   const area =
-    coordinates.length > 0
-      ? `${line} L ${coordinates[coordinates.length - 1]!.x} ${plot.bottom} L ${coordinates[0]!.x} ${plot.bottom} Z`
+    firstCoordinate && lastCoordinate
+      ? `${line} L ${String(lastCoordinate.x)} ${String(plot.bottom)} L ${String(firstCoordinate.x)} ${String(plot.bottom)} Z`
       : '';
   const dateOptions: Intl.DateTimeFormatOptions =
     range === '1D' || range === '5D'
@@ -52,6 +56,9 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
     setSelectedIndex(Math.round(ratio * (points.length - 1)));
   };
 
+  const firstPoint = points[0];
+  const midPoint = points[Math.floor(points.length / 2)];
+  const lastPoint = points[points.length - 1];
   const yTicks = Array.from(
     { length: 5 },
     (_, index) => chartMin + ((chartMax - chartMin) * index) / 4,
@@ -82,21 +89,19 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
         <p className="py-12 text-center text-sm text-slate-400">Loading price history…</p>
       ) : isError ? (
         <p className="py-12 text-center text-sm text-slate-400">Could not load price history.</p>
-      ) : points.length === 0 ? (
+      ) : !firstPoint || !midPoint || !lastPoint ? (
         <p className="py-12 text-center text-sm text-slate-400">No price history available.</p>
       ) : (
         <>
           <svg
             ref={chartRef}
-            viewBox={`0 0 ${width} ${height}`}
+            viewBox={`0 0 ${String(width)} ${String(height)}`}
             className="h-56 w-full touch-none"
             role="img"
-            aria-label={`${range} price chart from ${formatDate(points[0]!.date, 'pt', dateOptions)} to ${formatDate(points[points.length - 1]!.date, 'pt', dateOptions)}`}
-            onPointerMove={(event) =>
-              selectNearestPoint(event.clientX, event.currentTarget.getBoundingClientRect())
+            aria-label={`${range} price chart from ${formatDate(firstPoint.date, 'pt', dateOptions)} to ${formatDate(lastPoint.date, 'pt', dateOptions)}`}
+            onPointerMove={(event) => { selectNearestPoint(event.clientX, event.currentTarget.getBoundingClientRect()); }
             }
-            onPointerDown={(event) =>
-              selectNearestPoint(event.clientX, event.currentTarget.getBoundingClientRect())
+            onPointerDown={(event) => { selectNearestPoint(event.clientX, event.currentTarget.getBoundingClientRect()); }
             }
             onPointerLeave={(event) => {
               if (event.pointerType !== 'touch') setSelectedIndex(null);
@@ -140,7 +145,7 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
                   stroke="#202228"
                   strokeWidth="2"
                 />
-                <g transform={`translate(${Math.min(width - 172, Math.max(plot.left, selectedCoordinate.x - 86))}, 16)`}>
+                <g transform={`translate(${String(Math.min(width - 172, Math.max(plot.left, selectedCoordinate.x - 86)))}, 16)`}>
                   <rect width="168" height="34" rx="4" fill="#15161a" fillOpacity="0.96" />
                   <text x="8" y="14" fill="white" fontSize="12" fontWeight="600">
                     {formatCurrency(selectedPoint.price, 'pt')}
@@ -158,9 +163,9 @@ export function PriceHistoryChart({ investmentId }: { investmentId: string }): R
             </p>
           )}
           <div className="flex justify-between px-12 pb-2 text-xs text-slate-400">
-            <span>{formatDate(points[0]!.date, 'pt', { month: 'short' })}</span>
-            <span>{formatDate(points[Math.floor(points.length / 2)]!.date, 'pt', { month: 'short', year: 'numeric' })}</span>
-            <span>{formatDate(points[points.length - 1]!.date, 'pt', { month: 'short' })}</span>
+            <span>{formatDate(firstPoint.date, 'pt', { month: 'short' })}</span>
+            <span>{formatDate(midPoint.date, 'pt', { month: 'short', year: 'numeric' })}</span>
+            <span>{formatDate(lastPoint.date, 'pt', { month: 'short' })}</span>
           </div>
         </>
       )}

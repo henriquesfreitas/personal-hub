@@ -46,7 +46,7 @@ export type ActiveInvestmentsQueryResult = {
   isLoading: boolean;
   isError: boolean;
   error: Error | null;
-  refetch: UseQueryResult<InvestmentListItem[], Error>['refetch'];
+  refetch: UseQueryResult<InvestmentListItem[]>['refetch'];
   pricesLoading: boolean;
 };
 
@@ -55,7 +55,7 @@ export type ActiveInvestmentsQueryResult = {
  * separate query so the UI can show tickers while prices are still loading.
  */
 export function useActiveInvestments(): ActiveInvestmentsQueryResult {
-  const [quoteRetryWindow, setQuoteRetryWindow] = useState({ tickerKey: '', expired: false });
+  const [expiredTickerKey, setExpiredTickerKey] = useState<string | null>(null);
   const investmentsQuery = useQuery({
     queryKey: investmentsKeys.active,
     queryFn: fetchActiveInvestmentRecords,
@@ -75,16 +75,15 @@ export function useActiveInvestments(): ActiveInvestmentsQueryResult {
   useEffect(() => {
     if (!tickerKey) return;
 
-    setQuoteRetryWindow({ tickerKey, expired: false });
     const timeoutId = setTimeout(() => {
-      setQuoteRetryWindow({ tickerKey, expired: true });
+      setExpiredTickerKey(tickerKey);
     }, QUOTE_RETRY_WINDOW_MS);
     return () => {
       clearTimeout(timeoutId);
     };
   }, [tickerKey]);
 
-  const retryWindowOpen = quoteRetryWindow.tickerKey !== tickerKey || !quoteRetryWindow.expired;
+  const retryWindowOpen = expiredTickerKey !== tickerKey;
   const quotesQuery = useQuery({
     queryKey: investmentsKeys.quotes(tickerKey),
     queryFn: ({ signal }) => fetchActiveInvestmentQuotes(signal),
@@ -127,7 +126,7 @@ export function useActiveInvestments(): ActiveInvestmentsQueryResult {
   };
 }
 
-export function useArchivedInvestments(): UseQueryResult<ArchivedInvestmentItem[], Error> {
+export function useArchivedInvestments(): UseQueryResult<ArchivedInvestmentItem[]> {
   return useQuery({
     queryKey: investmentsKeys.archived,
     queryFn: fetchArchivedInvestments,
@@ -227,7 +226,7 @@ export function useUpdateTargetPrices(): UseMutationResult<
   });
 }
 
-export function useTreasuryProducts(): UseQueryResult<TreasuryProduct[], Error> {
+export function useTreasuryProducts(): UseQueryResult<TreasuryProduct[]> {
   return useQuery({
     queryKey: investmentsKeys.treasuryProducts,
     queryFn: fetchTreasuryProducts,

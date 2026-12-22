@@ -97,8 +97,8 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
                   investmentId={investmentId}
                   mode={mode}
                   colSpan={colSpan}
-                  onCancel={() => setEditingOrderId(null)}
-                  onSaved={() => setEditingOrderId(null)}
+                  onCancel={() => { setEditingOrderId(null); }}
+                  onSaved={() => { setEditingOrderId(null); }}
                 />
               );
             }
@@ -116,7 +116,7 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
                           size="sm"
                           variant="destructive"
                           disabled={deleteOrder.isPending}
-                          onClick={() => handleDeleteConfirm(order.id)}
+                          onClick={() => { handleDeleteConfirm(order.id); }}
                           aria-label="Confirm delete order"
                         >
                           {deleteOrder.isPending ? 'Deleting…' : 'Delete'}
@@ -125,7 +125,7 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
                           size="sm"
                           variant="ghost"
                           disabled={deleteOrder.isPending}
-                          onClick={() => setConfirmDeleteId(null)}
+                          onClick={() => { setConfirmDeleteId(null); }}
                           aria-label="Cancel delete"
                         >
                           Cancel
@@ -140,7 +140,7 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
             const hasMetadata =
               Boolean(order.code) ||
               Boolean(order.maturityDate) ||
-              (isFixedIncome && order.contractedRate !== null && order.contractedRate !== undefined);
+              (isFixedIncome && order.contractedRate !== null);
 
             return (
               <React.Fragment key={order.id}>
@@ -164,7 +164,7 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
                   </TableCell>
                   {isTreasury && (
                     <TableCell className="overflow-hidden px-0.5 text-right">
-                      {order.contractedRate !== null && order.contractedRate !== undefined ? (
+                      {order.contractedRate !== null ? (
                         `${parseFloat(order.contractedRate).toFixed(2)}%`
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -215,7 +215,7 @@ export function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.J
                             {metaLabels.code}: <span className="font-medium text-foreground">{order.code}</span>
                           </span>
                         )}
-                        {isFixedIncome && order.contractedRate !== null && order.contractedRate !== undefined && (
+                        {isFixedIncome && order.contractedRate !== null && (
                           <span>
                             {metaLabels.rate}:{' '}
                             <span className="font-medium text-foreground">

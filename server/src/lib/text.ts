@@ -6,6 +6,11 @@ export function normalizeText(value: string): string {
     .toLowerCase();
 }
 
+/** Strips diacritics, lowercases, collapses whitespace, and trims for search matching. */
+export function normalizeSearchText(value: string): string {
+  return normalizeText(value).replace(/\s+/g, ' ').trim();
+}
+
 /** Escapes HTML special characters for safe interpolation inside email templates. */
 export function escapeHtml(value: string): string {
   return value

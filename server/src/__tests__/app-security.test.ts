@@ -54,6 +54,32 @@ describe('application security responses', () => {
     expect(response.headers['x-powered-by']).toBeUndefined();
   });
 
+  it('sends helmet security headers compatible with CORS and RSS feeds', async () => {
+    const response = await request(createApp()).get('/health');
+
+    expect(response.status).toBe(200);
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['x-frame-options']).toBe('DENY');
+    expect(response.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(response.headers['content-security-policy']).toBeUndefined();
+  });
+
+  it('sets Cache-Control: no-store on /api/auth/login and /api/auth/me', async () => {
+    const app = createApp();
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TRUSTED_ORIGIN)
+      .send({ username: '' });
+    expect(loginRes.headers['cache-control']).toBe('no-store');
+
+    mockSessionPermissions(['INVESTMENTS']);
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.headers['cache-control']).toBe('no-store');
+  });
+
   it('returns 400 on malformed JSON payloads instead of 500', async () => {
     const response = await request(createApp())
       .post('/api/auth/login')

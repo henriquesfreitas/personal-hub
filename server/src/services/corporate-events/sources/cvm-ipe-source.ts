@@ -118,9 +118,9 @@ export async function extractCsvFromZipBuffer(
       }
       uncompressed = compressedSlice;
     } else if (compressionMethod === 8) {
-      uncompressed = (await inflateRawAsync(compressedSlice, {
+      uncompressed = await inflateRawAsync(compressedSlice, {
         maxOutputLength,
-      })) as Buffer;
+      });
     } else {
       throw new Error(`Unsupported ZIP compression method: ${String(compressionMethod)}`);
     }

@@ -31,7 +31,7 @@ export function TickerOrderHistory({
         variant="outline"
         className="flex w-full justify-between"
         aria-expanded={isExpanded}
-        onClick={() => setIsExpanded((expanded) => !expanded)}
+        onClick={() => { setIsExpanded((expanded) => !expanded); }}
       >
         <span>Order History — {ticker}</span>
         {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -85,7 +85,7 @@ export function TickerOrderHistory({
                 variant="outline"
                 size="sm"
                 className="justify-self-center"
-                onClick={() => setShowAllOrders((value) => !value)}
+                onClick={() => { setShowAllOrders((value) => !value); }}
               >
                 {showAllOrders ? 'Show less' : 'Show all orders'}
               </Button>

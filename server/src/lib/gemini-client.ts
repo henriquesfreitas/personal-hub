@@ -187,7 +187,8 @@ export async function runGeminiBatches<TBatch, TParsed>(
   let hasMadeRequest = false;
 
   for (let batchIndex = 0; batchIndex < config.batches.length; batchIndex += 1) {
-    const batch = config.batches[batchIndex]!;
+    const batch = config.batches[batchIndex];
+    if (batch === undefined) continue;
     const userContent = config.buildUserContent(batch);
     let minuteWaits = 0;
     let transientRetries = 0;
@@ -301,7 +302,10 @@ export async function runGeminiBatches<TBatch, TParsed>(
       // Stop hammering remaining batches if daily quota is exhausted even on the fallback model.
       if (lastError && /daily quota|PerDay/i.test(lastError)) {
         for (let remaining = batchIndex + 1; remaining < config.batches.length; remaining += 1) {
-          results.push({ batch: config.batches[remaining]!, parsed: null });
+          const remainingBatch = config.batches[remaining];
+          if (remainingBatch !== undefined) {
+            results.push({ batch: remainingBatch, parsed: null });
+          }
           failedBatches += 1;
         }
         break;

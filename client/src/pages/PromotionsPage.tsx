@@ -299,7 +299,7 @@ export function PromotionsPage(): React.JSX.Element {
           expanded={showBought}
           variant="bought"
           language={language}
-          onToggle={() => setShowBought((prev) => !prev)}
+          onToggle={() => { setShowBought((prev) => !prev); }}
           onHistory={setHistoryWatch}
           onRestore={(id) => void handleRestore(id)}
           onDelete={(id) => void handleDelete(id)}
@@ -312,7 +312,7 @@ export function PromotionsPage(): React.JSX.Element {
           expanded={showArchived}
           variant="archived"
           language={language}
-          onToggle={() => setShowArchived((prev) => !prev)}
+          onToggle={() => { setShowArchived((prev) => !prev); }}
           onHistory={setHistoryWatch}
           onRestore={(id) => void handleRestore(id)}
           onDelete={(id) => void handleDelete(id)}

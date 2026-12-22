@@ -16,7 +16,7 @@ export function AddCommentForm({ investmentId }: { investmentId: string }): Reac
   const [content, setContent] = useState('');
   const createComment = useCreateComment(investmentId);
 
-  function handleSubmit(e: React.FormEvent): void {
+  function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>): void {
     e.preventDefault();
     const trimmed = content.trim();
     if (!trimmed) return;
@@ -38,7 +38,7 @@ export function AddCommentForm({ investmentId }: { investmentId: string }): Reac
         className={`w-full resize-none rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm transition-[height] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${content ? 'h-[160px]' : 'h-[80px]'}`}
         placeholder="Add a comment…"
         value={content}
-        onChange={(e) => setContent(e.target.value)}
+        onChange={(e) => { setContent(e.target.value); }}
         aria-label="New comment"
         maxLength={10000}
       />
@@ -106,7 +106,7 @@ function CommentRow({
           <textarea
             className="min-h-[72px] w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             value={editContent}
-            onChange={(e) => setEditContent(e.target.value)}
+            onChange={(e) => { setEditContent(e.target.value); }}
             aria-label="Edit comment"
             placeholder="HTML formatting supported"
             maxLength={10000}
@@ -151,7 +151,7 @@ function CommentRow({
                 size="sm"
                 variant="ghost"
                 className="h-7 w-7 p-0"
-                onClick={() => setIsEditing(true)}
+                onClick={() => { setIsEditing(true); }}
                 aria-label="Edit comment"
               >
                 <Pencil className="h-3.5 w-3.5" />

@@ -34,7 +34,7 @@ export interface LocationService {
 export const windowLocationService: LocationService = {
   getPathname: () => window.location.pathname,
   getSearch: () => window.location.search,
-  replace: (url: string) => window.location.replace(url),
+  replace: (url: string) => { window.location.replace(url); },
 };
 
 interface ResolveRouteRedirectParams {

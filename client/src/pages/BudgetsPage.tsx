@@ -1,8 +1,10 @@
-import React, { useEffect, useState, type FormEvent } from 'react';
+import React, { useState } from 'react';
 import { Check, Loader2, Pencil, Plus, Save, Trash2, Wallet } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/auth-context';
 import {
   useBudget,
@@ -17,7 +19,7 @@ import {
 } from '@/hooks/useBudgets';
 import type { BudgetItem, CreateBudgetItemData } from '@/types/budget';
 import { useLanguage } from '@/contexts/language-context';
-import { formatCurrency } from '@/lib/format';
+import { formatCurrency, formatDateOnly } from '@/lib/format';
 import type { AppLanguage } from '@/i18n/language';
 import { toast } from 'sonner';
 
@@ -33,7 +35,6 @@ const copy = {
     cancel: 'Cancel', saveName: 'Save name', editBudgetName: 'Edit budget name', deleteBudget: 'Delete budget', total: 'Total', unpaidTotal: 'Total unpaid', paidTotal: 'Total paid', items: 'Items', noItems: 'No items in this budget yet.', edit: 'Edit', delete: 'Remove',
     loading: 'Loading...', retry: 'Retry', loadError: 'Unable to load budgets. Please try again.', saveError: 'Unable to save. Please try again.',
     itemCreated: 'Item added', itemUpdated: 'Item updated', itemDeleted: 'Item removed', budgetCreated: 'Budget created', budgetUpdated: 'Budget name updated', budgetDeleted: 'Budget deleted',
-    dateLabel: (date: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(`${date}T12:00:00`)),
   },
   pt: {
     budgets: 'Orçamentos', investments: 'Investimentos', bills: 'Controle de contas', concursos: 'Concursos', promotions: 'Promoções', signOut: 'Sair', language: 'Idioma',
@@ -46,13 +47,16 @@ const copy = {
     itemCreated: 'Item adicionado', itemUpdated: 'Item atualizado', itemDeleted: 'Item removido', budgetCreated: 'Orçamento criado',
     saveName: 'Salvar nome', editBudgetName: 'Editar nome do orçamento', deleteBudget: 'Excluir orçamento',
     budgetUpdated: 'Nome do orçamento atualizado', budgetDeleted: 'Orçamento excluído',
-    dateLabel: (date: string) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium' }).format(new Date(`${date}T12:00:00`)),
   },
 } as const;
 
 function localToday(): string {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function formatBudgetDate(date: string, language: BudgetLanguage): string {
+  return formatDateOnly(date, language, { dateStyle: 'medium' });
 }
 
 function ItemForm({
@@ -75,15 +79,7 @@ function ItemForm({
   const [additionalInfo, setAdditionalInfo] = useState(item?.additionalInfo ?? '');
   const [isPaid, setIsPaid] = useState(item?.isPaid ?? false);
 
-  useEffect(() => {
-    setValue(item?.value ?? '');
-    setItemDate(item?.itemDate.slice(0, 10) ?? localToday());
-    setDescription(item?.description ?? '');
-    setAdditionalInfo(item?.additionalInfo ?? '');
-    setIsPaid(item?.isPaid ?? false);
-  }, [item]);
-
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+  async function submit(event: React.SyntheticEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     const parsedValue = Number(value);
     if (!Number.isFinite(parsedValue)) return;
@@ -104,22 +100,67 @@ function ItemForm({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="grid gap-4 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-3">
-      <h3 className="sm:col-span-2 lg:col-span-3 text-base font-semibold">{item ? strings.editItem : strings.addItem}</h3>
-      <label className="grid gap-1.5 text-sm font-medium">{strings.value}
-        <Input type="number" step="0.01" inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} required />
+    <form
+      onSubmit={(event) => {
+        void submit(event);
+      }}
+      className="grid gap-4 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-3"
+    >
+      <h3 className="sm:col-span-2 lg:col-span-3 text-base font-semibold">
+        {item ? strings.editItem : strings.addItem}
+      </h3>
+      <label className="grid gap-1.5 text-sm font-medium">
+        {strings.value}
+        <Input
+          type="number"
+          step="0.01"
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value);
+          }}
+          required
+        />
       </label>
-      <label className="grid gap-1.5 text-sm font-medium">{strings.date}
-        <Input type="date" value={itemDate} onChange={(event) => setItemDate(event.target.value)} required />
+      <label className="grid gap-1.5 text-sm font-medium">
+        {strings.date}
+        <Input
+          type="date"
+          value={itemDate}
+          onChange={(event) => {
+            setItemDate(event.target.value);
+          }}
+          required
+        />
       </label>
-      <label className="grid gap-1.5 text-sm font-medium">{strings.description}
-        <Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} />
+      <label className="grid gap-1.5 text-sm font-medium">
+        {strings.description}
+        <Input
+          value={description}
+          onChange={(event) => {
+            setDescription(event.target.value);
+          }}
+          maxLength={500}
+        />
       </label>
-      <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">{strings.additionalInfo}
-        <textarea value={additionalInfo} onChange={(event) => setAdditionalInfo(event.target.value)} maxLength={2000} rows={3} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring" />
+      <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
+        {strings.additionalInfo}
+        <Textarea
+          value={additionalInfo}
+          onChange={(event) => {
+            setAdditionalInfo(event.target.value);
+          }}
+          maxLength={2000}
+          rows={3}
+        />
       </label>
       <label className="flex items-center gap-2 self-center text-sm font-medium">
-        <input type="checkbox" checked={isPaid} onChange={(event) => setIsPaid(event.target.checked)} className="h-4 w-4 accent-primary" />
+        <Checkbox
+          checked={isPaid}
+          onChange={(event) => {
+            setIsPaid(event.target.checked);
+          }}
+        />
         {strings.paid}
       </label>
       <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3">
@@ -127,7 +168,11 @@ function ItemForm({
           {isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
           {isPending ? strings.saving : item ? strings.saveItem : strings.addItemButton}
         </Button>
-        {item && <Button type="button" variant="outline" onClick={onCancel} disabled={isPending}>{strings.cancel}</Button>}
+        {item && (
+          <Button type="button" variant="outline" onClick={onCancel} disabled={isPending}>
+            {strings.cancel}
+          </Button>
+        )}
       </div>
     </form>
   );
@@ -137,7 +182,12 @@ export function BudgetsPage(): React.JSX.Element {
   const { admin } = useAuth();
   const { data: budgets = [], isLoading, isError, refetch } = useBudgets();
   const isBudgetAdmin = admin?.permissions.includes('ADMIN') ?? false;
-  const { data: budgetUsers = [], isLoading: usersLoading, isError: usersError, refetch: refetchUsers } = useBudgetUsers(isBudgetAdmin);
+  const {
+    data: budgetUsers = [],
+    isLoading: usersLoading,
+    isError: usersError,
+    refetch: refetchUsers,
+  } = useBudgetUsers(isBudgetAdmin);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
   const [budgetName, setBudgetName] = useState('');
@@ -146,34 +196,32 @@ export function BudgetsPage(): React.JSX.Element {
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
   const { language } = useLanguage();
   const strings = copy[language];
-  const selectedUser = budgetUsers.find((user) => user.id === selectedUserId) ?? null;
-  const visibleBudgets = isBudgetAdmin ? selectedUser?.budgets ?? [] : budgets;
-  const selectedBudget = visibleBudgets.find((budget) => budget.id === selectedBudgetId) ?? null;
-  const { data: budgetDetails, isLoading: itemsLoading, isError: itemsError } = useBudget(selectedBudgetId);
+  const effectiveUserId = isBudgetAdmin
+    ? (selectedUserId && budgetUsers.some((user) => user.id === selectedUserId)
+      ? selectedUserId
+      : (budgetUsers[0]?.id ?? null))
+    : null;
+  const selectedUser = budgetUsers.find((user) => user.id === effectiveUserId) ?? null;
+  const visibleBudgets = isBudgetAdmin ? (selectedUser?.budgets ?? []) : budgets;
+  const effectiveBudgetId =
+    selectedBudgetId && visibleBudgets.some((budget) => budget.id === selectedBudgetId)
+      ? selectedBudgetId
+      : (visibleBudgets[0]?.id ?? null);
+  const selectedBudget = visibleBudgets.find((budget) => budget.id === effectiveBudgetId) ?? null;
+  const {
+    data: budgetDetails,
+    isLoading: itemsLoading,
+    isError: itemsError,
+  } = useBudget(effectiveBudgetId);
   const createBudgetMutation = useCreateBudget();
   const updateBudgetNameMutation = useUpdateBudgetName();
   const deleteBudgetMutation = useDeleteBudget();
-  const createItemMutation = useCreateBudgetItem(selectedBudgetId ?? '');
-  const updateItemMutation = useUpdateBudgetItem(selectedBudgetId ?? '');
-  const deleteItemMutation = useDeleteBudgetItem(selectedBudgetId ?? '');
+  const createItemMutation = useCreateBudgetItem(effectiveBudgetId ?? '');
+  const updateItemMutation = useUpdateBudgetItem(effectiveBudgetId ?? '');
+  const deleteItemMutation = useDeleteBudgetItem(effectiveBudgetId ?? '');
   const itemPending = createItemMutation.isPending || updateItemMutation.isPending;
 
-  useEffect(() => {
-    if (isBudgetAdmin) {
-      if (selectedUserId === null && budgetUsers.length > 0) {
-        setSelectedUserId(budgetUsers[0]!.id);
-        setSelectedBudgetId(budgetUsers[0]!.budgets[0]?.id ?? null);
-      } else if (selectedUserId && !budgetUsers.some((user) => user.id === selectedUserId)) {
-        setSelectedUserId(null);
-        setSelectedBudgetId(null);
-      }
-      return;
-    }
-    if (selectedBudgetId === null && budgets.length > 0) setSelectedBudgetId(budgets[0]!.id);
-    if (selectedBudgetId && !budgets.some((budget) => budget.id === selectedBudgetId)) setSelectedBudgetId(null);
-  }, [isBudgetAdmin, budgetUsers, selectedUserId, budgets, selectedBudgetId]);
-
-  async function handleCreateBudget(event: FormEvent<HTMLFormElement>): Promise<void> {
+  async function handleCreateBudget(event: React.SyntheticEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     try {
       const budget = await createBudgetMutation.mutateAsync(budgetName.trim());
@@ -186,11 +234,14 @@ export function BudgetsPage(): React.JSX.Element {
     }
   }
 
-  async function handleBudgetNameSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+  async function handleBudgetNameSubmit(event: React.SyntheticEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!selectedBudget) return;
     try {
-      await updateBudgetNameMutation.mutateAsync({ budgetId: selectedBudget.id, name: editedBudgetName.trim() });
+      await updateBudgetNameMutation.mutateAsync({
+        budgetId: selectedBudget.id,
+        name: editedBudgetName.trim(),
+      });
       setEditingBudgetName(false);
       toast.success(strings.budgetUpdated);
     } catch {
@@ -211,7 +262,7 @@ export function BudgetsPage(): React.JSX.Element {
   }
 
   async function handleItemSubmit(data: CreateBudgetItemData): Promise<void> {
-    if (!selectedBudgetId) return;
+    if (!effectiveBudgetId) return;
     try {
       if (editingItem) {
         await updateItemMutation.mutateAsync({ itemId: editingItem.id, data });
@@ -236,13 +287,16 @@ export function BudgetsPage(): React.JSX.Element {
     }
   }
 
-  const totals = (budgetDetails?.items ?? []).reduce((result, item) => {
-    const value = Number(item.value);
-    result.total += value;
-    if (item.isPaid) result.paid += value;
-    else result.unpaid += value;
-    return result;
-  }, { total: 0, paid: 0, unpaid: 0 });
+  const totals = (budgetDetails?.items ?? []).reduce(
+    (result, item) => {
+      const value = Number(item.value);
+      result.total += value;
+      if (item.isPaid) result.paid += value;
+      else result.unpaid += value;
+      return result;
+    },
+    { total: 0, paid: 0, unpaid: 0 },
+  );
 
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full overflow-x-clip bg-background">
@@ -250,91 +304,337 @@ export function BudgetsPage(): React.JSX.Element {
 
       <main className="container mx-auto grid gap-6 px-4 py-6 sm:py-8">
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <div className="mb-4 flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Wallet className="h-5 w-5" /></span><h2 className="text-lg font-semibold">{strings.newBudget}</h2></div>
-          <form onSubmit={(event) => void handleCreateBudget(event)} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label className="grid flex-1 gap-1.5 text-sm font-medium">{strings.budgetName}
-              <Input value={budgetName} onChange={(event) => setBudgetName(event.target.value)} maxLength={200} required />
+          <div className="mb-4 flex items-center gap-3">
+            <span className="rounded-lg bg-primary/10 p-2 text-primary">
+              <Wallet className="h-5 w-5" />
+            </span>
+            <h2 className="text-lg font-semibold">{strings.newBudget}</h2>
+          </div>
+          <form
+            onSubmit={(event) => {
+              void handleCreateBudget(event);
+            }}
+            className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          >
+            <label className="grid flex-1 gap-1.5 text-sm font-medium">
+              {strings.budgetName}
+              <Input
+                value={budgetName}
+                onChange={(event) => {
+                  setBudgetName(event.target.value);
+                }}
+                maxLength={200}
+                required
+              />
             </label>
             <Button type="submit" disabled={createBudgetMutation.isPending}>
-              {createBudgetMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+              {createBudgetMutation.isPending ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-2 h-4 w-4" />
+              )}
               {createBudgetMutation.isPending ? strings.creating : strings.createBudget}
             </Button>
           </form>
         </section>
 
-        {isBudgetAdmin && <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <h2 className="mb-4 text-lg font-semibold">{strings.usersWithBudgets}</h2>
-          {usersLoading && <p role="status" className="text-sm text-muted-foreground">{strings.loading}</p>}
-          {usersError && <div className="flex flex-wrap items-center gap-3 text-sm text-destructive"><span>{strings.loadError}</span><Button variant="outline" size="sm" onClick={() => void refetchUsers()}>{strings.retry}</Button></div>}
-          {!usersLoading && !usersError && budgetUsers.length === 0 && <p className="text-sm text-muted-foreground">{strings.noUsersWithBudgets}</p>}
-          {budgetUsers.length > 0 && <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{budgetUsers.map((user) => (
-            <li key={user.id}><button type="button" aria-pressed={selectedUserId === user.id} onClick={() => { setSelectedUserId(user.id); setSelectedBudgetId(user.budgets[0]?.id ?? null); setEditingItem(null); setEditingBudgetName(false); }} className={`flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent ${selectedUserId === user.id ? 'border-primary bg-accent' : ''}`}>
-              <span className="font-medium">{user.username}</span><span className="text-sm text-muted-foreground">{user.budgets.length}</span>
-            </button></li>
-          ))}</ul>}
-        </section>}
+        {isBudgetAdmin && (
+          <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+            <h2 className="mb-4 text-lg font-semibold">{strings.usersWithBudgets}</h2>
+            {usersLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {strings.loading}
+              </p>
+            )}
+            {usersError && (
+              <div className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+                <span>{strings.loadError}</span>
+                <Button variant="outline" size="sm" onClick={() => { void refetchUsers(); }}>
+                  {strings.retry}
+                </Button>
+              </div>
+            )}
+            {!usersLoading && !usersError && budgetUsers.length === 0 && (
+              <p className="text-sm text-muted-foreground">{strings.noUsersWithBudgets}</p>
+            )}
+            {budgetUsers.length > 0 && (
+              <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {budgetUsers.map((user) => (
+                  <li key={user.id}>
+                    <button
+                      type="button"
+                      aria-pressed={effectiveUserId === user.id}
+                      onClick={() => {
+                        setSelectedUserId(user.id);
+                        setSelectedBudgetId(user.budgets[0]?.id ?? null);
+                        setEditingItem(null);
+                        setEditingBudgetName(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent ${
+                        effectiveUserId === user.id ? 'border-primary bg-accent' : ''
+                      }`}
+                    >
+                      <span className="font-medium">{user.username}</span>
+                      <span className="text-sm text-muted-foreground">{user.budgets.length}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <h2 className="mb-4 text-lg font-semibold">{isBudgetAdmin ? `${selectedUser?.username ?? ''} — ${strings.budgets}` : strings.yourBudgets}</h2>
-          {(isBudgetAdmin ? usersLoading : isLoading) && <p role="status" className="text-sm text-muted-foreground">{strings.loading}</p>}
-          {(isBudgetAdmin ? usersError : isError) && <div className="flex flex-wrap items-center gap-3 text-sm text-destructive"><span>{strings.loadError}</span><Button variant="outline" size="sm" onClick={() => void (isBudgetAdmin ? refetchUsers() : refetch())}>{strings.retry}</Button></div>}
-          {!(isBudgetAdmin ? usersLoading : isLoading) && !(isBudgetAdmin ? usersError : isError) && visibleBudgets.length === 0 && <p className="text-sm text-muted-foreground">{strings.noBudgets}</p>}
-          {visibleBudgets.length > 0 && <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleBudgets.map((budget) => (
-            <li key={budget.id}>
-              <button type="button" aria-pressed={selectedBudgetId === budget.id} onClick={() => { setSelectedBudgetId(budget.id); setEditingItem(null); setEditingBudgetName(false); }} className={`flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent ${selectedBudgetId === budget.id ? 'border-primary bg-accent' : ''}`}>
-                <span><span className="block font-medium">{budget.name}</span><span className="mt-1 block text-xs text-muted-foreground">{strings.dateLabel(budget.createdAt.slice(0, 10))}</span></span>
-                <span className="text-sm text-primary">{strings.open}</span>
-              </button>
-            </li>
-          ))}</ul>}
+          <h2 className="mb-4 text-lg font-semibold">
+            {isBudgetAdmin ? `${selectedUser?.username ?? ''} — ${strings.budgets}` : strings.yourBudgets}
+          </h2>
+          {(isBudgetAdmin ? usersLoading : isLoading) && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {strings.loading}
+            </p>
+          )}
+          {(isBudgetAdmin ? usersError : isError) && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+              <span>{strings.loadError}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void (isBudgetAdmin ? refetchUsers() : refetch());
+                }}
+              >
+                {strings.retry}
+              </Button>
+            </div>
+          )}
+          {!(isBudgetAdmin ? usersLoading : isLoading) &&
+            !(isBudgetAdmin ? usersError : isError) &&
+            visibleBudgets.length === 0 && (
+              <p className="text-sm text-muted-foreground">{strings.noBudgets}</p>
+            )}
+          {visibleBudgets.length > 0 && (
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleBudgets.map((budget) => (
+                <li key={budget.id}>
+                  <button
+                    type="button"
+                    aria-pressed={effectiveBudgetId === budget.id}
+                    onClick={() => {
+                      setSelectedBudgetId(budget.id);
+                      setEditingItem(null);
+                      setEditingBudgetName(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent ${
+                      effectiveBudgetId === budget.id ? 'border-primary bg-accent' : ''
+                    }`}
+                  >
+                    <span>
+                      <span className="block font-medium">{budget.name}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {formatBudgetDate(budget.createdAt.slice(0, 10), language)}
+                      </span>
+                    </span>
+                    <span className="text-sm text-primary">{strings.open}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
-        {selectedBudget && <section className="grid gap-5 rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {editingBudgetName ? <form onSubmit={(event) => void handleBudgetNameSubmit(event)} className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
-              <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">{strings.budgetName}
-                <Input value={editedBudgetName} onChange={(event) => setEditedBudgetName(event.target.value)} maxLength={200} required autoFocus />
-              </label>
-              <Button type="submit" size="sm" disabled={updateBudgetNameMutation.isPending}>
-                {updateBudgetNameMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                {strings.saveName}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setEditingBudgetName(false)} disabled={updateBudgetNameMutation.isPending}>{strings.cancel}</Button>
-            </form> : <div className="flex min-w-0 items-center gap-2">
-              <h2 className="text-xl font-semibold">{selectedBudget.name}</h2>
-              <Button type="button" variant="ghost" size="icon" onClick={() => { setEditedBudgetName(selectedBudget.name); setEditingBudgetName(true); }} aria-label={strings.editBudgetName} title={strings.editBudgetName}>
-                <Pencil className="h-4 w-4" />
-              </Button>
-              {budgetDetails && !itemsLoading && !itemsError && budgetDetails.items.length === 0 && <Button type="button" variant="destructive" size="sm" onClick={() => void handleDeleteBudget()} disabled={deleteBudgetMutation.isPending}>
-                {deleteBudgetMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-                {strings.deleteBudget}
-              </Button>}
-            </div>}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:gap-x-6">
-              <p className="text-sm text-muted-foreground">{strings.total}<span className="ml-2 text-lg font-semibold text-foreground">{formatCurrency(totals.total, language)}</span></p>
-              <p className="text-sm text-muted-foreground">{strings.unpaidTotal}<span className="ml-2 font-medium text-foreground">{formatCurrency(totals.unpaid, language)}</span></p>
-              <p className="text-sm text-muted-foreground">{strings.paidTotal}<span className="ml-2 font-medium text-foreground">{formatCurrency(totals.paid, language)}</span></p>
+        {selectedBudget && (
+          <section className="grid gap-5 rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {editingBudgetName ? (
+                <form
+                  onSubmit={(event) => {
+                    void handleBudgetNameSubmit(event);
+                  }}
+                  className="flex min-w-0 flex-1 flex-wrap items-end gap-2"
+                >
+                  <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">
+                    {strings.budgetName}
+                    <Input
+                      value={editedBudgetName}
+                      onChange={(event) => {
+                        setEditedBudgetName(event.target.value);
+                      }}
+                      maxLength={200}
+                      required
+                      autoFocus
+                    />
+                  </label>
+                  <Button type="submit" size="sm" disabled={updateBudgetNameMutation.isPending}>
+                    {updateBudgetNameMutation.isPending ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="mr-2 h-4 w-4" />
+                    )}
+                    {strings.saveName}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setEditingBudgetName(false);
+                    }}
+                    disabled={updateBudgetNameMutation.isPending}
+                  >
+                    {strings.cancel}
+                  </Button>
+                </form>
+              ) : (
+                <div className="flex min-w-0 items-center gap-2">
+                  <h2 className="text-xl font-semibold">{selectedBudget.name}</h2>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      setEditedBudgetName(selectedBudget.name);
+                      setEditingBudgetName(true);
+                    }}
+                    aria-label={strings.editBudgetName}
+                    title={strings.editBudgetName}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  {budgetDetails && !itemsError && budgetDetails.items.length === 0 && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => {
+                        void handleDeleteBudget();
+                      }}
+                      disabled={deleteBudgetMutation.isPending}
+                    >
+                      {deleteBudgetMutation.isPending ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="mr-2 h-4 w-4" />
+                      )}
+                      {strings.deleteBudget}
+                    </Button>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:gap-x-6">
+                <p className="text-sm text-muted-foreground">
+                  {strings.total}
+                  <span className="ml-2 text-lg font-semibold text-foreground">
+                    {formatCurrency(totals.total, language)}
+                  </span>
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {strings.unpaidTotal}
+                  <span className="ml-2 font-medium text-foreground">
+                    {formatCurrency(totals.unpaid, language)}
+                  </span>
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {strings.paidTotal}
+                  <span className="ml-2 font-medium text-foreground">
+                    {formatCurrency(totals.paid, language)}
+                  </span>
+                </p>
+              </div>
             </div>
-          </div>
-          {itemsLoading && <p role="status" className="text-sm text-muted-foreground">{strings.loading}</p>}
-          {itemsError && <p role="alert" className="text-sm text-destructive">{strings.loadError}</p>}
-          <ItemForm language={language} item={editingItem} isPending={itemPending} onSubmit={handleItemSubmit} onCancel={() => setEditingItem(null)} />
-          <div className="grid gap-3">
-            <h3 className="text-base font-semibold">{strings.items} ({budgetDetails?.items.length ?? 0})</h3>
-            {!itemsLoading && budgetDetails?.items.length === 0 && <p className="text-sm text-muted-foreground">{strings.noItems}</p>}
-            {budgetDetails?.items.map((item) => <article key={item.id} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto] sm:items-center">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="font-semibold">{formatCurrency(Number(item.value), language)}</span><time dateTime={item.itemDate.slice(0, 10)} className="text-sm text-muted-foreground">{strings.dateLabel(item.itemDate.slice(0, 10))}</time><span className={`rounded-full px-2 py-0.5 text-xs ${item.isPaid ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-muted text-muted-foreground'}`}>{item.isPaid ? strings.paid : strings.unpaid}</span></div>
-                {item.description && <p className="mt-1 break-words text-sm">{item.description}</p>}
-                {item.additionalInfo && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{item.additionalInfo}</p>}
-              </div>
-              <div className="flex gap-2 sm:justify-end">
-                <Button type="button" variant="outline" size="sm" onClick={() => setEditingItem(item)} aria-label={`${strings.edit}: ${item.description || formatCurrency(Number(item.value), language)}`}><Pencil className="mr-1.5 h-4 w-4" />{strings.edit}</Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => void removeItem(item.id)} disabled={deleteItemMutation.isPending} aria-label={`${strings.delete}: ${item.description || formatCurrency(Number(item.value), language)}`}><Trash2 className="mr-1.5 h-4 w-4" />{strings.delete}</Button>
-              </div>
-            </article>)}
-          </div>
-        </section>}
+            {itemsLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {strings.loading}
+              </p>
+            )}
+            {itemsError && (
+              <p role="alert" className="text-sm text-destructive">
+                {strings.loadError}
+              </p>
+            )}
+            <ItemForm
+              key={editingItem?.id ?? 'new'}
+              language={language}
+              item={editingItem}
+              isPending={itemPending}
+              onSubmit={handleItemSubmit}
+              onCancel={() => {
+                setEditingItem(null);
+              }}
+            />
+            <div className="grid gap-3">
+              <h3 className="text-base font-semibold">
+                {strings.items} ({budgetDetails?.items.length ?? 0})
+              </h3>
+              {!itemsLoading && budgetDetails?.items.length === 0 && (
+                <p className="text-sm text-muted-foreground">{strings.noItems}</p>
+              )}
+              {budgetDetails?.items.map((item) => (
+                <article
+                  key={item.id}
+                  className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto] sm:items-center"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-semibold">
+                        {formatCurrency(Number(item.value), language)}
+                      </span>
+                      <time
+                        dateTime={item.itemDate.slice(0, 10)}
+                        className="text-sm text-muted-foreground"
+                      >
+                        {formatBudgetDate(item.itemDate.slice(0, 10), language)}
+                      </time>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs ${
+                          item.isPaid
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {item.isPaid ? strings.paid : strings.unpaid}
+                      </span>
+                    </div>
+                    {item.description && (
+                      <p className="mt-1 break-words text-sm">{item.description}</p>
+                    )}
+                    {item.additionalInfo && (
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">
+                        {item.additionalInfo}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex gap-2 sm:justify-end">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEditingItem(item);
+                      }}
+                      aria-label={`${strings.edit}: ${item.description || formatCurrency(Number(item.value), language)}`}
+                    >
+                      <Pencil className="mr-1.5 h-4 w-4" />
+                      {strings.edit}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        void removeItem(item.id);
+                      }}
+                      disabled={deleteItemMutation.isPending}
+                      aria-label={`${strings.delete}: ${item.description || formatCurrency(Number(item.value), language)}`}
+                    >
+                      <Trash2 className="mr-1.5 h-4 w-4" />
+                      {strings.delete}
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

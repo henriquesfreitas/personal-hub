@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { streamingCopy, type StreamingLanguage } from '@/i18n/streaming';
 import { formatDate } from '@/lib/format';
 import { safeHttpUrl } from '@/lib/safe-url';
@@ -87,6 +88,7 @@ export function StreamingTitleCard({
   const { primaryTitle, portugueseTitle, fullTitle } = getTitleParts(item);
   const hasHboMax = item.platforms.includes('HBO_MAX');
   const hasGloboplay = item.platforms.includes('GLOBOPLAY');
+  const safePosterUrl = safeHttpUrl(item.posterUrl);
   const safeHboMaxUrl = safeHttpUrl(item.hboMaxUrl);
   const safeGloboplayUrl = safeHttpUrl(item.globoplayUrl);
   const safeImdbUrl = safeHttpUrl(item.imdbUrl);
@@ -111,9 +113,9 @@ export function StreamingTitleCard({
     >
       {/* Poster + Floating Badges */}
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-muted">
-        {item.posterUrl && !posterFailed ? (
+        {safePosterUrl && !posterFailed ? (
           <img
-            src={item.posterUrl}
+            src={safePosterUrl}
             alt={fullTitle}
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -356,7 +358,7 @@ export function StreamingTitleCard({
             <DialogTitle>{copy.editNotes}</DialogTitle>
             <p className="text-sm text-muted-foreground">{fullTitle}</p>
           </DialogHeader>
-          <textarea
+          <Textarea
             value={notesDraft}
             onChange={(event) => {
               setNotesDraft(event.target.value);
@@ -364,7 +366,6 @@ export function StreamingTitleCard({
             rows={4}
             maxLength={2000}
             placeholder={copy.notesPlaceholder}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <DialogFooter className="gap-2 sm:gap-0">
             <Button

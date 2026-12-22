@@ -60,6 +60,16 @@ COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
+# Prevent overlapping scheduled/manual backup runs.
+LOCK_FILE="$BACKUP_DIR/.backup.lock"
+if command -v flock &> /dev/null; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "→ Another backup run is already in progress. Skipping."
+    exit 0
+  fi
+fi
+
 TEMP_FILES=()
 cleanup_temp_files() {
   if ((${#TEMP_FILES[@]} > 0)); then
@@ -91,12 +101,12 @@ fi
 
 # ── psql_query <sql> — runs SQL via stdin to avoid shell quote escaping issues ─
 psql_query() {
-  echo "$1" | "${COMPOSE[@]}" exec -T postgres \
+  echo "$1" | timeout 120 "${COMPOSE[@]}" exec -T postgres \
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A
 }
 
 psql_query_csv() {
-  echo "$1" | "${COMPOSE[@]}" exec -T postgres \
+  echo "$1" | timeout 120 "${COMPOSE[@]}" exec -T postgres \
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A -F '|'
 }
 
@@ -124,7 +134,7 @@ print(json.dumps({
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' \
     "${RESEND_API_KEY}" > "$curl_cfg"
 
-  http_status=$(printf '%s' "$payload" | curl -s -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
+  http_status=$(printf '%s' "$payload" | curl -s --connect-timeout 10 --max-time 30 -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
     -X POST https://api.resend.com/emails \
     --data-binary @-)
 
@@ -160,7 +170,7 @@ send_telegram() {
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\nheader = "Content-Type: application/json"\n' \
     "${TELEGRAM_BOT_TOKEN}" > "$curl_cfg"
 
-  http_status=$(printf '%s' "$payload" | curl -s -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
+  http_status=$(printf '%s' "$payload" | curl -s --connect-timeout 10 --max-time 30 -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
     -X POST \
     --data-binary @-)
 
@@ -388,7 +398,7 @@ fi
 BACKUP_FILE="$BACKUP_DIR/finance_${TIMESTAMP}.sql.gz"
 echo "→ Dumping database to $BACKUP_FILE..."
 
-if ! "${COMPOSE[@]}" exec -T postgres \
+if ! timeout 600 "${COMPOSE[@]}" exec -T postgres \
     pg_dump --exclude-table-data=admin_sessions -U "${POSTGRES_USER}" "${POSTGRES_DB}" | gzip > "$BACKUP_FILE"; then
   rm -f "$BACKUP_FILE"
   send_failure_email "pg_dump failed. Check that the postgres container is running."
@@ -426,7 +436,7 @@ echo "✓ Dump complete: ${BACKUP_SIZE}"
 # ── Upload to Cloudflare R2 ───────────────────────────────────────────────────
 echo "→ Uploading to R2 ($R2_REMOTE)..."
 
-if ! rclone copy "$BACKUP_FILE" "$R2_REMOTE" --no-check-dest; then
+if ! timeout 300 rclone copy "$BACKUP_FILE" "$R2_REMOTE" --no-check-dest; then
   send_failure_email "rclone upload to ${R2_REMOTE} failed. Local backup retained at $(basename "$BACKUP_FILE")."
   exit 1
 fi

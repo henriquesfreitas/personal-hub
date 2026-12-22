@@ -52,8 +52,8 @@ export function updateComment(
  * Deletes a comment.
  * DELETE /api/investments/:id/comments/:commentId
  */
-export function deleteComment(investmentId: string, commentId: string): Promise<void> {
-  return request<void>(
+export async function deleteComment(investmentId: string, commentId: string): Promise<void> {
+  await request<undefined>(
     `/api/investments/${encodeURIComponent(investmentId)}/comments/${encodeURIComponent(commentId)}`,
     {
       method: 'DELETE',

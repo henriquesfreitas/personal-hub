@@ -3,6 +3,7 @@ import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { portfolioPlanCopy } from '@/i18n/portfolio-plan';
 import { useLanguage } from '@/contexts/language-context';
 import { formatDateTime } from '@/lib/format';
@@ -91,22 +92,26 @@ function AddPortfolioNoteForm({
   onSubmit: (content: string, onSuccess: () => void) => void;
 }): React.JSX.Element {
   const [content, setContent] = React.useState('');
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
+  function handleSubmit(event: React.SyntheticEvent<HTMLFormElement>): void {
     event.preventDefault();
     const trimmed = content.trim();
     if (!trimmed) return;
-    onSubmit(trimmed, () => setContent(''));
+    onSubmit(trimmed, () => {
+      setContent('');
+    });
   }
 
   return (
     <form onSubmit={handleSubmit} className="grid gap-2">
-      <textarea
-        className="min-h-[88px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      <Textarea
+        className="min-h-[88px] resize-y bg-transparent"
         placeholder={placeholder}
         aria-label={placeholder}
         value={content}
         maxLength={10000}
-        onChange={(event) => setContent(event.target.value)}
+        onChange={(event) => {
+          setContent(event.target.value);
+        }}
       />
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">{characterCount(content.length)}</span>
@@ -148,12 +153,13 @@ function PortfolioNoteRow({ comment, language }: { comment: PortfolioCommentItem
     <article className="grid gap-2 rounded-md border bg-muted/30 px-3 py-2.5">
       {editing ? (
         <>
-          <textarea
-            className="min-h-[72px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          <Textarea
             value={content}
             maxLength={10000}
             aria-label={copy.edit}
-            onChange={(event) => setContent(event.target.value)}
+            onChange={(event) => {
+              setContent(event.target.value);
+            }}
           />
           <div className="flex justify-end gap-1">
             <Button type="button" size="sm" variant="ghost" aria-label={copy.save} disabled={!content.trim() || updateComment.isPending} onClick={handleSave}>
@@ -175,7 +181,7 @@ function PortfolioNoteRow({ comment, language }: { comment: PortfolioCommentItem
               {formatDateTime(comment.createdAt, language, { dateStyle: 'medium', timeStyle: 'short' })}{comment.updatedAt !== comment.createdAt && ` ${copy.edited}`}
             </span>
             <div className="flex gap-1">
-              <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" aria-label={copy.edit} onClick={() => setEditing(true)}>
+              <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" aria-label={copy.edit} onClick={() => { setEditing(true); }}>
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
               <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive" aria-label={copy.delete} disabled={deleteComment.isPending} onClick={handleDelete}>

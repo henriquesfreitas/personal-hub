@@ -16,7 +16,7 @@
  */
 
 import * as fc from 'fast-check';
-import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { vi, describe, it, expect, afterEach } from 'vitest';
 import React from 'react';
 import { cleanup } from '@testing-library/react';
 

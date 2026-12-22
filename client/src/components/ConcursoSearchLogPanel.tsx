@@ -11,10 +11,21 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { NativeSelect } from '@/components/ui/native-select';
+import {
+  SyncRunLogsIssues,
+  SyncRunLogsTable,
+  SyncSourceStatusBadge,
+  type SyncRunLogsColumn,
+} from '@/components/SyncRunLogsView';
 import { concursosCopy, type ConcursosLanguage } from '@/i18n/concursos';
 import { formatDateTime, formatDuration } from '@/lib/format';
 import { safeHttpUrl } from '@/lib/safe-url';
-import type { ConcursoRunStatus, ConcursoSearchRun, ConcursoSourceStatus } from '@/types/concurso';
+import type {
+  ConcursoRunStatus,
+  ConcursoSearchRun,
+  ConcursoSearchSourceLog,
+} from '@/types/concurso';
 
 interface ConcursoSearchLogPanelProps {
   runs: ConcursoSearchRun[];
@@ -26,12 +37,6 @@ function runStatusBadgeClass(status: ConcursoRunStatus): string {
   if (status === 'PARTIAL') return 'bg-amber-500 text-black hover:bg-amber-500';
   if (status === 'FAILED') return 'bg-destructive text-destructive-foreground';
   return 'bg-blue-600 text-white hover:bg-blue-600';
-}
-
-function sourceStatusBadgeClass(status: ConcursoSourceStatus): string {
-  if (status === 'OK') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
-  if (status === 'WARNING') return 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30';
-  return 'bg-destructive/15 text-destructive border-destructive/30';
 }
 
 function RunStatusIcon({ status }: { status: ConcursoRunStatus }): React.JSX.Element {
@@ -70,7 +75,79 @@ export function ConcursoSearchLogPanel({
     selectedRun.status === 'FAILED' ||
     selectedRun.limitations.length > 0 ||
     Boolean(selectedRun.errorMessage);
-  const aiErrorMessage = selectedRun.aiErrorMessage;
+
+  const columns: SyncRunLogsColumn<ConcursoSearchSourceLog>[] = [
+    {
+      key: 'site',
+      header: copy.siteColumn,
+      render: (log) => {
+        const safeLogUrl = safeHttpUrl(log.sourceUrl);
+        return safeLogUrl ? (
+          <a
+            href={safeLogUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+          >
+            {log.sourceName}
+            <ExternalLink className="h-3 w-3 shrink-0" />
+          </a>
+        ) : (
+          <span className="font-medium">{log.sourceName}</span>
+        );
+      },
+    },
+    {
+      key: 'status',
+      header: copy.statusColumn,
+      render: (log) => (
+        <SyncSourceStatusBadge status={log.status} label={copy.sourceStatusLabels[log.status]} />
+      ),
+    },
+    {
+      key: 'http',
+      header: copy.httpColumn,
+      className: 'tabular-nums',
+      render: (log) => (log.httpStatus !== null ? String(log.httpStatus) : '—'),
+    },
+    {
+      key: 'scraped',
+      header: copy.scrapedColumn,
+      className: 'tabular-nums',
+      render: (log) => log.itemsScraped,
+    },
+    {
+      key: 'matched',
+      header: copy.matchedColumn,
+      className: 'tabular-nums',
+      render: (log) => log.candidatesMatched,
+    },
+    {
+      key: 'details',
+      header: copy.detailsColumn,
+      className: 'tabular-nums',
+      render: (log) => (
+        <>
+          {log.detailPagesFetched}
+          {log.detailPagesFailed > 0 && (
+            <span className="ml-1 text-destructive">({log.detailPagesFailed} err)</span>
+          )}
+        </>
+      ),
+    },
+    {
+      key: 'duration',
+      header: copy.durationColumn,
+      className: 'tabular-nums',
+      render: (log) => formatDuration(log.durationMs),
+    },
+    {
+      key: 'notes',
+      header: copy.notesColumn,
+      className: 'max-w-xs text-muted-foreground',
+      render: (log) => log.errorMessage ?? log.warningMessage ?? '—',
+    },
+  ];
 
   return (
     <section
@@ -123,21 +200,21 @@ export function ConcursoSearchLogPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           {runs.length > 1 && (
-            <select
+            <NativeSelect
               aria-label={copy.selectRun}
               value={selectedRun.id}
               onChange={(event) => {
                 setSelectedRunId(event.target.value);
                 setManualExpanded(true);
               }}
-              className="h-8 rounded-md border bg-background px-2 text-xs text-foreground"
+              className="h-8 w-auto text-xs"
             >
               {runs.map((run) => (
                 <option key={run.id} value={run.id}>
                   {formatDateTime(run.startedAt, language)} — {copy.runStatusLabels[run.status]}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           )}
 
           <Button
@@ -156,18 +233,13 @@ export function ConcursoSearchLogPanel({
       </div>
 
       {hasIssues && (
-        <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-950 dark:text-amber-100">
-          <p className="font-semibold">{copy.limitationsHeading}:</p>
-          <ul className="mt-1.5 list-disc space-y-1 pl-4">
-            {selectedRun.errorMessage && <li>{selectedRun.errorMessage}</li>}
-            {aiErrorMessage &&
-              !selectedRun.limitations.some((l) => l.includes(aiErrorMessage)) && (
-                <li>{aiErrorMessage}</li>
-              )}
-            {selectedRun.limitations.map((item, idx) => (
-              <li key={idx}>{item}</li>
-            ))}
-          </ul>
+        <div className="mt-3">
+          <SyncRunLogsIssues
+            errorMessage={selectedRun.errorMessage}
+            extraMessage={selectedRun.aiErrorMessage}
+            limitations={selectedRun.limitations}
+            limitationsHeading={copy.limitationsHeading}
+          />
         </div>
       )}
 
@@ -181,70 +253,7 @@ export function ConcursoSearchLogPanel({
             )}
           </div>
 
-          {selectedRun.sourceLogs.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/50 text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">{copy.siteColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.statusColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.httpColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.scrapedColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.matchedColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.detailsColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.durationColumn}</th>
-                    <th className="px-3 py-2 font-medium">{copy.notesColumn}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {selectedRun.sourceLogs.map((log) => {
-                    const safeLogUrl = safeHttpUrl(log.sourceUrl);
-                    return (
-                    <tr key={log.id} className="hover:bg-muted/30">
-                      <td className="px-3 py-2 font-medium">
-                        {safeLogUrl ? (
-                          <a
-                            href={safeLogUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline"
-                          >
-                            {log.sourceName}
-                            <ExternalLink className="h-3 w-3 shrink-0" />
-                          </a>
-                        ) : (
-                          <span>{log.sourceName}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        <Badge variant="outline" className={sourceStatusBadgeClass(log.status)}>
-                          {copy.sourceStatusLabels[log.status]}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2 tabular-nums">
-                        {log.httpStatus !== null ? String(log.httpStatus) : '—'}
-                      </td>
-                      <td className="px-3 py-2 tabular-nums">{log.itemsScraped}</td>
-                      <td className="px-3 py-2 tabular-nums">{log.candidatesMatched}</td>
-                      <td className="px-3 py-2 tabular-nums">
-                        {log.detailPagesFetched}
-                        {log.detailPagesFailed > 0 && (
-                          <span className="ml-1 text-destructive">
-                            ({log.detailPagesFailed} err)
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 tabular-nums">{formatDuration(log.durationMs)}</td>
-                      <td className="max-w-xs px-3 py-2 text-muted-foreground">
-                        {log.errorMessage ?? log.warningMessage ?? '—'}
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <SyncRunLogsTable logs={selectedRun.sourceLogs} columns={columns} />
         </div>
       )}
     </section>

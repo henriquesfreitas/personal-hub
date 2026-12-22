@@ -85,7 +85,7 @@ export function BuyPlanTable({
                 <TableCell className="font-medium">
                   <button
                     type="button"
-                    onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+                    onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
                     aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                     className={`cursor-pointer text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
                   >
@@ -155,7 +155,7 @@ export function BuyPlanTable({
             <h3 className="break-words font-semibold">
               <button
                 type="button"
-                onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+                onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
                 aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                 className={`text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
               >
@@ -249,7 +249,7 @@ export function SellPlanTable({
                 <TableCell className="font-medium">
                   <button
                     type="button"
-                    onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+                    onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
                     aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                     className={`cursor-pointer text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
                   >
@@ -312,7 +312,7 @@ export function SellPlanTable({
             <h3 className="break-words font-semibold">
               <button
                 type="button"
-                onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
+                onClick={() => { onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
                 aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                 className={`text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
               >

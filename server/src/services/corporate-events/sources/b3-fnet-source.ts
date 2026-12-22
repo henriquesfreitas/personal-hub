@@ -1,3 +1,4 @@
+import { readBoundedJson } from '../../../lib/http-safe.js';
 import type {
   CorporateEventSourceFetchResult,
   IssuerMetadataUpdate,
@@ -20,6 +21,7 @@ const FNET_SEARCH_URL =
 const FNET_VIEW_URL =
   'https://fnet.bmfbovespa.com.br/fnet/publico/visualizarDocumento?id=';
 const FNET_REQUEST_TIMEOUT_MS = 15_000;
+const FNET_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 interface FnetDocumentRow {
   id?: string | number;
@@ -159,7 +161,7 @@ export async function fetchB3FnetCandidates(
 
     let payload: FnetResponsePayload;
     try {
-      payload = (await response.json()) as FnetResponsePayload;
+      payload = await readBoundedJson<FnetResponsePayload>(response, FNET_MAX_RESPONSE_BYTES);
     } catch (error: unknown) {
       state.failedTargets += 1;
       state.lastError = error instanceof Error ? error.message : 'Invalid JSON from FNET';

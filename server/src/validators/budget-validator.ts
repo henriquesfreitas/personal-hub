@@ -8,7 +8,6 @@ export const createBudgetSchema = z.object({
 export const budgetItemSchema = z.object({
   value: z
     .number()
-    .finite()
     .refine((value) => Math.abs(value) < 1e16, 'Value is outside the supported range')
     .refine(
       (value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7,

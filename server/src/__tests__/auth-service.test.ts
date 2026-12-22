@@ -369,4 +369,22 @@ describe('rate limiter delegation', () => {
       svc.authenticate('admin', 'password123', ip),
     ).rejects.toThrow('Too many login attempts. Try again in 15 minutes.');
   });
+
+  it('locks a username after 10 failed attempts across distinct IPs', async () => {
+    const db = makeFakePrisma({
+      adminUserFindUnique: vi.fn().mockResolvedValue(null),
+    });
+    const svc = createAuthService({ db, dummyPasswordHash: WRONG_HASH });
+    const username = 'distributed_target_user';
+
+    for (let i = 0; i < 10; i++) {
+      await expect(
+        svc.authenticate(username, 'wrong-password', `198.51.100.${String(i + 1)}`),
+      ).rejects.toThrow('Invalid credentials');
+    }
+
+    await expect(
+      svc.authenticate(`  ${username.toUpperCase()}  `, 'wrong-password', '198.51.100.200'),
+    ).rejects.toThrow('Too many login attempts. Try again in 15 minutes.');
+  });
 });

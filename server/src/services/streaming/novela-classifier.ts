@@ -1,4 +1,5 @@
 import type { StreamingMediaType, StreamingPlatform } from '../../generated/prisma/client.js';
+import { normalizeText as normalizeAsciiLower } from '../../lib/text.js';
 
 export interface ClassifyMediaTypeInput {
   baseMediaType: StreamingMediaType;
@@ -322,10 +323,7 @@ const GLOBOPLAY_NOVELA_TITLES = new Set([
 ]);
 
 function normalizeText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
+  return normalizeAsciiLower(value)
     .replace(/[!?.,:'"`’“”]/g, '')
     .replace(/\s+/g, ' ')
     .trim();

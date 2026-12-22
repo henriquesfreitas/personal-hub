@@ -16,7 +16,14 @@ function toRecord(row: {
   };
 }
 
-export function createPortfolioCommentService(db: PrismaClient) {
+export interface PortfolioCommentService {
+  listComments(): Promise<PortfolioCommentRecord[]>;
+  createComment(input: PortfolioCommentInput): Promise<PortfolioCommentRecord>;
+  updateComment(id: string, input: PortfolioCommentInput): Promise<PortfolioCommentRecord>;
+  deleteComment(id: string): Promise<void>;
+}
+
+export function createPortfolioCommentService(db: PrismaClient): PortfolioCommentService {
   return {
     async listComments(): Promise<PortfolioCommentRecord[]> {
       const rows = await db.portfolioComment.findMany({ orderBy: { createdAt: 'desc' } });
@@ -55,5 +62,3 @@ export function createPortfolioCommentService(db: PrismaClient) {
     },
   };
 }
-
-export type PortfolioCommentService = ReturnType<typeof createPortfolioCommentService>;

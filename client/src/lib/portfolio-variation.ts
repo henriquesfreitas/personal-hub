@@ -59,9 +59,13 @@ export function calculateDailyPortfolioVariation(
         .filter((point) => isFinitePositive(point.price) && Number.isFinite(Date.parse(point.date)))
         .sort((left, right) => Date.parse(left.date) - Date.parse(right.date));
       if (history.length >= 2) {
-        previousPrice = history[history.length - 2]!.price;
-        currentPrice = history[history.length - 1]!.price;
-        historicalHoldings += 1;
+        const previousPoint = history[history.length - 2];
+        const latestPoint = history[history.length - 1];
+        if (previousPoint && latestPoint) {
+          previousPrice = previousPoint.price;
+          currentPrice = latestPoint.price;
+          historicalHoldings += 1;
+        }
       }
     }
 
@@ -104,12 +108,17 @@ export function buildPortfolioValueSeries(
   for (const date of dateKeys) {
     let value = 0;
     normalized.forEach((history, index) => {
-      while (indices[index]! < history.length && history[indices[index]!]!.date.slice(0, 10) <= date) {
-        latestPrices[index] = history[indices[index]!]!.price;
-        indices[index] = indices[index]! + 1;
+      let currentIndex = indices[index] ?? 0;
+      while (currentIndex < history.length) {
+        const point = history[currentIndex];
+        if (!point || point.date.slice(0, 10) > date) break;
+        latestPrices[index] = point.price;
+        currentIndex += 1;
       }
+      indices[index] = currentIndex;
       const price = latestPrices[index];
-      if (price != null) value += holdings[index]!.quantity * price;
+      const holding = holdings[index];
+      if (price != null && holding) value += holding.quantity * price;
     });
     if (latestPrices.every((price) => price !== null)) result.push({ date, value });
   }
@@ -124,7 +133,8 @@ export function calculateHistoricalPortfolioVariation(
 ): PortfolioVariation | null {
   if (series.length < 2 || !Number.isInteger(days) || days <= 0) return null;
 
-  const end = series[series.length - 1]!;
+  const end = series[series.length - 1];
+  if (!end) return null;
   const cutoff = new Date(`${end.date}T00:00:00.000Z`);
   cutoff.setUTCDate(cutoff.getUTCDate() - days);
   const start = [...series].reverse().find((point) => Date.parse(`${point.date}T00:00:00.000Z`) <= cutoff.getTime());
@@ -140,9 +150,9 @@ export function calculateLatestHistoricalPortfolioVariation(
 ): PortfolioVariation | null {
   if (series.length < 2) return null;
 
-  const previous = series[series.length - 2]!;
-  const latest = series[series.length - 1]!;
-  if (!isFinitePositive(previous.value) || !Number.isFinite(latest.value)) return null;
+  const previous = series[series.length - 2];
+  const latest = series[series.length - 1];
+  if (!previous || !latest || !isFinitePositive(previous.value) || !Number.isFinite(latest.value)) return null;
 
   const amount = latest.value - previous.value;
   return { amount, percent: (amount / previous.value) * 100 };

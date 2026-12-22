@@ -3,7 +3,7 @@ import { isoDateSchema, yearMonthSchema } from '../lib/validation.js';
 
 export const createBillSchema = z
   .object({
-    amount: z.number().finite().positive(),
+    amount: z.number().positive(),
     type: z.enum(['INTERNET', 'CLEANING', 'CONDOMINIO', 'ENERGY', 'CARD', 'OTHER', 'RECEIVED']),
     detail: z.string().trim().max(500).nullable().optional(),
     billMonth: yearMonthSchema,

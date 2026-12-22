@@ -1,7 +1,8 @@
 import type { PromotionFetchStatus, PromotionStore } from '../../generated/prisma/client.js';
 import {
   assertSafePublicUrl,
-  fetchWithSsrfProtection,
+  fetchWithSsrfRedirects,
+  readBoundedJson,
   readBoundedText,
   sanitizeErrorMessage,
   type DnsLookupFn,
@@ -54,71 +55,36 @@ async function fetchDirect(
   target: PriceFetchTarget,
   deps: PriceFetcherDeps,
 ): Promise<PriceFetchOutcome> {
-  let currentUrl = target.url;
   let resolvedStore = target.store;
   let resolvedExternalId = target.externalId;
 
   try {
-    let response: Response | null = null;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const { url: safeUrl, response: hopResponse } = await fetchWithSsrfProtection(
-        currentUrl,
-        {
-          method: 'GET',
-          headers: BROWSER_LIKE_HEADERS,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    const { response } = await fetchWithSsrfRedirects(
+      target.url,
+      {
+        method: 'GET',
+        headers: BROWSER_LIKE_HEADERS,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      {
+        label: 'Product URL',
+        maxRedirects: MAX_REDIRECTS,
+        tooManyRedirectsMessage: 'Too many redirects while fetching product page',
+        noResponseMessage: 'No HTTP response received from store',
+        onHop: (safeUrl) => {
+          const detectedStore = detectStoreFromUrl(safeUrl);
+          if (detectedStore !== 'OTHER') {
+            resolvedStore = detectedStore;
+          }
+          const detectedId = extractExternalId(safeUrl, resolvedStore);
+          if (detectedId) {
+            resolvedExternalId = detectedId;
+          }
         },
-        {
-          ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
-          ...(deps.dnsLookup ? { dnsLookup: deps.dnsLookup } : {}),
-        },
-      );
-      response = hopResponse;
-      const detectedStore = detectStoreFromUrl(safeUrl);
-      if (detectedStore !== 'OTHER') {
-        resolvedStore = detectedStore;
-      }
-      const detectedId = extractExternalId(safeUrl, resolvedStore);
-      if (detectedId) {
-        resolvedExternalId = detectedId;
-      }
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-          return {
-            status: 'ERROR',
-            price: null,
-            provider: 'direct',
-            errorMessage: `Redirect response (HTTP ${String(response.status)}) had no Location header`,
-            resolvedStore,
-            resolvedExternalId,
-          };
-        }
-        if (hop === MAX_REDIRECTS) {
-          return {
-            status: 'ERROR',
-            price: null,
-            provider: 'direct',
-            errorMessage: 'Too many redirects while fetching product page',
-            resolvedStore,
-            resolvedExternalId,
-          };
-        }
-        currentUrl = new URL(location, safeUrl).toString();
-        continue;
-      }
-      break;
-    }
-
-    if (!response) {
-      return {
-        status: 'ERROR',
-        price: null,
-        provider: 'direct',
-        errorMessage: 'No HTTP response received from store',
-      };
-    }
+        ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
+        ...(deps.dnsLookup ? { dnsLookup: deps.dnsLookup } : {}),
+      },
+    );
 
     const html = await readBoundedText(response, MAX_BODY_BYTES);
     const parsed = parseStoreHtml(resolvedStore, response.status, html);
@@ -174,7 +140,7 @@ async function fetchViaSerpApiAmazonBr(
       };
     }
 
-    const payload = (await response.json()) as Record<string, unknown>;
+    const payload = await readBoundedJson<Record<string, unknown>>(response, MAX_BODY_BYTES);
     if (typeof payload['error'] === 'string') {
       return {
         status: 'ERROR',

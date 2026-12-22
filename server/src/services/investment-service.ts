@@ -2,7 +2,7 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../lib/errors.js';
 import { normalizeText } from '../lib/text.js';
 import { fetchQuotes, resolveYahooSymbol } from './yahoo-finance-quote-service.js';
-import { fetchRawPriceHistory, type PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
+import { fetchRawPriceHistory, type HistoricalPricePoint, type PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
 import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
 import { FIXED_INCOME_SECTOR_BY_TYPE } from '../validators/investment-validator.js';
 import type {
@@ -134,6 +134,29 @@ function computeSerializedPosition(orders: InvestmentWithOrders['orders']): Comp
   };
 }
 
+export interface InvestmentService {
+  createInvestment(data: CreateInvestmentInput): Promise<InvestmentRecord>;
+  createTreasuryInvestment(data: CreateTreasuryInvestmentInput): Promise<InvestmentRecord>;
+  createFixedIncomeInvestment(data: CreateFixedIncomeInvestmentInput): Promise<InvestmentRecord>;
+  listActiveInvestments(): Promise<EnrichedInvestment[]>;
+  listActiveInvestmentRecords(): Promise<EnrichedInvestment[]>;
+  listActiveInvestmentQuotes(): Promise<Record<string, MarketQuote | null>>;
+  getPriceHistory(id: string, range?: PriceHistoryRange): Promise<HistoricalPricePoint[]>;
+  listArchivedInvestments(): Promise<ArchivedInvestment[]>;
+  archiveInvestment(id: string): Promise<InvestmentRecord>;
+  updateSector(id: string, sector: string): Promise<InvestmentRecord>;
+  updateTargetPrices(id: string, data: UpdateTargetPricesInput): Promise<InvestmentRecord>;
+  updateRecommendation(
+    id: string,
+    data: UpdateInvestmentRecommendationInput,
+  ): Promise<InvestmentRecord>;
+  updateCurrentValue(id: string, data: UpdateCurrentValueInput): Promise<InvestmentRecord>;
+  updateCorporateEventMonitoring(
+    id: string,
+    data: UpdateCorporateEventMonitoringInput,
+  ): Promise<InvestmentRecord>;
+}
+
 /**
  * Investment service (v3) — supports STOCK, TREASURY, and FIXED_INCOME asset types.
  * STOCK investments (including ETF Renda Fixa) use Yahoo Finance for live quotes.
@@ -143,7 +166,7 @@ function computeSerializedPosition(orders: InvestmentWithOrders['orders']): Comp
  *   const svc = createInvestmentService(prisma);
  *   const investments = await svc.listActiveInvestments();
  */
-export function createInvestmentService(db: PrismaClient) {
+export function createInvestmentService(db: PrismaClient): InvestmentService {
   return {
     /**
      * Creates a new STOCK investment with ticker and sector.
@@ -238,9 +261,9 @@ export function createInvestmentService(db: PrismaClient) {
         .filter((r) => r.type === 'STOCK')
         .map((r) => r.ticker);
 
-      const quoteMap = stockTickers.length > 0
+      const quoteMap: Map<string, MarketQuote | null> = stockTickers.length > 0
         ? await fetchQuotes(stockTickers)
-        : new Map();
+        : new Map<string, MarketQuote | null>();
 
       return rows.map((row) => ({
         ...toRecord(row),
@@ -269,7 +292,9 @@ export function createInvestmentService(db: PrismaClient) {
         where: { archivedAt: null, type: 'STOCK' },
         select: { ticker: true },
       });
-      const quotes = rows.length > 0 ? await fetchQuotes(rows.map((row) => row.ticker)) : new Map();
+      const quotes: Map<string, MarketQuote | null> = rows.length > 0
+        ? await fetchQuotes(rows.map((row) => row.ticker))
+        : new Map<string, MarketQuote | null>();
       return Object.fromEntries(quotes);
     },
 
@@ -424,5 +449,3 @@ export function createInvestmentService(db: PrismaClient) {
     },
   };
 }
-
-export type InvestmentService = ReturnType<typeof createInvestmentService>;

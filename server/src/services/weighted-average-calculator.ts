@@ -100,6 +100,30 @@ function computePosition(orders: OrderEntry[]): PositionState {
 }
 
 /**
+ * Checks whether a chronological sequence of orders ever drops below zero
+ * (using 8-decimal rounding and a small epsilon to absorb IEEE-754 drift).
+ */
+export function hasNegativePosition(
+  entries: readonly OrderEntry[],
+  tolerance = 1e-8,
+): boolean {
+  let runningQuantity = 0;
+  for (const entry of entries) {
+    if (entry.type === 'BUY' || entry.type === 'BONUS') {
+      runningQuantity = round8(runningQuantity + entry.quantity);
+    } else if (entry.type === 'SPLIT') {
+      runningQuantity = round8(runningQuantity * entry.quantity);
+    } else {
+      runningQuantity = round8(runningQuantity - entry.quantity);
+      if (runningQuantity < -tolerance) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Factory that returns the weighted average calculator.
  * Follows the project DI convention — callers receive a plain object with
  * methods so they can be injected and replaced in tests.
@@ -108,8 +132,11 @@ function computePosition(orders: OrderEntry[]): PositionState {
  *   const calculator = createWeightedAverageCalculator();
  *   const position = calculator.computePosition(orders);
  */
-export function createWeightedAverageCalculator() {
-  return { computePosition };
+export interface WeightedAverageCalculator {
+  computePosition(orders: OrderEntry[]): PositionState;
+  hasNegativePosition(entries: readonly OrderEntry[], tolerance?: number): boolean;
 }
 
-export type WeightedAverageCalculator = ReturnType<typeof createWeightedAverageCalculator>;
+export function createWeightedAverageCalculator(): WeightedAverageCalculator {
+  return { computePosition, hasNegativePosition };
+}

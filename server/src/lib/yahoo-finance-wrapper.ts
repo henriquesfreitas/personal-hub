@@ -25,10 +25,10 @@ export async function fetchRawQuote(
       }).catch(() => null),
     ]);
 
-    const price = result.regularMarketPrice;
-    const change = result.regularMarketChangePercent;
+    const price: unknown = result.regularMarketPrice;
+    const change: unknown = result.regularMarketChangePercent;
 
-    if (price == null || change == null) return null;
+    if (typeof price !== 'number' || typeof change !== 'number') return null;
 
     const stats = summary?.defaultKeyStatistics;
     const financial = summary?.financialData;
@@ -41,6 +41,8 @@ export async function fetchRawQuote(
       ? (totalDebt - totalCash) / ebitda
       : null;
 
+    const rawDividendYield: unknown = result.trailingAnnualDividendYield;
+
     return {
       currentPrice: price,
       dailyChangePercent: change,
@@ -48,7 +50,7 @@ export async function fetchRawQuote(
         pl: typeof trailingPe === 'number' ? trailingPe : null,
         pvp: stats?.priceToBook ?? null,
         roe: financial?.returnOnEquity ?? null,
-        dividendYield: result.trailingAnnualDividendYield ?? null,
+        dividendYield: typeof rawDividendYield === 'number' ? rawDividendYield : null,
         netDebtToEbitda,
       },
     };
@@ -87,9 +89,9 @@ export async function fetchRawPriceHistory(
       period1,
       interval,
     });
-    return result.quotes
-      .filter((point) => point.close !== null)
-      .map((point) => ({ date: point.date.toISOString(), price: point.close! }));
+    return result.quotes.flatMap((point) =>
+      point.close !== null ? [{ date: point.date.toISOString(), price: point.close }] : [],
+    );
   } catch {
     return [];
   }

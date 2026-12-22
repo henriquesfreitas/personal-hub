@@ -23,8 +23,8 @@ export function updateBudgetName(budgetId: string, name: string): Promise<Budget
   });
 }
 
-export function deleteBudget(budgetId: string): Promise<void> {
-  return request<void>(`/api/budgets/${encodeURIComponent(budgetId)}`, { method: 'DELETE' });
+export async function deleteBudget(budgetId: string): Promise<void> {
+  await request<undefined>(`/api/budgets/${encodeURIComponent(budgetId)}`, { method: 'DELETE' });
 }
 
 export function fetchBudget(id: string): Promise<BudgetWithItems> {
@@ -45,8 +45,8 @@ export function updateBudgetItem(budgetId: string, itemId: string, data: CreateB
   });
 }
 
-export function deleteBudgetItem(budgetId: string, itemId: string): Promise<void> {
-  return request<void>(`/api/budgets/${encodeURIComponent(budgetId)}/items/${encodeURIComponent(itemId)}`, {
+export async function deleteBudgetItem(budgetId: string, itemId: string): Promise<void> {
+  await request<undefined>(`/api/budgets/${encodeURIComponent(budgetId)}/items/${encodeURIComponent(itemId)}`, {
     method: 'DELETE',
   });
 }

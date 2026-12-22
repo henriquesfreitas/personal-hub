@@ -81,7 +81,7 @@ export function ArchiveSection({
                   key={investment.id}
                   investment={investment}
                   isExpanded={expandedIds.has(investment.id)}
-                  onToggle={() => toggleExpanded(investment.id)}
+                  onToggle={() => { toggleExpanded(investment.id); }}
                   onTickerClick={onTickerClick}
                 />
               ))
@@ -227,9 +227,9 @@ function OrderHistorySubRow({ investmentId, ticker }: OrderHistorySubRowProps): 
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setShowAllOrders((current) => !current)}
+            onClick={() => { setShowAllOrders((current) => !current); }}
           >
-            {showAllOrders ? 'Show latest 15 orders' : `Show all ${orders.length} orders`}
+            {showAllOrders ? 'Show latest 15 orders' : `Show all ${String(orders.length)} orders`}
           </Button>
         </div>
       )}

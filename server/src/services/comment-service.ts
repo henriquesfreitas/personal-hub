@@ -19,6 +19,18 @@ function toCommentRecord(row: {
   };
 }
 
+export interface CommentService {
+  listLatestCommentDates(): Promise<Record<string, string>>;
+  listComments(investmentId: string): Promise<CommentRecord[]>;
+  createComment(investmentId: string, input: CreateCommentInput): Promise<CommentRecord>;
+  updateComment(
+    investmentId: string,
+    commentId: string,
+    input: UpdateCommentInput,
+  ): Promise<CommentRecord>;
+  deleteComment(investmentId: string, commentId: string): Promise<void>;
+}
+
 /**
  * Comment service — all comment database access goes through here.
  *
@@ -26,7 +38,7 @@ function toCommentRecord(row: {
  *   const svc = createCommentService(prisma);
  *   const comments = await svc.listComments(investmentId);
  */
-export function createCommentService(db: PrismaClient) {
+export function createCommentService(db: PrismaClient): CommentService {
   return {
     /** Returns the latest created/updated timestamp for every investment with comments. */
     async listLatestCommentDates(): Promise<Record<string, string>> {
@@ -103,5 +115,3 @@ export function createCommentService(db: PrismaClient) {
     },
   };
 }
-
-export type CommentService = ReturnType<typeof createCommentService>;

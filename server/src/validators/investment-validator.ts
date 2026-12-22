@@ -79,7 +79,7 @@ export const stockTickerSchema = z
   .trim()
   .min(1, 'ticker must not be empty')
   .max(20, 'ticker must be at most 20 characters')
-  .regex(/^[A-Za-z0-9.\-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
+  .regex(/^[A-Za-z0-9.-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
   .transform((v) => v.toUpperCase());
 
 /**
@@ -259,7 +259,7 @@ export const createFixedIncomeInvestmentSchema = z.object({
       .trim()
       .min(1, 'ticker must not be empty')
       .max(40, 'ticker must be at most 40 characters')
-      .regex(/^[A-Za-z0-9.\-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
+      .regex(/^[A-Za-z0-9.-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
       .transform((v) => v.toUpperCase())
       .optional(),
   ),

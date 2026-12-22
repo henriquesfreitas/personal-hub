@@ -108,7 +108,7 @@ export function InvestmentTable({
     dailyVariation !== null && dailyVariation.includedHoldings < dailyVariation.totalHoldings;
   const variationLabel =
     dailyVariation && (hasHistoricalData || isPartialVariation)
-      ? `Latest available variation${isPartialVariation ? ` (${dailyVariation.includedHoldings}/${dailyVariation.totalHoldings} stocks)` : ''}${historicalDate ? ` · ${new Date(`${historicalDate}T00:00:00.000Z`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', timeZone: 'UTC' })}` : ''}`
+      ? `Latest available variation${isPartialVariation ? ` (${String(dailyVariation.includedHoldings)}/${String(dailyVariation.totalHoldings)} stocks)` : ''}${historicalDate ? ` · ${new Date(`${historicalDate}T00:00:00.000Z`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', timeZone: 'UTC' })}` : ''}`
       : 'Today’s portfolio variation';
   const historyLoading =
     dailyVariation === null && historyQueries.some((query) => query.isLoading);
@@ -178,7 +178,7 @@ export function InvestmentTable({
     return (
       <>
         <div className="mb-3 flex justify-end">
-          <PortfolioPlanNotesButton onClick={() => setPortfolioNotesOpen(true)} />
+          <PortfolioPlanNotesButton onClick={() => { setPortfolioNotesOpen(true); }} />
         </div>
         <div className="hidden overflow-x-auto rounded-md border md:block">
           <Table className="w-full table-fixed [&_th]:px-0.5 [&_td]:px-0.5">
@@ -210,13 +210,13 @@ export function InvestmentTable({
       <div className="hidden overflow-x-auto rounded-md border md:block">
         <Table className="w-full table-fixed [&_th]:px-0.5 [&_td]:px-0.5">
           <TableHeader>
-            <PortfolioPlanNotesTableRow onClick={() => setPortfolioNotesOpen(true)} />
+            <PortfolioPlanNotesTableRow onClick={() => { setPortfolioNotesOpen(true); }} />
             {stockHoldings.length > 0 && (
               <PortfolioVariationSummaryRow
                 variation={dailyVariation}
                 label={variationLabel}
                 isLoading={historyLoading}
-                onClick={() => setVariationDialogOpen(true)}
+                onClick={() => { setVariationDialogOpen(true); }}
               />
             )}
             <TableHeaderRow sort={sort} onSort={handleSort} />
@@ -243,7 +243,7 @@ export function InvestmentTable({
 
       <div className="md:hidden">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <PortfolioPlanNotesButton onClick={() => setPortfolioNotesOpen(true)} />
+          <PortfolioPlanNotesButton onClick={() => { setPortfolioNotesOpen(true); }} />
           <button
             type="button"
             className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline"
@@ -283,7 +283,7 @@ export function InvestmentTable({
                   variation={dailyVariation}
                   label={variationLabel}
                   isLoading={historyLoading}
-                  onClick={() => setVariationDialogOpen(true)}
+                  onClick={() => { setVariationDialogOpen(true); }}
                 />
               )}
               {invested.map((investment) => (

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { BellRing, Info, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -76,7 +76,7 @@ export function RecommendationEditor({
           toast.success(
             nextRecommendation === null
               ? 'Ticker recommendation cleared'
-              : `Ticker recommendation set to ${nextRecommendation}/5`,
+              : `Ticker recommendation set to ${String(nextRecommendation)}/5`,
           ),
         onError: (err: Error) => {
           setSelected(previous);
@@ -123,11 +123,17 @@ export function CorporateEventsMonitoringRow({
 }): React.JSX.Element {
   const copy = corporateEventsCopy[language];
   const updateMonitoring = useUpdateCorporateEventMonitoring();
-  const [checked, setChecked] = useState(Boolean(investment.monitorCorporateEvents));
-
-  useEffect(() => {
-    setChecked(Boolean(investment.monitorCorporateEvents));
-  }, [investment.id, investment.monitorCorporateEvents]);
+  const [optimisticMonitoring, setOptimisticMonitoring] = useState<{
+    id: string;
+    serverValue: boolean;
+    value: boolean;
+  } | null>(null);
+  const checked =
+    optimisticMonitoring &&
+    optimisticMonitoring.id === investment.id &&
+    optimisticMonitoring.serverValue === investment.monitorCorporateEvents
+      ? optimisticMonitoring.value
+      : investment.monitorCorporateEvents;
 
   const quantity = Number(investment.position.quantity);
   const targetBuyQty =
@@ -136,14 +142,17 @@ export function CorporateEventsMonitoringRow({
   const isAutoPlannedBuy = !isAutoOwned && targetBuyQty > 0;
 
   function handleToggle(nextValue: boolean): void {
-    const prev = checked;
-    setChecked(nextValue);
+    setOptimisticMonitoring({
+      id: investment.id,
+      serverValue: investment.monitorCorporateEvents,
+      value: nextValue,
+    });
     updateMonitoring.mutate(
       { id: investment.id, monitorCorporateEvents: nextValue },
       {
         onSuccess: () => toast.success(copy.toasts.monitoringUpdated(nextValue)),
         onError: (err) => {
-          setChecked(prev);
+          setOptimisticMonitoring(null);
           toast.error(err.message);
         },
       },
@@ -173,7 +182,7 @@ export function CorporateEventsMonitoringRow({
               type="checkbox"
               checked={checked}
               disabled={updateMonitoring.isPending}
-              onChange={(e) => handleToggle(e.target.checked)}
+              onChange={(e) => { handleToggle(e.target.checked); }}
               aria-label={copy.monitoring.followToggle}
             />
             <span>{copy.monitoring.followToggle}</span>
@@ -184,7 +193,7 @@ export function CorporateEventsMonitoringRow({
       {pendingEventCount > 0 && onOpenCorporateEvents && (
         <button
           type="button"
-          onClick={() => onOpenCorporateEvents(investment.id)}
+          onClick={() => { onOpenCorporateEvents(investment.id); }}
           className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-500/30 dark:text-amber-200"
         >
           <BellRing className="h-3.5 w-3.5" aria-hidden="true" />
@@ -216,7 +225,7 @@ export function DetailField({
       onMouseEnter={() => {
         if (help) setIsHovered(true);
       }}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseLeave={() => { setIsHovered(false); }}
     >
       <dt className="flex items-center gap-1 text-xs text-muted-foreground">
         {label}
@@ -226,7 +235,7 @@ export function DetailField({
             className="inline-flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`About ${label}`}
             aria-expanded={isHelpVisible}
-            onClick={() => setShowHelp((visible) => !visible)}
+            onClick={() => { setShowHelp((visible) => !visible); }}
           >
             <Info className="h-3 w-3" />
           </button>

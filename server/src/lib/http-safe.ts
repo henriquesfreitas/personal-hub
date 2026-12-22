@@ -1,4 +1,3 @@
-import type { LookupAddress } from 'node:dns';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
@@ -13,9 +12,20 @@ export interface SsrfSafeFetchOptions {
   fetchFn?: typeof fetch;
   dnsLookup?: DnsLookupFn;
   allowedDomains?: ReadonlySet<string>;
+  label?: string;
+}
+
+export interface SsrfSafeRedirectOptions extends SsrfSafeFetchOptions {
+  maxRedirects?: number;
+  validateUrl?: (rawUrl: string) => URL;
+  onHop?: (safeUrl: URL, response: Response) => void;
+  missingLocationMessage?: (status: number) => string;
+  tooManyRedirectsMessage?: string;
+  noResponseMessage?: string;
 }
 
 const DEFAULT_MAX_URL_LENGTH = 2048;
+const DEFAULT_MAX_REDIRECTS = 5;
 const DEFAULT_MAX_ERROR_LENGTH = 500;
 
 export function matchesDomain(hostname: string, domains: ReadonlySet<string>): boolean {
@@ -209,9 +219,13 @@ export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Age
                 : records.filter((record) => record.family === requestedFamily);
             const selected = matching.length > 0 ? matching : records;
             if (options.all) {
-              callback(null, selected as LookupAddress[]);
+              callback(null, selected);
             } else {
-              const first = selected[0]!;
+              const first = selected[0];
+              if (!first) {
+                callback(new Error('Could not resolve host'), []);
+                return;
+              }
               callback(null, first.address, first.family);
             }
           })
@@ -229,9 +243,7 @@ export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Age
 let defaultSsrfDispatcher: Agent | null = null;
 
 function getDefaultSsrfDispatcher(): Agent {
-  if (!defaultSsrfDispatcher) {
-    defaultSsrfDispatcher = createSsrfSafeDispatcher(dnsLookup);
-  }
+  defaultSsrfDispatcher ??= createSsrfSafeDispatcher(dnsLookup);
   return defaultSsrfDispatcher;
 }
 
@@ -246,7 +258,8 @@ export async function fetchWithSsrfProtection(
   init: RequestInit = {},
   options: SsrfSafeFetchOptions = {},
 ): Promise<{ url: URL; response: Response }> {
-  const parsed = parsePublicHttpUrl(rawUrl, { label: 'Product URL' });
+  const label = options.label ?? 'URL';
+  const parsed = parsePublicHttpUrl(rawUrl, { label });
 
   if (options.allowedDomains && !matchesDomain(parsed.hostname, options.allowedDomains)) {
     throw new Error(`URL host "${parsed.hostname}" is not in the allowed domains list`);
@@ -254,7 +267,7 @@ export async function fetchWithSsrfProtection(
 
   if (options.fetchFn) {
     const safeUrl = await assertSafePublicUrl(parsed.toString(), options.dnsLookup, {
-      label: 'Product URL',
+      label,
     });
     const response = await options.fetchFn(safeUrl.toString(), {
       ...init,
@@ -273,18 +286,72 @@ export async function fetchWithSsrfProtection(
       dispatcher,
     };
     if (init.headers !== undefined) {
-      undiciInit.headers = init.headers as NonNullable<UndiciRequestInit['headers']>;
+      undiciInit.headers = init.headers;
     }
     if (init.signal !== undefined && init.signal !== null) {
       undiciInit.signal = init.signal;
     }
     const response = await undiciFetch(parsed.toString(), undiciInit);
-    return { url: parsed, response: response as unknown as Response };
+    return { url: parsed, response };
   } finally {
     if (customDispatcher) {
       void customDispatcher.close().catch(() => undefined);
     }
   }
+}
+
+/**
+ * Executes an HTTP request following up to `maxRedirects` manual redirect hops,
+ * enforcing SSRF protection (and optional domain/URL validation) on every hop and
+ * cancelling 3xx response bodies promptly to release sockets.
+ */
+export async function fetchWithSsrfRedirects(
+  rawUrl: string,
+  init: RequestInit = {},
+  options: SsrfSafeRedirectOptions = {},
+): Promise<{ url: URL; response: Response }> {
+  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const label = options.label ?? 'URL';
+  const validateUrl = options.validateUrl;
+  let currentUrl = validateUrl ? validateUrl(rawUrl).toString() : rawUrl;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const { url: safeUrl, response } = await fetchWithSsrfProtection(currentUrl, init, {
+      label,
+      ...(options.allowedDomains ? { allowedDomains: options.allowedDomains } : {}),
+      ...(options.fetchFn ? { fetchFn: options.fetchFn } : {}),
+      ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
+    });
+
+    options.onHop?.(safeUrl, response);
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => undefined);
+      if (!location) {
+        throw new Error(
+          options.missingLocationMessage
+            ? options.missingLocationMessage(response.status)
+            : `Redirect response (HTTP ${String(response.status)}) had no Location header`,
+        );
+      }
+      if (hop === maxRedirects) {
+        throw new Error(
+          options.tooManyRedirectsMessage ??
+            `Too many redirects while fetching ${label.toLowerCase()}`,
+        );
+      }
+      const nextRaw = new URL(location, safeUrl).toString();
+      currentUrl = validateUrl ? validateUrl(nextRaw).toString() : nextRaw;
+      continue;
+    }
+
+    return { url: safeUrl, response };
+  }
+
+  throw new Error(
+    options.noResponseMessage ?? `No HTTP response received for ${label.toLowerCase()}`,
+  );
 }
 
 /**
@@ -361,6 +428,17 @@ export async function readBoundedBuffer(
 export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
   const buffer = await readBoundedBuffer(response, maxBytes);
   return new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+}
+
+/**
+ * Reads and parses a JSON response body capped strictly at `maxBytes` bytes.
+ */
+export async function readBoundedJson<T = unknown>(
+  response: Response,
+  maxBytes: number,
+): Promise<T> {
+  const text = await readBoundedText(response, maxBytes);
+  return JSON.parse(text) as T;
 }
 
 /** Redacts secret strings and query parameters from error messages before logging or storing. */

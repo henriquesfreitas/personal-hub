@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Bell,
   ChevronDown,
@@ -16,6 +15,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/contexts/auth-context';
 import { useLanguage } from '@/contexts/language-context';
@@ -394,44 +400,39 @@ export function AppHeader({
       </div>
 
       {/* ── Mobile & Tablet Slide-Over Drawer ──────────────────────────────── */}
-      <DialogPrimitive.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="nav-drawer-overlay fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px]" />
-          <DialogPrimitive.Content
-            id="mobile-nav-drawer"
-            className="nav-drawer-content fixed inset-y-0 left-0 z-50 flex w-[min(86vw,320px)] flex-col border-r border-border bg-card text-card-foreground shadow-2xl focus:outline-none"
-          >
-            {/* Drawer Header */}
-            <div className="app-header flex items-center justify-between gap-3 border-b border-white/15 px-4 py-4 text-white">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20"
-                >
-                  <TrendingUp className="h-5 w-5 text-white" />
-                </span>
-                <div className="min-w-0">
-                  <DialogPrimitive.Title className="truncate text-sm font-semibold leading-tight text-white">
-                    {copy.appTitle}
-                  </DialogPrimitive.Title>
-                  <p className="truncate text-xs text-white/75">{currentPageLabel}</p>
-                </div>
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent id="mobile-nav-drawer" side="left">
+          {/* Drawer Header */}
+          <div className="app-header flex items-center justify-between gap-3 border-b border-white/15 px-4 py-4 text-white">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20"
+              >
+                <TrendingUp className="h-5 w-5 text-white" />
+              </span>
+              <div className="min-w-0">
+                <SheetTitle className="truncate text-white">
+                  {copy.appTitle}
+                </SheetTitle>
+                <p className="truncate text-xs text-white/75">{currentPageLabel}</p>
               </div>
-              <DialogPrimitive.Description className="sr-only">
-                {copy.drawerDescription}
-              </DialogPrimitive.Description>
-              <DialogPrimitive.Close asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={copy.closeMenu}
-                  className="h-9 w-9 shrink-0 rounded-xl bg-white/10 text-white hover:bg-white/20 hover:text-white"
-                >
-                  <X aria-hidden="true" className="h-5 w-5" />
-                </Button>
-              </DialogPrimitive.Close>
             </div>
+            <SheetDescription className="sr-only">
+              {copy.drawerDescription}
+            </SheetDescription>
+            <SheetClose asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={copy.closeMenu}
+                className="h-9 w-9 shrink-0 rounded-xl bg-white/10 text-white hover:bg-white/20 hover:text-white"
+              >
+                <X aria-hidden="true" className="h-5 w-5" />
+              </Button>
+            </SheetClose>
+          </div>
 
             {/* Drawer Body */}
             <div className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -604,9 +605,8 @@ export function AppHeader({
                 <span>{isLoggingOut ? copy.signingOut : copy.signOut}</span>
               </Button>
             </div>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+        </SheetContent>
+      </Sheet>
     </header>
   );
 }
