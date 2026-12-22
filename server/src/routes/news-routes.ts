@@ -9,12 +9,45 @@ import {
 
 const sourceSchema = z.enum(['infomoney', 'tecnoblog', 'tudocelular']);
 
-/** Identity derived from the incoming request, used to rebrand the channel head. */
-function feedIdentity(req: Request, pathOverride?: string): FeedChannelIdentity {
-  const origin = `${req.protocol}://${req.get('host') ?? 'localhost'}`;
+/**
+ * Derives the canonical public origin from server configuration (`CORS_ORIGIN` or `DOMAIN`)
+ * rather than trusting the raw incoming `Host` header, preventing Host header poisoning of
+ * RSS `<link>` and `<atom:link rel="self">` metadata.
+ */
+function resolveConfiguredOrigin(): string {
+  const rawCorsOrigin = process.env['CORS_ORIGIN']?.trim();
+  if (rawCorsOrigin) {
+    try {
+      return new URL(rawCorsOrigin).origin;
+    } catch {
+      // Fall through to DOMAIN / default localhost origin.
+    }
+  }
+  const rawDomain = process.env['DOMAIN']?.trim();
+  if (rawDomain) {
+    try {
+      const candidate = /^https?:\/\//i.test(rawDomain) ? rawDomain : `https://${rawDomain}`;
+      return new URL(candidate).origin;
+    } catch {
+      // Fall through to default localhost origin.
+    }
+  }
+  return 'http://localhost:3000';
+}
+
+function canonicalFeedPath(source: NewsFeedSourceId, explicitSlug = false): string {
+  if (!explicitSlug && source === 'infomoney') {
+    return '/news/feed';
+  }
+  return `/news/feed/${source}`;
+}
+
+/** Identity derived from configured origin and validated feed path, used to rebrand the channel head. */
+function feedIdentity(feedPath: string): FeedChannelIdentity {
+  const origin = resolveConfiguredOrigin();
   return {
     siteUrl: `${origin}/`,
-    selfUrl: new URL(pathOverride ?? req.originalUrl, origin).href,
+    selfUrl: new URL(feedPath, origin).href,
   };
 }
 
@@ -53,7 +86,7 @@ export function createPublicNewsFeedRouter(): Router {
     }
 
     try {
-      const xml = await getFilteredNewsFeed({ source }, feedIdentity(req));
+      const xml = await getFilteredNewsFeed({ source }, feedIdentity(canonicalFeedPath(source)));
       res.set('Content-Type', 'application/rss+xml; charset=utf-8');
       res.set('Cache-Control', 'no-store');
       res.send(xml);
@@ -70,7 +103,10 @@ export function createPublicNewsFeedRouter(): Router {
     }
 
     try {
-      const xml = await getFilteredNewsFeed({ source: parsed.data }, feedIdentity(req));
+      const xml = await getFilteredNewsFeed(
+        { source: parsed.data },
+        feedIdentity(canonicalFeedPath(parsed.data, true)),
+      );
       res.set('Content-Type', 'application/rss+xml; charset=utf-8');
       res.set('Cache-Control', 'no-store');
       res.send(xml);
@@ -96,10 +132,10 @@ export function createNewsApiRouter(): Router {
       return;
     }
 
-    const canonicalFeedPath = source === 'infomoney' ? '/news/feed' : `/news/feed/${source}`;
+    const feedPath = canonicalFeedPath(source);
     try {
       res.set('Cache-Control', 'no-store');
-      res.json(await getClassifiedNewsFeed({ source }, feedIdentity(req, canonicalFeedPath)));
+      res.json(await getClassifiedNewsFeed({ source }, feedIdentity(feedPath)));
     } catch (error) {
       sendFeedError(error, res);
     }

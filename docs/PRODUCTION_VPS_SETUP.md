@@ -175,7 +175,7 @@ The script `scripts/backup-db.sh` runs a PostgreSQL dump and uploads it to Cloud
 - Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, `promotion_price_checks`, `promotion_coupon_matches`, `corporate_events`, `corporate_event_check_runs`, `corporate_event_check_source_logs`, `streaming_titles`, `streaming_config`, `streaming_sync_runs`, and `streaming_sync_source_logs`
 - Compares per-table fingerprints against the last successful backup marker, so inserts, updates, and deletions identify the affected tables
 - If nothing changed, exits silently — no dump, no email
-- On change: runs `pg_dump | gzip`, uploads via `rclone`, and sends a success summary to Telegram
+- On change: runs `pg_dump --exclude-table-data=admin_sessions | gzip` under `umask 077` inside `backups/` (`chmod 700`), optionally encrypts the dump with `age` when `BACKUP_AGE_RECIPIENT`/`BACKUP_AGE_RECIPIENT_FILE` is set, uploads via `rclone`, and sends a success summary to Telegram
 - The success Telegram report lists changed tables and counts rows added or updated in the last 6 hours; it does not include row contents, and long reports are split into sequential messages
 - On any failure (DB down, rclone error, etc): sends failure alert notifications instead
 - If Telegram rejects the post-upload success report, the script also emails an error alert through Resend
@@ -204,12 +204,22 @@ endpoint = https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com
 
 Get credentials from the Cloudflare dashboard → R2 → Manage R2 API tokens.
 
+#### Encrypted offsite backups (recommended)
+
+Choose one of two supported client-side encryption options before uploading to R2:
+
+1. **`rclone crypt` (recommended, zero extra binaries)**: add a `crypt` remote wrapping `r2:general` in `~/.config/rclone/rclone.conf` (via `rclone config`, e.g. `[r2-crypt]` with `remote = r2:general`) and set `R2_REMOTE=r2-crypt:` in `.env`. Both `backup-db.sh` and `restore-db.sh` encrypt/decrypt transparently.
+2. **`age` file encryption**: install `age` (`sudo apt-get install -y age`), generate a key pair (`age-keygen -o ~/.config/age/backup.key && chmod 600 ~/.config/age/backup.key`), store the private key safely offline, and set `BACKUP_AGE_RECIPIENT=age1...` (or `BACKUP_AGE_RECIPIENT_FILE=...`) in `.env`. `backup-db.sh` uploads `.sql.gz.age` files and `restore-db.sh` decrypts them using `BACKUP_AGE_IDENTITY_FILE`.
+
 ### Required env vars
 
 Add these to the production `.env` (see `.env.production.example`):
 
 ```bash
-R2_REMOTE=r2:general                      # optional; rclone remote:bucket for backup-db.sh / restore-db.sh
+R2_REMOTE=r2:general                      # optional; rclone remote:bucket (or rclone crypt remote, e.g. r2-crypt:)
+BACKUP_AGE_RECIPIENT=                     # optional; age public key (age1...) to encrypt dumps as .sql.gz.age
+BACKUP_AGE_RECIPIENT_FILE=                # optional; path to age public key file
+BACKUP_AGE_IDENTITY_FILE=                 # optional; path to age private key file used by restore-db.sh
 BACKUP_NOTIFY_EMAIL=you@gmail.com
 BACKUP_FROM_EMAIL=backup@yourdomain.com   # verified sender in Resend
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx    # send-only key from resend.com

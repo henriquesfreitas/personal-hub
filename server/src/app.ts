@@ -39,9 +39,15 @@ export function createApp(): Application {
     origin: corsOrigin,
     credentials: true,
   }));
-  // Allow IMDb watchlist CSV exports (up to 5 MB raw text) on this route before the default JSON limit.
-  app.use('/api/streaming/watchlist/import-csv', express.json({ limit: '6mb' }));
-  app.use(express.json());
+  // Defer JSON body parsing for the 6 MB IMDb CSV upload until after auth + ADMIN checks.
+  const defaultJsonParser = express.json();
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.replace(/\/+$/, '') === '/api/streaming/watchlist/import-csv') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
   app.use(cookieParser());
   app.use('/api', createCsrfMiddleware(corsOrigin));
 
@@ -66,8 +72,8 @@ export function createApp(): Application {
   app.use(createPublicNewsFeedRouter());
 
   // Test-only reset route registered BEFORE global auth middleware so E2E tests
-  // can reset DB state without needing a valid session (non-production only)
-  if (process.env['NODE_ENV'] !== 'production') {
+  // can reset DB state without needing a valid session. Requires explicit opt-in.
+  if (process.env['NODE_ENV'] === 'test' && process.env['ALLOW_TEST_RESET'] === 'true') {
     app.post('/api/test/reset', async (_req: Request, res: Response) => {
       // Comments and orders must be deleted before investments (ON DELETE RESTRICT)
       await prisma.promotionCouponMatch.deleteMany({});
@@ -99,6 +105,10 @@ export function createApp(): Application {
   // point. Routes above (/api/auth, /api/test/reset) are already matched by
   // Express before reaching this middleware (Req 3.4)
   app.use('/api', authMiddleware);
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use('/api/investments', requirePermission('INVESTMENTS'));
   app.use('/api/orders', requirePermission('INVESTMENTS'));
@@ -127,7 +137,18 @@ export function createApp(): Application {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const message = err instanceof Error ? err.message : 'Internal server error';
-    console.error(JSON.stringify({ level: 'error', message, err }));
+    const serializedErr = err instanceof Error
+      ? {
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+          ...('code' in err && err.code !== undefined ? { code: err.code } : {}),
+          ...('status' in err && err.status !== undefined ? { status: err.status } : {}),
+          ...('statusCode' in err && err.statusCode !== undefined ? { statusCode: err.statusCode } : {}),
+          ...('type' in err && err.type !== undefined ? { type: err.type } : {}),
+        }
+      : { value: String(err) };
+    console.error(JSON.stringify({ level: 'error', message, err: serializedErr }));
     res.status(500).json({ error: 'Internal server error' });
   });
 

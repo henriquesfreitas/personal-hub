@@ -90,6 +90,37 @@ describe('recordAttempt', () => {
     limiter.recordAttempt('1.2.3.4');
     expect(limiter.isLimited('1.2.3.4')).toBe(true);
   });
+
+  it('grants a full fresh window of maxAttempts after a lockout expires', () => {
+    vi.useFakeTimers();
+    const limiter = createRateLimiter(CONFIG);
+    for (let i = 0; i < CONFIG.maxAttempts; i++) limiter.recordAttempt('1.2.3.4');
+    expect(limiter.isLimited('1.2.3.4')).toBe(true);
+
+    // Advance past lockout without calling isLimited first
+    vi.advanceTimersByTime(CONFIG.lockoutMs + 1);
+
+    // First failed attempt after cooldown must NOT immediately re-lock
+    for (let i = 0; i < CONFIG.maxAttempts - 1; i++) {
+      limiter.recordAttempt('1.2.3.4');
+      expect(limiter.isLimited('1.2.3.4')).toBe(false);
+    }
+
+    // Only the maxAttempts-th fresh failure triggers a new lockout
+    limiter.recordAttempt('1.2.3.4');
+    expect(limiter.isLimited('1.2.3.4')).toBe(true);
+  });
+
+  it('evicts old entries when maxEntries is reached', () => {
+    const limiter = createRateLimiter({ ...CONFIG, maxEntries: 2 });
+    for (let i = 0; i < CONFIG.maxAttempts; i++) limiter.recordAttempt('1.1.1.1');
+    for (let i = 0; i < CONFIG.maxAttempts; i++) limiter.recordAttempt('2.2.2.2');
+    limiter.recordAttempt('3.3.3.3');
+
+    // Oldest entry was evicted to enforce maxEntries cap
+    expect(limiter.isLimited('1.1.1.1')).toBe(false);
+    expect(limiter.isLimited('2.2.2.2')).toBe(true);
+  });
 });
 
 // ─── reset ────────────────────────────────────────────────────────────────────

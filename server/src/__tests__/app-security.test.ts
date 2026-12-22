@@ -12,26 +12,36 @@ const fakePrisma = {
 vi.mock('../lib/prisma-client.js', () => ({ prisma: fakePrisma }));
 
 const { createApp } = await import('../app.js');
+const { hashSessionToken } = await import('../services/auth-service.js');
+const { clearNewsFeedCache } = await import('../services/news-feed-service.js');
 
 const VALID_TOKEN = 'a'.repeat(64);
+const HASHED_VALID_TOKEN = hashSessionToken(VALID_TOKEN);
 const COOKIE_NAME = process.env['SESSION_COOKIE_NAME'] ?? 'finance_session';
 const TRUSTED_ORIGIN = new URL(process.env['CORS_ORIGIN'] ?? 'http://localhost:5173').origin;
 
 function mockSessionPermissions(permissions: AppPermission[]): void {
-  fakePrisma.adminSession.findUnique.mockResolvedValue({
-    token: VALID_TOKEN,
-    adminId: 'admin-1',
-    expiresAt: new Date(Date.now() + 60_000),
-    admin: { id: 'admin-1', username: 'test_user', permissions },
-  });
+  fakePrisma.adminSession.findUnique.mockImplementation(
+    async ({ where }: { where: { token: string } }) =>
+      where.token === HASHED_VALID_TOKEN
+        ? {
+            token: HASHED_VALID_TOKEN,
+            adminId: 'admin-1',
+            expiresAt: new Date(Date.now() + 60_000),
+            admin: { id: 'admin-1', username: 'test_user', permissions },
+          }
+        : null,
+  );
   fakePrisma.adminSession.update.mockResolvedValue({});
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearNewsFeedCache();
 });
 
 afterEach(() => {
+  clearNewsFeedCache();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -44,7 +54,7 @@ describe('application security responses', () => {
     expect(response.headers['x-powered-by']).toBeUndefined();
   });
 
-  it('returns a generic error response while logging the parser error', async () => {
+  it('returns a generic error response while logging structured Error details including stack', async () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = await request(createApp())
       .post('/api/auth/login')
@@ -54,7 +64,14 @@ describe('application security responses', () => {
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ error: 'Internal server error' });
     expect(errorLog).toHaveBeenCalledOnce();
-    expect(String(errorLog.mock.calls[0]?.[0])).toContain('Unexpected end of JSON input');
+    const parsedLog = JSON.parse(String(errorLog.mock.calls[0]?.[0])) as {
+      level: string;
+      message: string;
+      err: { name?: string; message?: string; stack?: string };
+    };
+    expect(parsedLog.message).toContain('Unexpected end of JSON input');
+    expect(parsedLog.err.name).toBe('SyntaxError');
+    expect(parsedLog.err.stack).toContain('SyntaxError');
   });
 
   it('rejects state-changing /api requests from untrusted origins via CSRF middleware', async () => {
@@ -132,15 +149,45 @@ describe('application security responses', () => {
     expect(adminApi.status).toBe(200);
   });
 
-  it('does not expose /api/test/reset when NODE_ENV is production', async () => {
+  it('rejects unauthenticated and non-ADMIN large payloads to /api/streaming/watchlist/import-csv before 6mb JSON parsing', async () => {
+    const app = createApp();
+    // >100kb payload (exceeds default express.json limit, would trigger 413 if parsed before auth)
+    const largeCsvPayload = JSON.stringify({ csvText: 'Const,Title\n' + 'tt0903747,Breaking Bad\n'.repeat(10_000) });
+
+    const unauth = await request(app)
+      .post('/api/streaming/watchlist/import-csv')
+      .set('Origin', TRUSTED_ORIGIN)
+      .set('Content-Type', 'application/json')
+      .send(largeCsvPayload);
+    expect(unauth.status).toBe(401);
+
+    mockSessionPermissions(['INVESTMENTS']);
+    const forbidden = await request(app)
+      .post('/api/streaming/watchlist/import-csv')
+      .set('Origin', TRUSTED_ORIGIN)
+      .set('Cookie', `${COOKIE_NAME}=${VALID_TOKEN}`)
+      .set('Content-Type', 'application/json')
+      .send(largeCsvPayload);
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('only exposes /api/test/reset when NODE_ENV=test AND ALLOW_TEST_RESET=true', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    const prodApp = createApp();
+    vi.stubEnv('ALLOW_TEST_RESET', 'true');
+    expect(
+      (await request(createApp()).post('/api/test/reset').set('Origin', TRUSTED_ORIGIN)).status,
+    ).toBe(401);
 
-    const response = await request(prodApp)
-      .post('/api/test/reset')
-      .set('Origin', TRUSTED_ORIGIN);
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('ALLOW_TEST_RESET', 'true');
+    expect(
+      (await request(createApp()).post('/api/test/reset').set('Origin', TRUSTED_ORIGIN)).status,
+    ).toBe(401);
 
-    // Falls through to global auth middleware instead of resetting the database
-    expect(response.status).toBe(401);
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('ALLOW_TEST_RESET', '');
+    expect(
+      (await request(createApp()).post('/api/test/reset').set('Origin', TRUSTED_ORIGIN)).status,
+    ).toBe(401);
   });
 });

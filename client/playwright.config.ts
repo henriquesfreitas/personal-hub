@@ -49,7 +49,8 @@ export default defineConfig({
       timeout: 30_000,
       env: {
         ...process.env,
-        NODE_ENV: 'development',
+        NODE_ENV: 'test',
+        ALLOW_TEST_RESET: 'true',
       },
     },
     {

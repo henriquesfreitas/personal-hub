@@ -1,4 +1,9 @@
-import { assertSafePublicUrl, type DnsLookupFn } from './promotion-url-service.js';
+import {
+  assertSafePublicUrl,
+  fetchWithSsrfProtection,
+  readBoundedText,
+  type DnsLookupFn,
+} from './promotion-url-service.js';
 import { detectBlockedPage } from './promotion-price-parsers.js';
 import { sanitizeErrorMessage } from './promotion-price-fetcher.js';
 import {
@@ -49,44 +54,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) {
-    const text = await response.text();
-    return text.slice(0, maxBytes);
-  }
-  const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  try {
-    for (;;) {
-      const readResult = await reader.read();
-      if (readResult.done) break;
-      const value = readResult.value;
-      const remaining = maxBytes - total;
-      if (remaining <= 0) break;
-      if (value.byteLength <= remaining) {
-        chunks.push(value);
-        total += value.byteLength;
-      } else {
-        chunks.push(value.subarray(0, remaining));
-        total += remaining;
-        break;
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder('utf-8', { fatal: false }).decode(combined);
-}
-
 interface RawPageFetchResult {
   status: 'OK' | 'BLOCKED' | 'ERROR';
   httpStatus: number | null;
@@ -99,19 +66,24 @@ async function fetchPublicHtmlDirect(
   url: string,
   deps: CouponFetcherDeps,
 ): Promise<RawPageFetchResult> {
-  const fetchFn = deps.fetchFn ?? fetch;
   let currentUrl = url;
 
   try {
     let response: Response | null = null;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const safeUrl = await assertSafePublicUrl(currentUrl, deps.dnsLookup);
-      response = await fetchFn(safeUrl.toString(), {
-        method: 'GET',
-        headers: BROWSER_LIKE_HEADERS,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
+      const { url: safeUrl, response: hopResponse } = await fetchWithSsrfProtection(
+        currentUrl,
+        {
+          method: 'GET',
+          headers: BROWSER_LIKE_HEADERS,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        },
+        {
+          ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
+          ...(deps.dnsLookup ? { dnsLookup: deps.dnsLookup } : {}),
+        },
+      );
+      response = hopResponse;
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');

@@ -13,6 +13,7 @@ export interface RateLimiterConfig {
   maxAttempts: number; // 5
   windowMs: number;    // 15 * 60 * 1000
   lockoutMs: number;   // 15 * 60 * 1000
+  maxEntries?: number;
 }
 
 export interface RateLimiter {
@@ -27,18 +28,48 @@ interface AttemptRecord {
   lockedUntil: number | null;
 }
 
+const DEFAULT_MAX_ENTRIES = 10_000;
+
 export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
   const store = new Map<string, AttemptRecord>();
+  const maxEntries = config.maxEntries ?? DEFAULT_MAX_ENTRIES;
+
+  function isExpired(record: AttemptRecord, now: number): boolean {
+    if (record.lockedUntil !== null) {
+      return now >= record.lockedUntil;
+    }
+    return now - record.firstAttemptAt > config.windowMs;
+  }
+
+  function evictIfNeeded(now: number): void {
+    if (store.size < maxEntries) return;
+    for (const [entryKey, entryRecord] of store) {
+      if (isExpired(entryRecord, now)) {
+        store.delete(entryKey);
+      }
+    }
+    while (store.size >= maxEntries) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+    }
+  }
 
   function isLimited(key: string): boolean {
     const record = store.get(key);
     if (!record) return false;
 
-    // Active lockout: still within the lockout window
-    if (record.lockedUntil !== null && Date.now() < record.lockedUntil) return true;
+    const now = Date.now();
+    if (record.lockedUntil !== null) {
+      // Active lockout: still within the lockout window
+      if (now < record.lockedUntil) return true;
+      // Expired lockout: clear so subsequent attempts start a fresh window
+      store.delete(key);
+      return false;
+    }
 
     // Stale window (no active lockout): clear the record so the next call starts fresh
-    if (record.lockedUntil === null && Date.now() - record.firstAttemptAt > config.windowMs) {
+    if (now - record.firstAttemptAt > config.windowMs) {
       store.delete(key);
     }
 
@@ -49,9 +80,21 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
     const now = Date.now();
     const existing = store.get(key);
 
-    // Window expired and not locked — treat as a fresh start
-    if (existing && existing.lockedUntil === null && now - existing.firstAttemptAt > config.windowMs) {
-      store.delete(key);
+    if (existing) {
+      if (existing.lockedUntil !== null) {
+        if (now < existing.lockedUntil) {
+          return;
+        }
+        // Lockout expired — reset so the key gets a fresh attempt window
+        store.delete(key);
+      } else if (now - existing.firstAttemptAt > config.windowMs) {
+        // Window expired and not locked — treat as a fresh start
+        store.delete(key);
+      }
+    }
+
+    if (!store.has(key)) {
+      evictIfNeeded(now);
     }
 
     const record = store.get(key) ?? { count: 0, firstAttemptAt: now, lockedUntil: null };

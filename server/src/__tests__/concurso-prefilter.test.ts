@@ -189,10 +189,11 @@ describe('detail page extraction & enrichment', () => {
     expect(extracted.editalUrl).toBe('https://www.pciconcursos.com.br/arquivos/edital-ciasc-2027.pdf');
   });
 
-  it('tracks detail fetch successes and failures per source', async () => {
+  it('tracks detail fetch successes and failures per source for allowlisted portals', async () => {
+    const publicDns = vi.fn().mockResolvedValue([{ address: '104.21.10.20', family: 4 }]);
     const { candidates } = prefilterAndDeduplicate([
-      makeListing({ detailUrl: 'https://example.com/ok', organization: 'CIASC SC' }),
-      makeListing({ detailUrl: 'https://example.com/fail', organization: 'TCE SC' }),
+      makeListing({ detailUrl: 'https://www.pciconcursos.com.br/noticias/ok', organization: 'CIASC SC' }),
+      makeListing({ detailUrl: 'https://www.pciconcursos.com.br/noticias/fail', organization: 'TCE SC' }),
     ]);
 
     const fetchImpl = vi.fn().mockImplementation(async (url: string) => {
@@ -202,9 +203,59 @@ describe('detail page extraction & enrichment', () => {
       return new Response('Timeout', { status: 504 });
     });
 
-    const stats = await enrichCandidatesWithDetailPages(candidates, { fetchImpl });
+    const stats = await enrichCandidatesWithDetailPages(candidates, {
+      fetchImpl,
+      dnsLookup: publicDns,
+    });
     expect(stats.fetchedBySource.get('pci_sc')).toBe(1);
     expect(stats.failedBySource.get('pci_sc')).toBe(1);
     expect(stats.failedUrls).toHaveLength(1);
+  });
+
+  it('blocks detail fetches to non-allowlisted domains, private IPs, and unsafe redirects', async () => {
+    const publicDns = vi.fn().mockResolvedValue([{ address: '104.21.10.20', family: 4 }]);
+    const { candidates } = prefilterAndDeduplicate([
+      makeListing({ detailUrl: 'https://evil.example.com/noticias/ciasc', organization: 'CIASC SC' }),
+      makeListing({ detailUrl: 'http://169.254.169.254/latest/meta-data/', organization: 'TCE SC' }),
+      makeListing({ detailUrl: 'https://www.pciconcursos.com.br/noticias/redirect-evil', organization: 'ALESC SC' }),
+    ]);
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://attacker.example.com/steal' },
+      }),
+    );
+
+    const stats = await enrichCandidatesWithDetailPages(candidates, {
+      fetchImpl,
+      dnsLookup: publicDns,
+    });
+
+    // Only the allowlisted initial URL should even reach fetchImpl; the other two fail pre-fetch,
+    // and the redirect to attacker.example.com is blocked before following.
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(stats.fetchedBySource.get('pci_sc')).toBeUndefined();
+    expect(stats.failedBySource.get('pci_sc')).toBe(3);
+    expect(stats.failedUrls).toHaveLength(3);
+  });
+
+  it('bounds detail page body reads to maxBodyBytes', async () => {
+    const publicDns = vi.fn().mockResolvedValue([{ address: '104.21.10.20', family: 4 }]);
+    const { candidates } = prefilterAndDeduplicate([
+      makeListing({ detailUrl: 'https://www.pciconcursos.com.br/noticias/large', organization: 'CIASC SC' }),
+    ]);
+
+    const hugeHtml = `<article>${'X'.repeat(500)}TAIL_MARKER</article>`;
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(hugeHtml, { status: 200 }));
+
+    const stats = await enrichCandidatesWithDetailPages(candidates, {
+      fetchImpl,
+      dnsLookup: publicDns,
+      maxBodyBytes: 120,
+    });
+
+    expect(stats.fetchedBySource.get('pci_sc')).toBe(1);
+    expect(candidates[0]?.detailText).not.toContain('TAIL_MARKER');
   });
 });

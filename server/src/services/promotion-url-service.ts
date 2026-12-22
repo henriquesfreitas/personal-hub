@@ -1,5 +1,8 @@
+import type { LookupAddress } from 'node:dns';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import ipaddr from 'ipaddr.js';
+import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
 import type { PromotionStore } from '../generated/prisma/client.js';
 
 export interface ParsedProductUrl {
@@ -18,8 +21,8 @@ const MAX_URL_LENGTH = 2048;
 const AMAZON_HOSTS = new Set(['amazon.com.br', 'amzn.to', 'a.co']);
 const MAGALU_HOSTS = new Set(['magazineluiza.com.br', 'magalu.com', 'maga.lu']);
 
-function matchesDomain(hostname: string, domains: Set<string>): boolean {
-  const lower = hostname.toLowerCase();
+export function matchesDomain(hostname: string, domains: ReadonlySet<string>): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
   for (const domain of domains) {
     if (lower === domain || lower.endsWith(`.${domain}`)) {
       return true;
@@ -28,49 +31,34 @@ function matchesDomain(hostname: string, domains: Set<string>): boolean {
   return false;
 }
 
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.').map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+/**
+ * Returns true if the IP address is non-public (private, loopback, link-local,
+ * CGNAT, multicast, reserved, NAT64, 6to4, Teredo, IPv4-mapped/compatible
+ * private IPv6, or unparseable). Only global unicast addresses return false.
+ */
+export function isPrivateIpAddress(rawIp: string): boolean {
+  const stripped = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const withoutZone = stripped.split('%')[0] ?? stripped;
+  if (!withoutZone || !ipaddr.isValid(withoutZone)) {
     return true;
   }
-  const [a, b] = parts as [number, number, number, number];
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // Carrier-grade NAT
-  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 0 && parts[2] === 0) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
-  if (a >= 224) return true; // Multicast & reserved
-  return false;
-}
 
-export function isPrivateIpAddress(rawIp: string): boolean {
-  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  const version = isIP(ip);
-  if (version === 4) {
-    return isPrivateIpv4(ip);
+  const parsed = ipaddr.parse(withoutZone);
+  if (parsed.kind() === 'ipv4') {
+    return parsed.range() !== 'unicast';
   }
-  if (version === 6) {
-    if (ip === '::' || ip === '::1') return true;
-    if (ip.startsWith('::ffff:')) {
-      const mapped = ip.slice('::ffff:'.length);
-      if (isIP(mapped) === 4) {
-        return isPrivateIpv4(mapped);
-      }
-      // Hex IPv4-mapped form (e.g. ::ffff:7f00:1) — block conservatively.
-      return true;
-    }
-    const firstPart = ip.split(':')[0] ?? '';
-    const firstHextet = parseInt(firstPart !== '' ? firstPart : '0', 16);
-    if (!Number.isFinite(firstHextet)) return true;
-    // fc00::/7 (unique local), fe80::/10 (link-local), ff00::/8 (multicast)
-    if ((firstHextet & 0xfe00) === 0xfc00) return true;
-    if ((firstHextet & 0xffc0) === 0xfe80) return true;
-    if ((firstHextet & 0xff00) === 0xff00) return true;
-    return false;
+
+  const ipv6 = parsed as ipaddr.IPv6;
+  if (ipv6.isIPv4MappedAddress()) {
+    return ipv6.toIPv4Address().range() !== 'unicast';
   }
-  return true;
+  // Reject deprecated IPv4-compatible IPv6 (::/96, e.g. ::7f00:1 / ::127.0.0.1),
+  // which ipaddr.js leaves as 'unicast' in hex form.
+  if (ipv6.parts.slice(0, 6).every((part) => part === 0)) {
+    return true;
+  }
+
+  return ipv6.range() !== 'unicast';
 }
 
 function isDisallowedHostname(hostname: string): boolean {
@@ -143,6 +131,9 @@ export function parseProductUrl(rawUrl: string): ParsedProductUrl {
   if (parsed.username || parsed.password) {
     throw new Error('Product URL must not contain credentials');
   }
+  if (parsed.port !== '' && parsed.port !== '80' && parsed.port !== '443') {
+    throw new Error('Product URL must use standard HTTP/HTTPS ports (80 or 443)');
+  }
   if (isDisallowedHostname(parsed.hostname)) {
     throw new Error('Product URL must point to a public internet host');
   }
@@ -157,8 +148,8 @@ export function parseProductUrl(rawUrl: string): ParsedProductUrl {
 }
 
 /**
- * Validates that a URL is HTTP/HTTPS, has a public hostname, and resolves only to public IPs.
- * Used before every outbound request and every redirect hop to prevent SSRF.
+ * Validates that a URL is HTTP/HTTPS, uses port 80/443, has a public hostname,
+ * and resolves only to public IPs.
  */
 export async function assertSafePublicUrl(
   rawUrl: string,
@@ -193,4 +184,179 @@ export async function assertSafePublicUrl(
   }
 
   return parsed;
+}
+
+/**
+ * Creates an undici Agent whose connect-time DNS lookup validates every
+ * resolved address against `isPrivateIpAddress` and pins the validated public
+ * IP directly to the socket, preventing DNS-rebinding TOCTOU attacks.
+ */
+export function createSsrfSafeDispatcher(lookupFn: DnsLookupFn = dnsLookup): Agent {
+  return new Agent({
+    connect: {
+      lookup(hostname, options, callback) {
+        const bareHost = hostname.trim().replace(/^\[|\]$/g, '');
+        if (isDisallowedHostname(bareHost)) {
+          callback(new Error('Product URL must point to a public internet host'), []);
+          return;
+        }
+        if (isIP(bareHost) !== 0) {
+          if (isPrivateIpAddress(bareHost)) {
+            callback(new Error('Product URL resolves to a private IP address'), []);
+            return;
+          }
+          const family = isIP(bareHost);
+          if (options.all) {
+            callback(null, [{ address: bareHost, family }]);
+          } else {
+            callback(null, bareHost, family);
+          }
+          return;
+        }
+
+        void lookupFn(bareHost, { all: true })
+          .then((records) => {
+            if (records.length === 0) {
+              callback(new Error('Could not resolve product host'), []);
+              return;
+            }
+            for (const record of records) {
+              if (isPrivateIpAddress(record.address)) {
+                callback(new Error('Product URL resolves to a private IP address'), []);
+                return;
+              }
+            }
+            const requestedFamily =
+              typeof options.family === 'number' && (options.family === 4 || options.family === 6)
+                ? options.family
+                : 0;
+            const matching =
+              requestedFamily === 0
+                ? records
+                : records.filter((record) => record.family === requestedFamily);
+            const selected = matching.length > 0 ? matching : records;
+            if (options.all) {
+              callback(null, selected as LookupAddress[]);
+            } else {
+              const first = selected[0]!;
+              callback(null, first.address, first.family);
+            }
+          })
+          .catch((error: unknown) => {
+            callback(
+              error instanceof Error ? error : new Error('Could not resolve product host'),
+              [],
+            );
+          });
+      },
+    },
+  });
+}
+
+let defaultSsrfDispatcher: Agent | null = null;
+
+function getDefaultSsrfDispatcher(): Agent {
+  if (!defaultSsrfDispatcher) {
+    defaultSsrfDispatcher = createSsrfSafeDispatcher(dnsLookup);
+  }
+  return defaultSsrfDispatcher;
+}
+
+export interface SsrfSafeFetchOptions {
+  fetchFn?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
+  allowedDomains?: ReadonlySet<string>;
+}
+
+/**
+ * Executes a single HTTP request (no automatic redirects) with SSRF protection.
+ * - Live traffic (no custom `fetchFn`) uses an IP-pinned undici `Agent` so DNS
+ *   is validated and bound once at socket-connect time (no DNS rebinding TOCTOU).
+ * - Tests injecting a mock `fetchFn` still run `assertSafePublicUrl` + domain checks.
+ */
+export async function fetchWithSsrfProtection(
+  rawUrl: string,
+  init: RequestInit = {},
+  options: SsrfSafeFetchOptions = {},
+): Promise<{ url: URL; response: Response }> {
+  const { normalizedUrl } = parseProductUrl(rawUrl);
+  const parsed = new URL(normalizedUrl);
+
+  if (options.allowedDomains && !matchesDomain(parsed.hostname, options.allowedDomains)) {
+    throw new Error(`URL host "${parsed.hostname}" is not in the allowed domains list`);
+  }
+
+  if (options.fetchFn) {
+    const safeUrl = await assertSafePublicUrl(parsed.toString(), options.dnsLookup);
+    const response = await options.fetchFn(safeUrl.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+    return { url: safeUrl, response };
+  }
+
+  const customDispatcher = options.dnsLookup ? createSsrfSafeDispatcher(options.dnsLookup) : null;
+  const dispatcher = customDispatcher ?? getDefaultSsrfDispatcher();
+
+  try {
+    const undiciInit: UndiciRequestInit = {
+      method: init.method ?? 'GET',
+      redirect: 'manual',
+      dispatcher,
+    };
+    if (init.headers !== undefined) {
+      undiciInit.headers = init.headers as NonNullable<UndiciRequestInit['headers']>;
+    }
+    if (init.signal !== undefined && init.signal !== null) {
+      undiciInit.signal = init.signal;
+    }
+    const response = await undiciFetch(parsed.toString(), undiciInit);
+    return { url: parsed, response: response as unknown as Response };
+  } finally {
+    if (customDispatcher) {
+      void customDispatcher.close().catch(() => undefined);
+    }
+  }
+}
+
+/**
+ * Reads a response body as UTF-8 text capped strictly at `maxBytes` bytes so
+ * oversized or malicious upstream responses cannot exhaust memory.
+ */
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    return text.slice(0, maxBytes);
+  }
+  const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    for (;;) {
+      const readResult = await reader.read();
+      if (readResult.done) break;
+      const value = readResult.value;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) break;
+      if (value.byteLength <= remaining) {
+        chunks.push(value);
+        total += value.byteLength;
+      } else {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(combined);
 }

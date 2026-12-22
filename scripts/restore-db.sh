@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Finance Manager — PostgreSQL Restore Script
@@ -82,6 +83,7 @@ if [[ ! -f .env ]]; then
   echo "ERROR: .env file not found in $PROJECT_DIR." >&2
   exit 1
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091
@@ -96,7 +98,7 @@ list_r2_backups() {
     echo "ERROR: rclone is required to list or fetch backups from $R2_REMOTE." >&2
     exit 1
   fi
-  rclone lsf --files-only "$R2_REMOTE" | grep -E '^finance_[0-9]{8}_[0-9]{6}\.sql\.gz$' | sort -r || true
+  rclone lsf --files-only "$R2_REMOTE" | grep -E '^finance_[0-9]{8}_[0-9]{6}\.sql\.gz(\.age)?$' | sort -r || true
 }
 
 if [[ "$ACTION" == "list" ]]; then
@@ -180,6 +182,24 @@ fi
 if [[ ! -s "$RESTORE_PATH" ]]; then
   echo "ERROR: Backup file is missing or empty: $RESTORE_PATH" >&2
   exit 1
+fi
+
+if [[ "$RESTORE_PATH" == *.age ]]; then
+  if ! command -v age >/dev/null 2>&1; then
+    echo "ERROR: 'age' is required to decrypt $RESTORE_PATH." >&2
+    exit 1
+  fi
+  if [[ -z "${BACKUP_AGE_IDENTITY_FILE:-}" || ! -f "${BACKUP_AGE_IDENTITY_FILE}" ]]; then
+    echo "ERROR: Set BACKUP_AGE_IDENTITY_FILE in .env to the age private key path to decrypt $RESTORE_PATH." >&2
+    exit 1
+  fi
+  if [[ -z "$TEMP_DIR" ]]; then
+    TEMP_DIR="$(mktemp -d)"
+  fi
+  decrypted_name="$(basename "${RESTORE_PATH%.age}")"
+  echo "→ Decrypting age archive..."
+  age -d -i "$BACKUP_AGE_IDENTITY_FILE" -o "$TEMP_DIR/$decrypted_name" "$RESTORE_PATH"
+  RESTORE_PATH="$TEMP_DIR/$decrypted_name"
 fi
 
 IS_GZIP=0

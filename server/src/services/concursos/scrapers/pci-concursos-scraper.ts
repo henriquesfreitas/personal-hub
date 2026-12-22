@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import type { ConcursoScraperOptions, RawConcursoListing, SourceScrapeResult } from '../types.js';
+import { readBoundedText } from '../../promotion-url-service.js';
 
 export interface PciTarget {
   sourceKey: string;
@@ -45,6 +46,7 @@ export const PCI_CONCURSOS_TARGETS: readonly PciTarget[] = [
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; FinanceManagerConcursosBot/1.0)';
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_LISTING_BODY_BYTES = 3 * 1024 * 1024;
 
 export function safeResolveUrl(href: string | undefined, baseUrl: string): string | null {
   if (!href) return null;
@@ -52,7 +54,10 @@ export function safeResolveUrl(href: string | undefined, baseUrl: string): strin
   if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('javascript:')) return null;
   try {
     const resolved = new URL(trimmed, baseUrl);
-    return resolved.protocol === 'https:' || resolved.protocol === 'http:' ? resolved.href : null;
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return null;
+    if (resolved.username || resolved.password) return null;
+    if (resolved.port !== '' && resolved.port !== '80' && resolved.port !== '443') return null;
+    return resolved.href;
   } catch {
     return null;
   }
@@ -343,7 +348,7 @@ export async function scrapePciTarget(
       };
     }
 
-    const html = await response.text();
+    const html = await readBoundedText(response, MAX_LISTING_BODY_BYTES);
     const items = parsePciConcursosHtml(html, target);
 
     if (items.length === 0) {

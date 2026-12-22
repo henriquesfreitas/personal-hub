@@ -2,6 +2,7 @@ import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
 import type { ConcursoScraperOptions, RawConcursoListing, SourceScrapeResult } from '../types.js';
 import { cleanWhitespace, parseBrazilianDate, safeResolveUrl } from './pci-concursos-scraper.js';
+import { readBoundedText } from '../../promotion-url-service.js';
 
 export interface ConcursosNoBrasilTarget {
   sourceKey: string;
@@ -27,6 +28,7 @@ export const CONCURSOS_NO_BRASIL_TARGETS: readonly ConcursosNoBrasilTarget[] = [
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; FinanceManagerConcursosBot/1.0)';
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_LISTING_BODY_BYTES = 3 * 1024 * 1024;
 
 function extractCityForSc(title: string, state: string): string | null {
   if (state !== 'SC') return null;
@@ -156,7 +158,7 @@ export async function scrapeConcursosNoBrasilTarget(
       };
     }
 
-    const html = await response.text();
+    const html = await readBoundedText(response, MAX_LISTING_BODY_BYTES);
     const items = parseConcursosNoBrasilHtml(html, target);
 
     if (items.length === 0) {

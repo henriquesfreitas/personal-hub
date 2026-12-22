@@ -18,24 +18,13 @@
 
 import React from 'react';
 import { useAuth } from '../contexts/auth-context';
+import { getSafeReturnTo } from '../lib/safe-return-to';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const LOGIN_PATH = '/login';
-
-function getSafeReturnTo(value: string | null, origin: string): string | null {
-  if (!value?.startsWith('/') || value.startsWith('//')) return null;
-
-  try {
-    const target = new URL(value, origin);
-    if (target.origin !== origin || target.pathname === LOGIN_PATH) return null;
-    return `${target.pathname}${target.search}${target.hash}`;
-  } catch {
-    return null;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Internal components

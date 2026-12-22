@@ -15,6 +15,7 @@ if [[ ! -f .env ]]; then
   echo "ERROR: .env file not found." >&2
   exit 1
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091
@@ -107,17 +108,30 @@ echo "→ Writing HTTPS Nginx config..."
 cat > "$NGINX_CONF" <<'NGINXEOF'
 resolver 127.0.0.11 valid=10s;
 
-# Redirect HTTP to HTTPS
+# Drop requests with unexpected Host headers / SNI
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+}
+
+# Redirect HTTP to HTTPS for the configured domain only
 server {
     listen 80;
-    server_name _;
+    server_name DOMAIN_PLACEHOLDER;
 
     location /.well-known/acme-challenge/ {
         root /var/www/certbot;
     }
 
     location / {
-        return 301 https://$host$request_uri;
+        return 301 https://DOMAIN_PLACEHOLDER$request_uri;
     }
 }
 
@@ -125,7 +139,7 @@ server {
 server {
     listen 443 ssl;
     http2 on;
-    server_name _;
+    server_name DOMAIN_PLACEHOLDER;
 
     ssl_certificate /etc/letsencrypt/live/DOMAIN_PLACEHOLDER/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/DOMAIN_PLACEHOLDER/privkey.pem;
@@ -134,7 +148,7 @@ server {
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
 
-    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Strict-Transport-Security "max-age=63072000" always;
@@ -169,6 +183,7 @@ server {
     # RSS feed endpoints (/news/feed and /news/feed/:source) — scoped so the
     # client SPA's /news page (location /) still reaches the client container.
     location ~ ^/news/feed(/|$) {
+        limit_req zone=news_feed burst=10 nodelay;
         set $backend server:3000;
         proxy_pass http://$backend;
         proxy_set_header Host $host;

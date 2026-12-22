@@ -16,6 +16,7 @@ if [[ ! -f .env ]]; then
   echo "ERROR: .env file not found." >&2
   exit 1
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091
@@ -50,13 +51,20 @@ chmod 600 "$SSL_DIR/privkey.pem"
 
 echo "→ Writing nginx HTTPS config..."
 cat > nginx/conf.d/default.conf <<'NGINXEOF'
-# Redirect HTTP to HTTPS
+# Drop requests with unexpected Host headers
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+# Redirect HTTP to HTTPS for the configured IP only
 server {
     listen 80;
-    server_name _;
+    server_name DOMAIN_PLACEHOLDER;
 
     location / {
-        return 301 https://$host$request_uri;
+        return 301 https://DOMAIN_PLACEHOLDER$request_uri;
     }
 }
 
@@ -64,7 +72,7 @@ server {
 server {
     listen 443 ssl;
     http2 on;
-    server_name _;
+    server_name DOMAIN_PLACEHOLDER;
 
     resolver 127.0.0.11 valid=10s;
 
@@ -78,9 +86,8 @@ server {
     ssl_session_timeout 1d;
 
     # Security headers
-    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
-    add_header X-XSS-Protection "1; mode=block" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     # API proxy — rate limited
@@ -115,6 +122,7 @@ server {
     # RSS feed endpoints (/news/feed and /news/feed/:source) — scoped so the
     # client SPA's /news page (location /) still reaches the client container.
     location ~ ^/news/feed(/|$) {
+        limit_req zone=news_feed burst=10 nodelay;
         set $backend_server server:3000;
         proxy_pass http://$backend_server;
         proxy_set_header Host $host;
@@ -134,6 +142,8 @@ server {
     }
 }
 NGINXEOF
+
+sed -i "s/DOMAIN_PLACEHOLDER/$IP/g" nginx/conf.d/default.conf
 
 "${COMPOSE[@]}" up -d --no-deps nginx
 "${COMPOSE[@]}" exec -T nginx nginx -t

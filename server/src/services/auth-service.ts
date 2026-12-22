@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
 import { createRateLimiter } from '../lib/rate-limiter.js';
@@ -10,6 +10,8 @@ import { getSessionExpiryDays } from '../lib/session.js';
 
 export interface AuthServiceDeps {
   db: PrismaClient;
+  /** Optional override for the constant-time dummy bcrypt hash (tests using low-cost hashes). */
+  dummyPasswordHash?: string;
 }
 
 export interface LoginResult {
@@ -38,6 +40,22 @@ const rateLimiter = createRateLimiter({
   lockoutMs: 15 * 60 * 1000,
 });
 
+/**
+ * Valid cost-12 bcrypt hash used when the requested username does not exist so
+ * login verification performs equivalent work and avoids username timing leaks.
+ */
+const DEFAULT_DUMMY_PASSWORD_HASH =
+  '$2b$12$FXou1Q3/403n77mdgNDVxuL1k.p4Vi8K5y5PmHsB5imVVkh/Ahvg2';
+
+/**
+ * Computes the SHA-256 hex digest stored in `admin_sessions.token`.
+ * Only the raw 256-bit random token is returned to the client cookie; the DB
+ * never stores the raw session token at rest.
+ */
+export function hashSessionToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
@@ -51,7 +69,7 @@ const rateLimiter = createRateLimiter({
  *   const { token } = await authService.authenticate('admin', 'password', '127.0.0.1');
  */
 export function createAuthService(deps: AuthServiceDeps): AuthService {
-  const { db } = deps;
+  const { db, dummyPasswordHash = DEFAULT_DUMMY_PASSWORD_HASH } = deps;
 
   function buildExpiresAt(): Date {
     return new Date(Date.now() + getSessionExpiryDays() * 24 * 60 * 60 * 1000);
@@ -76,9 +94,14 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       select: { id: true, username: true, passwordHash: true, permissions: true },
     });
 
-    const passwordValid = user !== null && (await bcrypt.compare(password, user.passwordHash));
+    // Always run bcrypt.compare (against a cost-12 dummy hash when user is absent)
+    // to prevent username enumeration via response timing differences.
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user?.passwordHash ?? dummyPasswordHash,
+    );
 
-    if (!user || !passwordValid) {
+    if (!user || !passwordMatches) {
       rateLimiter.recordAttempt(clientIp);
       // Generic message — never reveal which field was wrong (Req 1.2, 6.2)
       throw new Error('Invalid credentials');
@@ -87,10 +110,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     rateLimiter.reset(clientIp);
 
     const token = randomBytes(32).toString('hex'); // 256-bit opaque token (Req 2.1)
+    const tokenHash = hashSessionToken(token);
     const expiresAt = buildExpiresAt();
 
     await db.adminSession.create({
-      data: { token, adminId: user.id, expiresAt },
+      data: { token: tokenHash, adminId: user.id, expiresAt },
     });
 
     console.log(
@@ -111,8 +135,9 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
    * Returns null when the token is missing, expired, or not found.
    */
   async function validateSession(token: string): Promise<{ adminId: string; username: string; permissions: AppPermission[] } | null> {
+    const tokenHash = hashSessionToken(token);
     const session = await db.adminSession.findUnique({
-      where: { token },
+      where: { token: tokenHash },
       include: { admin: { select: { id: true, username: true, permissions: true } } },
     });
 
@@ -123,7 +148,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     // Sliding-window refresh — extend expiry on every successful validation (Req 2.2)
     const expiresAt = buildExpiresAt();
     await db.adminSession.update({
-      where: { token },
+      where: { token: tokenHash },
       data: { expiresAt },
     });
 
@@ -140,7 +165,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
    */
   async function invalidateSession(token: string): Promise<void> {
     try {
-      await db.adminSession.delete({ where: { token } });
+      await db.adminSession.delete({ where: { token: hashSessionToken(token) } });
     } catch {
       // Swallow "record not found" — idempotent logout (Req 5.2)
     }

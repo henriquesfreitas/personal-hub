@@ -11,6 +11,7 @@ import {
   windowLocationService,
   type LocationService,
 } from '@/components/RouteGuard';
+import { getSafeReturnTo } from '@/lib/safe-return-to';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 // ---------------------------------------------------------------------------
@@ -35,17 +36,12 @@ type LoginForm = z.infer<typeof loginSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * Returns the `?returnTo=` query param from the location service, or null if absent.
- * Guards against open-redirect: only allows same-origin relative paths.
+ * Returns the validated `?returnTo=` query param from the location service, or null if absent/unsafe.
+ * Guards against open-redirect payloads (including `/\evil.com`, `//evil.com`, and control chars).
  */
 function getReturnTo(locationService: LocationService): string | null {
   const params = new URLSearchParams(locationService.getSearch());
-  const value = params.get('returnTo');
-  // Guard against open-redirect: only allow same-origin relative paths
-  if (value && value.startsWith('/') && !value.startsWith('//')) {
-    return value;
-  }
-  return null;
+  return getSafeReturnTo(params.get('returnTo'), window.location.origin);
 }
 
 /**

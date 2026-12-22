@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Application } from 'express';
 import { createNewsApiRouter, createPublicNewsFeedRouter } from '../routes/news-routes.js';
 import {
+  clearNewsFeedCache,
   TECNOBLOG_FEED_TITLE,
   TUDOCELULAR_FEED_TITLE,
 } from '../services/news-feed-service.js';
@@ -36,7 +37,14 @@ function mockPaginatedFeed(page1 = FEED, page2 = FEED_PAGE_2): ReturnType<typeof
   });
 }
 
+beforeEach(() => {
+  clearNewsFeedCache();
+  vi.stubEnv('CORS_ORIGIN', 'https://finance.example.com');
+});
+
 afterEach(() => {
+  clearNewsFeedCache();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -58,19 +66,20 @@ describe('GET /news/feed', () => {
     expect(response.text).not.toContain('Removed');
   });
 
-  it('rebrands the channel head so it no longer identifies as the upstream feed', async () => {
+  it('rebrands the channel head using configured origin and ignores spoofed Host headers', async () => {
     vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
     const response = await request(app)
       .get('/news/feed')
-      .set('Host', 'finance.example.com');
+      .set('Host', 'evil.attacker.example');
 
     expect(response.text).toContain('<title>Finance Manager News</title>');
-    expect(response.text).toContain('<link>http://finance.example.com/</link>');
+    expect(response.text).toContain('<link>https://finance.example.com/</link>');
     expect(response.text).toContain(
-      'href="http://finance.example.com/news/feed" rel="self"',
+      'href="https://finance.example.com/news/feed" rel="self"',
     );
+    expect(response.text).not.toContain('evil.attacker.example');
     expect(response.text).not.toContain('infomoney');
     expect(response.text).not.toContain('<generator>');
     expect(response.text).not.toContain('<image>');
@@ -81,15 +90,13 @@ describe('GET /news/feed', () => {
     vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
-    const response = await request(app)
-      .get('/news/feed/tecnoblog')
-      .set('Host', 'finance.example.com');
+    const response = await request(app).get('/news/feed/tecnoblog');
 
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toContain('application/rss+xml');
     expect(response.text).toContain(`<title>${TECNOBLOG_FEED_TITLE}</title>`);
     expect(response.text).toContain(
-      'href="http://finance.example.com/news/feed/tecnoblog" rel="self"',
+      'href="https://finance.example.com/news/feed/tecnoblog" rel="self"',
     );
     expect(response.text).not.toContain('rel="hub"');
     expect(response.text).not.toContain('Galaxy Z Fold 8 em oferta');
@@ -101,15 +108,13 @@ describe('GET /news/feed', () => {
     vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
-    const response = await request(app)
-      .get('/news/feed/tudocelular')
-      .set('Host', 'finance.example.com');
+    const response = await request(app).get('/news/feed/tudocelular');
 
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toContain('application/rss+xml');
     expect(response.text).toContain(`<title>${TUDOCELULAR_FEED_TITLE}</title>`);
     expect(response.text).toContain(
-      'href="http://finance.example.com/news/feed/tudocelular" rel="self"',
+      'href="https://finance.example.com/news/feed/tudocelular" rel="self"',
     );
     expect(response.text).not.toContain('<generator>');
     expect(response.text).not.toContain('Moto G86');
@@ -176,7 +181,7 @@ describe('GET /api/news', () => {
       ],
     });
     expect(response.body.xml).toContain(
-      'href="http://finance.example.com/news/feed/tecnoblog" rel="self"',
+      'href="https://finance.example.com/news/feed/tecnoblog" rel="self"',
     );
   });
 

@@ -17,6 +17,7 @@ import { createPrismaClient } from '../lib/create-prisma-client.js';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import { createApp } from '../app.js';
+import { hashSessionToken } from '../services/auth-service.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -172,7 +173,11 @@ describe('Login flow', () => {
 
     expect(res.status).toBe(200);
 
+    const cookieToken = extractCookieValue(res.headers['set-cookie'] as string[], COOKIE_NAME);
+    expect(cookieToken).not.toBeNull();
     const sessions = await prisma.adminSession.findMany({ where: { adminId } });
+    expect(sessions[0]?.token).toBe(hashSessionToken(cookieToken!));
+    expect(sessions[0]?.token).not.toBe(cookieToken);
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.expiresAt.getTime()).toBeGreaterThan(Date.now());
   });

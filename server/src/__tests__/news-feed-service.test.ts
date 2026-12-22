@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyNewsFeed,
+  clearNewsFeedCache,
   FEED_DESCRIPTION,
   FEED_TITLE,
   filterFeedXml,
   getClassifiedNewsFeed,
   getFilteredNewsFeed,
   mergeFeedPages,
+  NEWS_FEED_CACHE_TTL_MS,
   NEWS_FEED_PAGES,
   NEWS_FEED_URL,
   normalizeCategory,
@@ -46,6 +48,7 @@ function rss(...items: string[]): string {
 }
 
 afterEach(() => {
+  clearNewsFeedCache();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -56,8 +59,10 @@ describe('normalizeCategory', () => {
     expect(normalizeCategory('  ESPORTES  ')).toBe('esportes');
   });
 
-  it('decodes XML entities before comparing', () => {
+  it('decodes XML entities before comparing and safely ignores out-of-range numeric code points', () => {
     expect(normalizeCategory('Consumo &amp; Cia')).toBe('consumo & cia');
+    expect(normalizeCategory('Bad &#x9999999; entity')).toBe('bad &#x9999999; entity');
+    expect(normalizeCategory('Bad &#99999999; entity')).toBe('bad &#99999999; entity');
   });
 });
 
@@ -266,7 +271,11 @@ describe('classifyNewsFeed', () => {
 });
 
 describe('getClassifiedNewsFeed', () => {
-  it('fetches paginated pages, merges and deduplicates stories, and does not cache', async () => {
+  it('uses HTTPS for Tecnoblog upstream feed URL', () => {
+    expect(TECNOBLOG_FEED_URL.startsWith('https://')).toBe(true);
+  });
+
+  it('fetches paginated pages, merges and deduplicates stories, caches within TTL, and re-fetches after expiry', async () => {
     const page1 = rss(
       item('Removed', ['Loterias'], { guid: 'post-3' }),
       item('Kept page 1', ['Mercados'], { guid: 'post-2' }),
@@ -281,7 +290,10 @@ describe('getClassifiedNewsFeed', () => {
       return Promise.resolve(new Response(body, { status: 200 }));
     });
 
-    const first = await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2 }, IDENTITY);
+    let currentTime = 1_000_000;
+    const now = () => currentTime;
+
+    const first = await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2, now }, IDENTITY);
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, NEWS_FEED_URL, expect.any(Object));
     expect(fetchMock).toHaveBeenNthCalledWith(2, `${NEWS_FEED_URL}?paged=2`, expect.any(Object));
@@ -291,8 +303,49 @@ describe('getClassifiedNewsFeed', () => {
     expect(first.xml).toContain('Kept page 2');
     expect(first.xml).not.toContain('Removed');
 
-    await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2 }, IDENTITY);
+    // Second call within TTL hits the cache instead of re-fetching upstream
+    currentTime += NEWS_FEED_CACHE_TTL_MS - 1_000;
+    await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2, now }, IDENTITY);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Call after TTL expires re-fetches upstream
+    currentTime += 2_000;
+    await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2, now }, IDENTITY);
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('coalesces concurrent in-flight requests for the same source into a single upstream fetch', async () => {
+    let resolveFetch!: (value: Response) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    const req1 = getFilteredNewsFeed({ source: 'tecnoblog', fetchImpl: fetchMock }, IDENTITY);
+    const req2 = getFilteredNewsFeed({ source: 'tecnoblog', fetchImpl: fetchMock }, IDENTITY);
+    const req3 = getFilteredNewsFeed({ source: 'tecnoblog', fetchImpl: fetchMock }, IDENTITY);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveFetch(new Response(rss(item('Story', ['Tech'])), { status: 200 }));
+
+    const [r1, r2, r3] = await Promise.all([req1, req2, req3]);
+    expect(r1).toContain('Story');
+    expect(r2).toBe(r1);
+    expect(r3).toBe(r1);
+  });
+
+  it('bounds upstream feed page reads to maxPageBytes', async () => {
+    const oversized = rss(item('Visible', ['Mercados'])) + '<!-- ' + 'A'.repeat(2000) + ' -->';
+    const fetchMock = vi.fn().mockResolvedValue(new Response(oversized, { status: 200 }));
+
+    await expect(
+      getFilteredNewsFeed(
+        { source: 'tecnoblog', fetchImpl: fetchMock, maxPageBytes: 20, cacheTtlMs: 0 },
+        IDENTITY,
+      ),
+    ).rejects.toThrow('unexpected payload');
   });
 
   it('fetches NEWS_FEED_PAGES pages by default', async () => {

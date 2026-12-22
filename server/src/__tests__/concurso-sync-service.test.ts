@@ -272,6 +272,7 @@ describe('runConcursoSearch', () => {
       notifyTelegram: false,
       now: new Date('2026-12-14T12:00:00Z'),
       fetchImpl: detailFetch,
+      dnsLookup: vi.fn().mockResolvedValue([{ address: '104.21.10.20', family: 4 }]),
       scrapeSourcesImpl,
       verifyCandidatesImpl,
     });
@@ -473,6 +474,7 @@ describe('runConcursoSearch', () => {
       notifyTelegram: true,
       now: new Date('2026-12-14T12:00:00Z'),
       fetchImpl: vi.fn().mockResolvedValue(new Response('<article>Edital TI</article>', { status: 200 })),
+      dnsLookup: vi.fn().mockResolvedValue([{ address: '104.21.10.20', family: 4 }]),
       scrapeSourcesImpl,
       verifyCandidatesImpl: vi.fn().mockResolvedValue({
         provider: 'gemini',

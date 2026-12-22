@@ -2,7 +2,12 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import * as cheerio from 'cheerio';
 import type { StreamingMediaType } from '../../generated/prisma/client.js';
-import { isPrivateIpAddress, type DnsLookupFn } from '../promotion-url-service.js';
+import {
+  fetchWithSsrfProtection,
+  isPrivateIpAddress,
+  readBoundedText,
+  type DnsLookupFn,
+} from '../promotion-url-service.js';
 import { sanitizePosterUrl } from './justwatch-client.js';
 import { classifyStreamingMediaType } from './novela-classifier.js';
 import type { NormalizedWatchlistTitle, WatchlistFetchResult } from './types.js';
@@ -14,6 +19,7 @@ const ALLOWED_IMDB_HOSTS = new Set(['imdb.com', 'www.imdb.com']);
 const MAX_URL_LENGTH = 500;
 const MAX_REDIRECT_HOPS = 5;
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const SOURCE_KEY = 'imdb_watchlist';
 const SOURCE_NAME = 'IMDb Public Watchlist';
 const BLOCKED_GUIDANCE =
@@ -48,6 +54,9 @@ export function validateImdbWatchlistUrl(rawUrl: string): URL {
   }
   if (parsed.username || parsed.password) {
     throw new Error('IMDb watchlist URL must not contain credentials');
+  }
+  if (parsed.port !== '' && parsed.port !== '443') {
+    throw new Error('IMDb watchlist URL must use standard HTTPS port 443');
   }
 
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
@@ -435,27 +444,33 @@ export async function fetchImdbWatchlist(
   rawUrl: string,
   options: FetchImdbWatchlistOptions = {},
 ): Promise<WatchlistFetchResult> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const dnsLookupImpl = options.dnsLookupImpl ?? dnsLookup;
   const startedAtMs = Date.now();
   let httpStatus: number | null = null;
 
   try {
-    let currentUrl = await assertSafeImdbWatchlistUrl(rawUrl, dnsLookupImpl);
+    let currentUrl = validateImdbWatchlistUrl(rawUrl);
     let response: Response | null = null;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-      response = await fetchImpl(currentUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-          'User-Agent':
-            'Mozilla/5.0 (compatible; FinanceManagerWatchlistSync/1.0; +https://github.com)',
+      const { response: hopResponse } = await fetchWithSsrfProtection(
+        currentUrl.toString(),
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+            'User-Agent':
+              'Mozilla/5.0 (compatible; FinanceManagerWatchlistSync/1.0; +https://github.com)',
+          },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
+        {
+          allowedDomains: ALLOWED_IMDB_HOSTS,
+          ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+          ...(options.dnsLookupImpl ? { dnsLookup: options.dnsLookupImpl } : {}),
+        },
+      );
+      response = hopResponse;
       httpStatus = response.status;
 
       if (response.status >= 300 && response.status < 400) {
@@ -467,7 +482,7 @@ export async function fetchImdbWatchlist(
           throw new Error('IMDb watchlist URL exceeded maximum redirect hops');
         }
         const resolved = new URL(location, currentUrl);
-        currentUrl = await assertSafeImdbWatchlistUrl(resolved.toString(), dnsLookupImpl);
+        currentUrl = validateImdbWatchlistUrl(resolved.toString());
         continue;
       }
       break;
@@ -477,7 +492,7 @@ export async function fetchImdbWatchlist(
       throw new Error('No response received from IMDb');
     }
 
-    const html = await response.text();
+    const html = await readBoundedText(response, MAX_BODY_BYTES);
 
     if (isWafOrBotChallenge(response, html)) {
       return {

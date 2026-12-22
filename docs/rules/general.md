@@ -5,6 +5,7 @@ Cross-app domain rules and operational invariants that apply across multiple mod
 ## Authentication & sessions
 
 - Admin sessions last at least **90 days**.
+- Session tokens are stored at rest as `SHA-256(token)` in `admin_sessions.token`; only the raw 256-bit random token is kept in the browser cookie.
 - Every authenticated request slides both the database session expiry and the browser cookie back to the configured lifetime (minimum 90 days), so users only need to log in again after 90 days of inactivity.
 
 ## Access permissions
@@ -28,9 +29,9 @@ Applies to modules using Gemini for candidate/event/coupon verification (Concurs
 
 ## Shared outbound fetch, SSRF & anti-bot policy
 
-Applies to modules that fetch external user-configured or third-party web pages (Promotions, Streaming IMDb Watchlist):
+Applies to modules that fetch external user-configured or third-party web pages (Promotions, Concursos detail pages, Streaming IMDb Watchlist):
 
-- **SSRF protection**: only public HTTP/HTTPS hosts without embedded credentials are accepted, and every initial request and redirect hop must resolve exclusively to public IP addresses (module rules may further restrict scheme or hostnames).
+- **SSRF protection**: only public HTTP/HTTPS hosts on ports 80/443 without embedded credentials are accepted, every initial request and manual redirect hop resolves exclusively to global unicast public IP addresses (IP-pinned at socket-connect time via `undici` + `ipaddr.js`), and response bodies are size-bounded (module rules may further restrict scheme or hostnames).
 - **No anti-bot bypassing**: CAPTCHA, AWS WAF, and anti-bot challenge responses are never bypassed. They are recorded transparently as `BLOCKED`.
 
 ## Shared scheduled notifications & delivery guarantees

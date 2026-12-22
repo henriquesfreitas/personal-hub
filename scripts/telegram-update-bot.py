@@ -667,8 +667,29 @@ class TelegramUpdateBot:
     @staticmethod
     def _redact(line: str, token: str) -> str:
         redacted = line.replace(token, "[redacted]") if token else line
+        # Redact credentials inside connection URIs (e.g. postgresql://user:pass@host/db)
+        redacted = re.sub(
+            r"(?i)\b((?:postgres(?:ql)?|https?|redis|amqps?)://[^:\s/@]+:)([^@\s/]+)(@)",
+            r"\1[redacted]\3",
+            redacted,
+        )
+        # Redact Bearer and Basic authorization tokens
+        redacted = re.sub(
+            r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+",
+            r"\1 [redacted]",
+            redacted,
+        )
+        # Redact Telegram bot API tokens embedded in URLs (bot<id>:<secret>)
+        redacted = re.sub(
+            r"\bbot\d+:[A-Za-z0-9_-]{10,}",
+            "bot[redacted]",
+            redacted,
+        )
+        # Redact Resend (re_*) and Google/Gemini (AIza*) API keys
+        redacted = re.sub(r"\bre_[A-Za-z0-9_]{8,}\b", "[redacted]", redacted)
+        redacted = re.sub(r"\bAIza[0-9A-Za-z_-]{20,}\b", "[redacted]", redacted)
         return re.sub(
-            r"(?i)\b(password|secret|token|api[_-]?key)\b(\s*[=:]\s*)\S+",
+            r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[=:]\s*)[^\s&\"']+",
             r"\1\2[redacted]",
             redacted,
         )

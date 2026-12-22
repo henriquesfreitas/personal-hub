@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { prisma as defaultPrisma } from '../lib/prisma-client.js';
 import {
@@ -403,7 +403,10 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
   });
 
   /** POST /api/streaming/watchlist/import-csv — parses and imports an IMDb Watchlist CSV export. */
-  router.post('/streaming/watchlist/import-csv', async (req: Request, res: Response) => {
+  router.post(
+    '/streaming/watchlist/import-csv',
+    express.json({ limit: '6mb' }),
+    async (req: Request, res: Response) => {
     const parsedBody = importWatchlistCsvSchema.safeParse(req.body);
     if (!parsedBody.success) {
       res.status(400).json({ error: 'Validation failed', details: parsedBody.error.issues });
@@ -422,7 +425,8 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
       }
       throw error;
     }
-  });
+    },
+  );
 
   return router;
 }

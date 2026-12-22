@@ -98,6 +98,7 @@ if [[ ! -f .env ]]; then
   echo "Edit .env with your production credentials and re-run: bash scripts/bootstrap-vps.sh"
   exit 0
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091

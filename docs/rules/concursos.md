@@ -13,7 +13,7 @@ Module rules for discovering, verifying, and tracking Brazilian IT public exams 
 
 ## Scraping, AI verification & run logs
 
-- Scrapes configured Brazilian concurso portals (PCI Concursos SC/Nacional/TI and Concursos no Brasil SC/Nacional, covering open and *previsto* listings), pre-filters and deduplicates candidates across portals, fetches candidate detail pages, and verifies eligibility with Gemini (follows the shared Gemini quota/fallback policy in [`general.md`](general.md), with 65 s fallback wait on `PerMinute` 429s).
+- Scrapes configured Brazilian concurso portals (PCI Concursos SC/Nacional/TI and Concursos no Brasil SC/Nacional, covering open and *previsto* listings), pre-filters and deduplicates candidates across portals, fetches candidate detail pages (strictly allowlisted to `pciconcursos.com.br` and `concursosnobrasil.com` with IP-pinned SSRF checks, manual redirect validation, and 2 MB bounded reads per [`general.md`](general.md)), and verifies eligibility with Gemini (follows the shared Gemini quota/fallback policy in [`general.md`](general.md), with 65 s fallback wait on `PerMinute` 429s).
 - Every search run persists a `ConcursoSearchRun` and per-site `ConcursoSearchSourceLog` entries recording all checked sites, HTTP status, scraped/matched counts, detail page fetch counts, AI verification status/model, and any errors or limitations.
 
 ## Lifecycle, history & UI defaults

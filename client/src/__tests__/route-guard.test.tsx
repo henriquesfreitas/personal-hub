@@ -180,6 +180,20 @@ describe('RouteGuard — authenticated user', () => {
     expect(screen.queryByText('Login form')).not.toBeInTheDocument();
   });
 
+  it('redirects to / when authenticated and on login page with open-redirect returnTo payloads', () => {
+    mockUseAuth.mockImplementation(() => authState({ isAuthenticated: true }));
+    for (const search of ['?returnTo=%2F%5Cevil.com', '?returnTo=%2F%2Fevil.com', '?returnTo=%2F%09evil.com']) {
+      const loc = makeLocationService('/login', search);
+
+      render(React.createElement(RouteGuard, { locationService: loc },
+        React.createElement('div', null, 'Login form')
+      ));
+
+      expect(loc.replace).toHaveBeenCalledWith('/');
+      cleanup();
+    }
+  });
+
   it('redirects to / when authenticated and on login page with no returnTo (Req 4.2)', () => {
     mockUseAuth.mockImplementation(() => authState({ isAuthenticated: true }));
     const loc = makeLocationService('/login');

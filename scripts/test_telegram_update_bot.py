@@ -689,6 +689,26 @@ class TelegramUpdateBotTests(unittest.TestCase):
         restart_idx = next(i for i, m in enumerate(messages) if "Restarting the bot service now" in m)
         self.assertLess(test_pass_idx, restart_idx)
 
+    def test_redact_masks_urls_bearer_tokens_and_api_keys(self) -> None:
+        raw = (
+            "DATABASE_URL=postgresql://finance:SuperSecret123@postgres:5432/finance_manager "
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig "
+            "https://api.telegram.org/bot123456789:AAHxyz_SecretToken12345/sendMessage "
+            "RESEND=re_abc1234567890 GEMINI=AIzaSyA1234567890abcdefghijk "
+            "password=my-pass token=test-token-secret"
+        )
+        redacted = TelegramUpdateBot._redact(raw, "test-token-secret")
+        self.assertNotIn("SuperSecret123", redacted)
+        self.assertIn("postgresql://finance:[redacted]@postgres:5432/finance_manager", redacted)
+        self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", redacted)
+        self.assertIn("Bearer [redacted]", redacted)
+        self.assertNotIn("AAHxyz_SecretToken12345", redacted)
+        self.assertIn("bot[redacted]", redacted)
+        self.assertNotIn("re_abc1234567890", redacted)
+        self.assertNotIn("AIzaSyA1234567890abcdefghijk", redacted)
+        self.assertNotIn("my-pass", redacted)
+        self.assertNotIn("test-token-secret", redacted)
+
     def test_manual_update_auto_retries_previously_failed_commit(self) -> None:
         os.environ["TEST_AUTO_SCENARIO"] = "client"
         os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B

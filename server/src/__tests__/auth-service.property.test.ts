@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 import * as fc from 'fast-check';
 import bcrypt from 'bcryptjs';
 import type { PrismaClient } from '../generated/prisma/client.js';
-import { createAuthService } from '../services/auth-service.js';
+import { createAuthService, hashSessionToken } from '../services/auth-service.js';
 
 // ─── Shared hash ─────────────────────────────────────────────────────────────
 
@@ -84,8 +84,9 @@ describe('Property 1: Token issuance produces secure tokens', () => {
             data: { token: string; adminId: string; expiresAt: Date };
           };
 
-          // Token in DB must match returned token
-          expect(callArg.data.token).toBe(result.token);
+          // Token stored in DB must be the SHA-256 hash of the returned raw token
+          expect(callArg.data.token).toBe(hashSessionToken(result.token));
+          expect(callArg.data.token).not.toBe(result.token);
 
           // expiresAt must be approximately 90 days in the future (±2s tolerance)
           const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
@@ -115,7 +116,7 @@ describe('Property 2: Invalid credentials produce identical error responses', ()
           const dbNoUser = makeFakePrisma({
             adminUserFindUnique: vi.fn().mockResolvedValue(null),
           });
-          const svcA = createAuthService({ db: dbNoUser });
+          const svcA = createAuthService({ db: dbNoUser, dummyPasswordHash: wrongHash });
           svcA.clearFailedAttempts(ip1);
 
           // Scenario B: username exists but password is wrong
@@ -126,7 +127,7 @@ describe('Property 2: Invalid credentials produce identical error responses', ()
               passwordHash: wrongHash,
             }),
           });
-          const svcB = createAuthService({ db: dbWrongPw });
+          const svcB = createAuthService({ db: dbWrongPw, dummyPasswordHash: wrongHash });
           svcB.clearFailedAttempts(ip2);
 
           const errA = await svcA
@@ -185,8 +186,8 @@ describe('Property 5: Session validation refreshes expiration (sliding window)',
             data: { expiresAt: Date };
           };
 
-          // The update must target the correct token
-          expect(updateArg.where.token).toBe(token);
+          // The update must target the SHA-256 token hash
+          expect(updateArg.where.token).toBe(hashSessionToken(token));
 
           // New expiresAt must be approximately 90 days in the future (±2s)
           const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
@@ -215,9 +216,11 @@ describe('Property 11: Logout invalidates session completely', () => {
           const svc = createAuthService({ db });
           await svc.invalidateSession(token);
 
-          // Delete must have been called exactly once with the correct token
+          // Delete must have been called exactly once with the SHA-256 token hash
           expect(sessionDelete).toHaveBeenCalledOnce();
-          expect(sessionDelete).toHaveBeenCalledWith({ where: { token } });
+          expect(sessionDelete).toHaveBeenCalledWith({
+            where: { token: hashSessionToken(token) },
+          });
         }),
         { numRuns: 50 },
       );

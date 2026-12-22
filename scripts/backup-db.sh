@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+umask 077
 # Note: -e (exit on error) is intentionally omitted so failures are captured
 # and reported via email rather than silently killing the script.
 
@@ -21,6 +22,8 @@ set -uo pipefail
 #   BACKUP_FROM_EMAIL     — verified sender in Resend (e.g. backup@yourdomain.com)
 #   RESEND_API_KEY        — API key from resend.com (send-only scope)
 #   TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID — optional backup alerts via Telegram
+#   BACKUP_AGE_RECIPIENT / BACKUP_AGE_RECIPIENT_FILE — optional age public key for encrypting dumps
+#   (alternatively configure R2_REMOTE to point at an rclone crypt remote, e.g. r2-crypt:)
 # ══════════════════════════════════════════════════════════════════════════════
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +49,7 @@ if [[ ! -f .env ]]; then
   echo "✗ .env file not found in $PROJECT_DIR" >&2
   exit 1
 fi
+chmod 600 .env
 set -a
 source .env
 set +a
@@ -54,6 +58,26 @@ R2_REMOTE="${R2_REMOTE:-r2:general}"
 COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+TEMP_FILES=()
+cleanup_temp_files() {
+  if ((${#TEMP_FILES[@]} > 0)); then
+    rm -f "${TEMP_FILES[@]}"
+  fi
+}
+trap cleanup_temp_files EXIT
+
+make_temp_file() {
+  local tmp
+  tmp=$(mktemp)
+  TEMP_FILES+=("$tmp")
+  printf '%s' "$tmp"
+}
+
+html_escape() {
+  python3 -c 'import html, sys; sys.stdout.write(html.escape(sys.stdin.read(), quote=True))' <<< "$1"
+}
 
 # ── Dependency checks ─────────────────────────────────────────────────────────
 if ! command -v rclone &> /dev/null; then
@@ -83,34 +107,37 @@ send_email() {
   local subject="$1"
   local html_body="$2"
 
-  local json_html
-  json_html=$(echo "$html_body" | python3 -c "import sys, json; print(json.dumps(sys.stdin.read()))")
+  local payload curl_cfg response_file http_status
+  payload=$(python3 -c '
+import json, os, sys
+print(json.dumps({
+    "from": f"Finance Manager <{os.environ[\"BACKUP_FROM_EMAIL\"]}>",
+    "to": [os.environ["BACKUP_NOTIFY_EMAIL"]],
+    "subject": sys.argv[1],
+    "html": sys.stdin.read(),
+}))
+' "$subject" <<< "$html_body")
 
-  local json_subject
-  json_subject=$(echo "$subject" | python3 -c "import sys, json; print(json.dumps(sys.stdin.read().strip()))")
+  curl_cfg=$(make_temp_file)
+  response_file=$(make_temp_file)
+  # Pass credentials via a 0600 temp config file (umask 077) so secrets never appear in ps aux.
+  printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' \
+    "${RESEND_API_KEY}" > "$curl_cfg"
 
-  local http_status
-  http_status=$(curl -s -o /tmp/resend_response.json -w "%{http_code}" \
+  http_status=$(printf '%s' "$payload" | curl -s -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
     -X POST https://api.resend.com/emails \
-    -H "Authorization: Bearer ${RESEND_API_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-      \"from\": \"Finance Manager <${BACKUP_FROM_EMAIL}>\",
-      \"to\": [\"${BACKUP_NOTIFY_EMAIL}\"],
-      \"subject\": ${json_subject},
-      \"html\": ${json_html}
-    }")
+    --data-binary @-)
 
   if [[ "$http_status" == "200" || "$http_status" == "201" ]]; then
     echo "✓ Email sent to ${BACKUP_NOTIFY_EMAIL}"
+    rm -f "$curl_cfg" "$response_file"
+    return 0
   else
     echo "⚠ Email notification failed (HTTP ${http_status})." >&2
-    echo "  Response: $(cat /tmp/resend_response.json)" >&2
-    rm -f /tmp/resend_response.json
+    echo "  Response: $(cat "$response_file")" >&2
+    rm -f "$curl_cfg" "$response_file"
     return 1
   fi
-  rm -f /tmp/resend_response.json
-  return 0
 }
 
 # ── send_telegram <message> ─────────────────────────────────────────────────
@@ -126,21 +153,23 @@ send_telegram() {
     return 1
   fi
 
-  local payload response_file http_status
-  payload=$(python3 -c 'import json, sys; print(json.dumps({"chat_id": sys.argv[1], "text": sys.argv[2]}))' \
-    "$TELEGRAM_CHAT_ID" "$message")
-  response_file=$(mktemp)
-  http_status=$(curl -s -o "$response_file" -w "%{http_code}" \
-    -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-    -H "Content-Type: application/json" \
-    -d "$payload")
+  local payload curl_cfg response_file http_status
+  payload=$(python3 -c 'import json, os, sys; print(json.dumps({"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": sys.stdin.read()}))' <<< "$message")
+  curl_cfg=$(make_temp_file)
+  response_file=$(make_temp_file)
+  printf 'url = "https://api.telegram.org/bot%s/sendMessage"\nheader = "Content-Type: application/json"\n' \
+    "${TELEGRAM_BOT_TOKEN}" > "$curl_cfg"
+
+  http_status=$(printf '%s' "$payload" | curl -s -K "$curl_cfg" -o "$response_file" -w "%{http_code}" \
+    -X POST \
+    --data-binary @-)
 
   if [[ "$http_status" == "200" ]]; then
     echo "✓ Telegram message sent."
   else
     echo "⚠ Telegram notification failed (HTTP ${http_status:-unknown})." >&2
   fi
-  rm -f "$response_file"
+  rm -f "$curl_cfg" "$response_file"
 }
 
 send_telegram_report() {
@@ -202,7 +231,10 @@ Run time: ${RUN_TIME}
 Error: ${reason}
 Check the backup log on the server for details." || true
 
-  local html
+  local escaped_reason escaped_run_time escaped_project_dir html
+  escaped_reason=$(html_escape "$reason")
+  escaped_run_time=$(html_escape "$RUN_TIME")
+  escaped_project_dir=$(html_escape "$PROJECT_DIR")
   html=$(cat <<HTMLEOF
 <!DOCTYPE html>
 <html>
@@ -213,14 +245,14 @@ Check the backup log on the server for details." || true
   <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
     <tr>
       <td style="padding:4px 0;color:#666;">Run time</td>
-      <td style="padding:4px 0;font-weight:bold;">${RUN_TIME}</td>
+      <td style="padding:4px 0;font-weight:bold;">${escaped_run_time}</td>
     </tr>
     <tr>
       <td style="padding:4px 0;color:#666;">Error</td>
-      <td style="padding:4px 0;font-weight:bold;color:#b91c1c;">${reason}</td>
+      <td style="padding:4px 0;font-weight:bold;color:#b91c1c;">${escaped_reason}</td>
     </tr>
   </table>
-  <p style="color:#555;">The backup did not complete. Please check <code>${PROJECT_DIR}/backup.log</code> on the server for details.</p>
+  <p style="color:#555;">The backup did not complete. Please check <code>${escaped_project_dir}/backup.log</code> on the server for details.</p>
   <p style="margin-top:24px;font-size:12px;color:#aaa;">Sent automatically by Finance Manager backup script.</p>
 </body>
 </html>
@@ -352,14 +384,40 @@ else
   done
 fi
 
-# ── Run pg_dump ───────────────────────────────────────────────────────────────
+# ── Run pg_dump (excluding ephemeral admin_sessions rows) ─────────────────────
 BACKUP_FILE="$BACKUP_DIR/finance_${TIMESTAMP}.sql.gz"
 echo "→ Dumping database to $BACKUP_FILE..."
 
 if ! "${COMPOSE[@]}" exec -T postgres \
-    pg_dump -U "${POSTGRES_USER}" "${POSTGRES_DB}" | gzip > "$BACKUP_FILE"; then
+    pg_dump --exclude-table-data=admin_sessions -U "${POSTGRES_USER}" "${POSTGRES_DB}" | gzip > "$BACKUP_FILE"; then
+  rm -f "$BACKUP_FILE"
   send_failure_email "pg_dump failed. Check that the postgres container is running."
   exit 1
+fi
+
+# ── Optional age encryption before offsite upload ─────────────────────────────
+if [[ -n "${BACKUP_AGE_RECIPIENT:-}" || -n "${BACKUP_AGE_RECIPIENT_FILE:-}" ]]; then
+  if ! command -v age &> /dev/null; then
+    rm -f "$BACKUP_FILE"
+    send_failure_email "age encryption is configured (BACKUP_AGE_RECIPIENT/BACKUP_AGE_RECIPIENT_FILE) but the 'age' binary is not installed."
+    exit 1
+  fi
+  ENCRYPTED_FILE="${BACKUP_FILE}.age"
+  age_args=()
+  if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+    age_args+=(-r "$BACKUP_AGE_RECIPIENT")
+  fi
+  if [[ -n "${BACKUP_AGE_RECIPIENT_FILE:-}" ]]; then
+    age_args+=(-R "$BACKUP_AGE_RECIPIENT_FILE")
+  fi
+  echo "→ Encrypting backup with age..."
+  if ! age "${age_args[@]}" -o "$ENCRYPTED_FILE" "$BACKUP_FILE"; then
+    rm -f "$BACKUP_FILE" "$ENCRYPTED_FILE"
+    send_failure_email "age encryption failed for $(basename "$BACKUP_FILE")."
+    exit 1
+  fi
+  rm -f "$BACKUP_FILE"
+  BACKUP_FILE="$ENCRYPTED_FILE"
 fi
 
 BACKUP_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
@@ -433,6 +491,6 @@ ${CHANGED_TABLES_REPORT}" || true
 
 # ── Clean up local backups older than retention window ───────────────────────
 echo "→ Cleaning local backups older than ${RETENTION_DAYS} days..."
-find "$BACKUP_DIR" -name "*.sql.gz" -mtime +"${RETENTION_DAYS}" -delete
+find "$BACKUP_DIR" \( -name "*.sql.gz" -o -name "*.sql.gz.age" \) -mtime +"${RETENTION_DAYS}" -delete
 
 echo "✓ All done: $(date)"

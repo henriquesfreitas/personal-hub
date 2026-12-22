@@ -1,11 +1,36 @@
 import * as cheerio from 'cheerio';
 import type { ConcursoCandidate, RawConcursoListing } from './types.js';
 import { cleanWhitespace, safeResolveUrl } from './scrapers/pci-concursos-scraper.js';
+import {
+  fetchWithSsrfProtection,
+  matchesDomain,
+  readBoundedText,
+  type DnsLookupFn,
+} from '../promotion-url-service.js';
 
 const USER_AGENT = 'Mozilla/5.0 (compatible; FinanceManagerConcursosBot/1.0)';
 const DEFAULT_DETAIL_TIMEOUT_MS = 12_000;
 const MAX_DETAIL_TEXT_LENGTH = 4_500;
+const MAX_DETAIL_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_DETAIL_REDIRECTS = 5;
 const DEFAULT_DETAIL_CONCURRENCY = 2;
+
+export const ALLOWED_CONCURSO_DETAIL_DOMAINS: ReadonlySet<string> = new Set([
+  'pciconcursos.com.br',
+  'concursosnobrasil.com',
+]);
+
+export function isAllowedConcursoDetailUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port !== '' && parsed.port !== '80' && parsed.port !== '443') return false;
+    return matchesDomain(parsed.hostname, ALLOWED_CONCURSO_DETAIL_DOMAINS);
+  } catch {
+    return false;
+  }
+}
 
 export function normalizeForSearch(value: string): string {
   return value
@@ -328,8 +353,10 @@ export function extractDetailPageContent(
 
 export interface FetchDetailsOptions {
   fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
   timeoutMs?: number;
   concurrency?: number;
+  maxBodyBytes?: number;
 }
 
 export interface DetailFetchStats {
@@ -341,14 +368,16 @@ export interface DetailFetchStats {
 /**
  * Fetches detail pages for the provided candidates with bounded concurrency so
  * Gemini receives full cargo/escolaridade/teletrabalho context without hammering portals.
+ * Enforces an explicit domain allowlist, IP-pinned SSRF checks on every hop, and
+ * bounded response body reads to prevent second-order SSRF and memory exhaustion.
  */
 export async function enrichCandidatesWithDetailPages(
   candidates: ConcursoCandidate[],
   options: FetchDetailsOptions = {},
 ): Promise<DetailFetchStats> {
-  const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_DETAIL_TIMEOUT_MS;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_DETAIL_CONCURRENCY);
+  const maxBodyBytes = options.maxBodyBytes ?? MAX_DETAIL_BODY_BYTES;
 
   const fetchedBySource = new Map<string, number>();
   const failedBySource = new Map<string, number>();
@@ -363,39 +392,74 @@ export async function enrichCandidatesWithDetailPages(
       const candidate = candidates[index];
       if (!candidate) continue;
 
-      try {
-        const response = await fetchImpl(candidate.sourceUrl, {
-          headers: {
-            'User-Agent': USER_AGENT,
-            Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
-          },
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+      const recordFailure = (reason: string): void => {
+        failedBySource.set(
+          candidate.primarySourceKey,
+          (failedBySource.get(candidate.primarySourceKey) ?? 0) + 1,
+        );
+        failedUrls.push(`${candidate.sourceUrl} (${reason})`);
+      };
 
-        if (!response.ok) {
-          failedBySource.set(
-            candidate.primarySourceKey,
-            (failedBySource.get(candidate.primarySourceKey) ?? 0) + 1,
+      try {
+        let currentUrl = candidate.sourceUrl;
+        let finalUrl = currentUrl;
+        let response: Response | null = null;
+
+        for (let hop = 0; hop <= MAX_DETAIL_REDIRECTS; hop += 1) {
+          if (!isAllowedConcursoDetailUrl(currentUrl)) {
+            throw new Error('disallowed detail domain');
+          }
+
+          const { url: safeUrl, response: hopResponse } = await fetchWithSsrfProtection(
+            currentUrl,
+            {
+              method: 'GET',
+              headers: {
+                'User-Agent': USER_AGENT,
+                Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
+              },
+              signal: AbortSignal.timeout(timeoutMs),
+            },
+            {
+              allowedDomains: ALLOWED_CONCURSO_DETAIL_DOMAINS,
+              ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+              ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
+            },
           );
-          failedUrls.push(`${candidate.sourceUrl} (HTTP ${String(response.status)})`);
+          finalUrl = safeUrl.toString();
+          response = hopResponse;
+
+          if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get('location');
+            if (!location) {
+              throw new Error(`redirect HTTP ${String(response.status)} without Location`);
+            }
+            if (hop === MAX_DETAIL_REDIRECTS) {
+              throw new Error('too many redirects');
+            }
+            currentUrl = new URL(location, safeUrl).toString();
+            continue;
+          }
+          break;
+        }
+
+        if (!response || !response.ok) {
+          recordFailure(response ? `HTTP ${String(response.status)}` : 'no response');
           continue;
         }
 
-        const html = await response.text();
-        const extracted = extractDetailPageContent(html, candidate.sourceUrl);
+        const html = await readBoundedText(response, maxBodyBytes);
+        const extracted = extractDetailPageContent(html, finalUrl);
         candidate.detailText = extracted.text || null;
         candidate.editalUrl = extracted.editalUrl ?? candidate.editalUrl;
         fetchedBySource.set(
           candidate.primarySourceKey,
           (fetchedBySource.get(candidate.primarySourceKey) ?? 0) + 1,
         );
-      } catch {
-        failedBySource.set(
-          candidate.primarySourceKey,
-          (failedBySource.get(candidate.primarySourceKey) ?? 0) + 1,
-        );
-        failedUrls.push(`${candidate.sourceUrl} (network/timeout)`);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'network/timeout';
+        recordFailure(message || 'network/timeout');
       }
     }
   }

@@ -1,18 +1,24 @@
 /**
- * Fetches supported upstream RSS feeds (InfoMoney and Tecnoblog), classifies
- * every story against that source's active filter, and returns either
- * structured data for the /news admin page or the same feed XML with excluded
- * items removed and the channel head rebranded to this server.
+ * Fetches supported upstream RSS feeds (InfoMoney, Tecnoblog, TudoCelular),
+ * classifies every story against that source's active filter, and returns
+ * either structured data for the /news admin page or the same feed XML with
+ * excluded items removed and the channel head rebranded to this server.
  *
- * Nothing is persisted: every request reads the upstream feed as it currently
- * exists.
+ * Upstream fetches are cached in-memory for a short TTL with in-flight request
+ * coalescing to prevent amplification DoS against upstream portals.
  */
 
+import { readBoundedText } from './promotion-url-service.js';
+
 export const NEWS_FEED_URL = 'https://www.infomoney.com.br/feed/';
-export const TECNOBLOG_FEED_URL = 'http://feeds.feedburner.com/tecnoblog';
+export const TECNOBLOG_FEED_URL = 'https://feeds.feedburner.com/tecnoblog';
 export const TUDOCELULAR_FEED_URL = 'https://www.tudocelular.com/feed/';
 /** TudoCelular exposes 20 items/page; 3 pages (~60 items) covers ~2+ days. */
 export const TUDOCELULAR_FEED_PAGES = 3;
+/** Default short-TTL in-memory cache duration for upstream RSS fetches (5 minutes). */
+export const NEWS_FEED_CACHE_TTL_MS = 5 * 60 * 1000;
+/** Maximum bytes read per upstream RSS page (Tecnoblog page 1 is ~1.3 MB). */
+export const MAX_NEWS_FEED_PAGE_BYTES = 5 * 1024 * 1024;
 
 /**
  * Number of paginated InfoMoney RSS pages fetched per request (10 items/page).
@@ -267,11 +273,15 @@ function decodeXmlEntities(value: string): string {
   return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity: string) => {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const codePoint = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+      return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match;
     }
     if (entity.startsWith('#')) {
       const codePoint = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+      return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : match;
     }
     return NAMED_ENTITIES[entity.toLowerCase()] ?? match;
   });
@@ -630,6 +640,26 @@ export interface GetNewsFeedOptions {
   fetchImpl?: typeof fetch;
   /** Number of paginated upstream feed pages to fetch. Defaults to the source config. */
   pages?: number;
+  /** In-memory cache TTL in ms (0 disables caching). Defaults to NEWS_FEED_CACHE_TTL_MS. */
+  cacheTtlMs?: number;
+  /** Injectable clock for cache expiration tests. Defaults to Date.now. */
+  now?: () => number;
+  /** Maximum bytes read per upstream feed page. Defaults to MAX_NEWS_FEED_PAGE_BYTES. */
+  maxPageBytes?: number;
+}
+
+interface CachedFeedEntry {
+  xml: string;
+  expiresAt: number;
+}
+
+const upstreamFeedCache = new Map<string, CachedFeedEntry>();
+const inFlightUpstreamFetches = new Map<string, Promise<string>>();
+
+/** Clears cached upstream feeds and in-flight entries (intended for tests). */
+export function clearNewsFeedCache(): void {
+  upstreamFeedCache.clear();
+  inFlightUpstreamFetches.clear();
 }
 
 function feedPageUrl(baseUrl: string, page: number): string {
@@ -638,7 +668,11 @@ function feedPageUrl(baseUrl: string, page: number): string {
   return `${baseUrl}${separator}paged=${String(page)}`;
 }
 
-async function fetchFeedPage(url: string, fetchImpl: typeof fetch): Promise<string> {
+async function fetchFeedPage(
+  url: string,
+  fetchImpl: typeof fetch,
+  maxPageBytes: number,
+): Promise<string> {
   const response = await fetchImpl(url, {
     headers: {
       Accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8',
@@ -650,7 +684,7 @@ async function fetchFeedPage(url: string, fetchImpl: typeof fetch): Promise<stri
     throw new Error(`News feed request failed with status ${String(response.status)}`);
   }
 
-  const xml = await response.text();
+  const xml = await readBoundedText(response, maxPageBytes);
   if (!xml.includes('<rss') || !xml.includes('<channel')) {
     throw new Error('News feed returned an unexpected payload');
   }
@@ -658,20 +692,21 @@ async function fetchFeedPage(url: string, fetchImpl: typeof fetch): Promise<stri
   return xml;
 }
 
-async function fetchOriginalNewsFeed(
+async function fetchOriginalNewsFeedUncached(
   sourceConfig: NewsFeedSourceConfig,
-  options: GetNewsFeedOptions = {},
+  pageCount: number,
+  fetchImpl: typeof fetch,
+  maxPageBytes: number,
 ): Promise<string> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const pageCount = Math.max(1, Math.floor(options.pages ?? sourceConfig.pages));
-
   if (pageCount === 1) {
-    return fetchFeedPage(feedPageUrl(sourceConfig.upstreamUrl, 1), fetchImpl);
+    return fetchFeedPage(feedPageUrl(sourceConfig.upstreamUrl, 1), fetchImpl, maxPageBytes);
   }
 
   const pageNumbers = Array.from({ length: pageCount }, (_, index) => index + 1);
   const results = await Promise.allSettled(
-    pageNumbers.map((page) => fetchFeedPage(feedPageUrl(sourceConfig.upstreamUrl, page), fetchImpl)),
+    pageNumbers.map((page) =>
+      fetchFeedPage(feedPageUrl(sourceConfig.upstreamUrl, page), fetchImpl, maxPageBytes),
+    ),
   );
 
   const firstResult = results[0];
@@ -700,7 +735,58 @@ async function fetchOriginalNewsFeed(
   return mergeFeedPages(fulfilledPages);
 }
 
-/** Returns the filtered, rebranded RSS document without caching. */
+async function fetchOriginalNewsFeed(
+  sourceConfig: NewsFeedSourceConfig,
+  options: GetNewsFeedOptions = {},
+): Promise<string> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const pageCount = Math.max(1, Math.floor(options.pages ?? sourceConfig.pages));
+  const ttlMs = options.cacheTtlMs ?? NEWS_FEED_CACHE_TTL_MS;
+  const nowFn = options.now ?? Date.now;
+  const maxPageBytes = options.maxPageBytes ?? MAX_NEWS_FEED_PAGE_BYTES;
+
+  if (ttlMs <= 0) {
+    return fetchOriginalNewsFeedUncached(sourceConfig, pageCount, fetchImpl, maxPageBytes);
+  }
+
+  const cacheKey = `${sourceConfig.id}:${String(pageCount)}`;
+  const cached = upstreamFeedCache.get(cacheKey);
+  if (cached) {
+    if (cached.expiresAt > nowFn()) {
+      return cached.xml;
+    }
+    upstreamFeedCache.delete(cacheKey);
+  }
+
+  const inFlight = inFlightUpstreamFetches.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const fetchPromise = fetchOriginalNewsFeedUncached(
+    sourceConfig,
+    pageCount,
+    fetchImpl,
+    maxPageBytes,
+  )
+    .then((xml) => {
+      upstreamFeedCache.set(cacheKey, {
+        xml,
+        expiresAt: nowFn() + ttlMs,
+      });
+      return xml;
+    })
+    .finally(() => {
+      if (inFlightUpstreamFetches.get(cacheKey) === fetchPromise) {
+        inFlightUpstreamFetches.delete(cacheKey);
+      }
+    });
+
+  inFlightUpstreamFetches.set(cacheKey, fetchPromise);
+  return fetchPromise;
+}
+
+/** Returns the filtered, rebranded RSS document (backed by short-TTL cache + coalescing). */
 export async function getFilteredNewsFeed(
   options: GetNewsFeedOptions = {},
   identity: FeedChannelIdentity,

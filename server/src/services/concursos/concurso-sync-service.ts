@@ -21,6 +21,7 @@ import {
   enrichCandidatesWithDetailPages,
   prefilterAndDeduplicate,
 } from './concurso-prefilter.js';
+import type { DnsLookupFn } from '../promotion-url-service.js';
 import {
   DEFAULT_GEMINI_PRIMARY_MODEL,
   verifyCandidatesWithGemini,
@@ -72,6 +73,7 @@ export interface RunConcursoSearchOptions {
   allowEmailFallback?: boolean;
   now?: Date;
   fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
   scrapeSourcesImpl?: () => Promise<SourceScrapeResult[]>;
   verifyCandidatesImpl?: (
     candidates: readonly ConcursoCandidate[],
@@ -267,10 +269,10 @@ export async function runConcursoSearch(
 
     // Fetch detail pages for candidates requiring verification.
     if (candidatesToVerify.length > 0) {
-      const detailStats = await enrichCandidatesWithDetailPages(
-        candidatesToVerify,
-        options.fetchImpl ? { fetchImpl: options.fetchImpl } : {},
-      );
+      const detailStats = await enrichCandidatesWithDetailPages(candidatesToVerify, {
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
+      });
 
       for (const sourceResult of sourceResults) {
         const fetched = detailStats.fetchedBySource.get(sourceResult.sourceKey) ?? 0;

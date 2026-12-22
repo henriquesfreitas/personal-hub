@@ -67,6 +67,7 @@ if [[ ! -f .env ]]; then
   echo "ERROR: .env file not found. Copy .env.production.example to .env and fill in values." >&2
   exit 1
 fi
+chmod 600 .env
 
 set -a
 # shellcheck disable=SC1091

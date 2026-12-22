@@ -242,13 +242,24 @@ describe('LoginPage — success redirect (Req 1.5)', () => {
     await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/portfolio'));
   });
 
-  it('falls back to "/" when returnTo is an open-redirect URL (external)', async () => {
-    mockLogin.mockResolvedValue(undefined);
-    const { user, loc } = setup('?returnTo=//evil.example.com');
+  it('falls back to "/" when returnTo is an open-redirect URL (external, backslash, or control chars)', async () => {
+    const payloads = [
+      '?returnTo=//evil.example.com',
+      '?returnTo=/%5Cevil.example.com',
+      '?returnTo=/\\evil.example.com',
+      '?returnTo=https://evil.example.com/phish',
+      '?returnTo=/%09evil.example.com',
+      '?returnTo=/login',
+    ];
+    for (const search of payloads) {
+      mockLogin.mockResolvedValue(undefined);
+      const { user, loc } = setup(search);
 
-    await fillAndSubmit(user);
+      await fillAndSubmit(user);
 
-    await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/'));
+      await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/'));
+      cleanup();
+    }
   });
 });
 

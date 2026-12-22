@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import bcrypt from 'bcryptjs';
 import type { PrismaClient } from '../generated/prisma/client.js';
-import { createAuthService } from '../services/auth-service.js';
+import { createAuthService, hashSessionToken } from '../services/auth-service.js';
 
 // ─── Fake helpers ────────────────────────────────────────────────────────────
 
@@ -85,7 +85,7 @@ describe('authenticate', () => {
     expect(result.token).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('creates a session record in the DB on success', async () => {
+  it('creates a session record in the DB with the SHA-256 token hash on success', async () => {
     const user = makeAdminUser();
     const sessionCreate = vi.fn().mockResolvedValue({});
     const db = makeFakePrisma({
@@ -98,7 +98,8 @@ describe('authenticate', () => {
 
     expect(sessionCreate).toHaveBeenCalledOnce();
     const callArg = sessionCreate.mock.calls[0]?.[0] as { data: { token: string; adminId: string; expiresAt: Date } };
-    expect(callArg.data.token).toBe(token);
+    expect(callArg.data.token).toBe(hashSessionToken(token));
+    expect(callArg.data.token).not.toBe(token);
     expect(callArg.data.adminId).toBe('admin-1');
     expect(callArg.data.expiresAt).toBeInstanceOf(Date);
   });
@@ -124,7 +125,8 @@ describe('authenticate', () => {
     expect(expiresMs).toBeLessThanOrEqual(after + ninetyDaysMs + 1000);
   });
 
-  it('throws "Invalid credentials" when user does not exist', async () => {
+  it('throws "Invalid credentials" when user does not exist and still runs timing-safe bcrypt.compare', async () => {
+    const compareSpy = vi.spyOn(bcrypt, 'compare');
     const db = makeFakePrisma({
       adminUserFindUnique: vi.fn().mockResolvedValue(null),
     });
@@ -133,6 +135,9 @@ describe('authenticate', () => {
     await expect(
       svc.authenticate('nobody', 'password123', '10.0.0.1'),
     ).rejects.toThrow('Invalid credentials');
+    expect(compareSpy).toHaveBeenCalledOnce();
+    expect(compareSpy.mock.calls[0]?.[1]).toMatch(/^\$2[ab]\$12\$/);
+    compareSpy.mockRestore();
   });
 
   it('throws "Invalid credentials" when password is wrong', async () => {
@@ -197,11 +202,13 @@ describe('validateSession', () => {
     expect(result).toEqual({ adminId: 'admin-1' });
   });
 
-  it('updates expiresAt (sliding window) on valid session', async () => {
-    const session = makeSession({ token: 'tok' });
+  it('updates expiresAt (sliding window) on valid session using the hashed token', async () => {
+    const hashed = hashSessionToken('tok');
+    const session = makeSession({ token: hashed });
+    const sessionFindUnique = vi.fn().mockResolvedValue(session);
     const sessionUpdate = vi.fn().mockResolvedValue({});
     const db = makeFakePrisma({
-      adminSessionFindUnique: vi.fn().mockResolvedValue(session),
+      adminSessionFindUnique: sessionFindUnique,
       adminSessionUpdate: sessionUpdate,
     });
 
@@ -210,9 +217,12 @@ describe('validateSession', () => {
     await svc.validateSession('tok');
     const after = Date.now();
 
+    expect(sessionFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { token: hashed } }),
+    );
     expect(sessionUpdate).toHaveBeenCalledOnce();
     const updateArg = sessionUpdate.mock.calls[0]?.[0] as { where: { token: string }; data: { expiresAt: Date } };
-    expect(updateArg.where.token).toBe('tok');
+    expect(updateArg.where.token).toBe(hashed);
     const newExpiry = updateArg.data.expiresAt.getTime();
     const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
     expect(newExpiry).toBeGreaterThanOrEqual(before + ninetyDaysMs - 1000);
@@ -262,14 +272,16 @@ describe('validateSession', () => {
 describe('invalidateSession', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('deletes the session record', async () => {
+  it('deletes the session record by SHA-256 token hash', async () => {
     const sessionDelete = vi.fn().mockResolvedValue({});
     const db = makeFakePrisma({ adminSessionDelete: sessionDelete });
 
     const svc = createAuthService({ db });
     await svc.invalidateSession('some-token');
 
-    expect(sessionDelete).toHaveBeenCalledWith({ where: { token: 'some-token' } });
+    expect(sessionDelete).toHaveBeenCalledWith({
+      where: { token: hashSessionToken('some-token') },
+    });
   });
 
   it('does not throw when session record is not found (idempotent logout)', async () => {
