@@ -20,7 +20,7 @@ cd ~/finance-manager
 sudo bash scripts/setup-vps.sh
 ```
 
-`setup-vps.sh` sets the host timezone to UTC, installs Docker, Docker Compose, `rclone`, `cron`, `python3`, UFW, Fail2ban (`systemd` backend), automatic security updates, 2 GB of swap, journald size limits (`500M`), and weekly `logrotate` for project cron logs. It also disables SSH password and root login when the target user already has an `authorized_keys` file. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so your account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment.
+`setup-vps.sh` sets the host timezone to UTC, installs Docker, Docker Compose, `rclone`, `cron`, `python3`, UFW, Fail2ban (`systemd` backend), security-only `unattended-upgrades` with a daily `05:00 UTC` (`02:00` São Paulo time) conditional reboot and post-boot Docker health verification (`scripts/install-os-security-updates.sh`), 2 GB of swap, journald size limits (`500M`), and weekly `logrotate` for project cron and OS update logs. It also disables SSH password and root login when the target user already has an `authorized_keys` file. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so your account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment. On an existing VPS, run `sudo bash scripts/install-os-security-updates.sh` to install or refresh the OS security update schedule and post-boot Docker check independently.
 
 ### 2. Configure secrets and external services
 
@@ -117,10 +117,18 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
 | Streaming catalog & IMDb watchlist sync | 12:45 UTC daily (09:45 São Paulo time) |
 | Isolated production tests | 06:15 UTC daily (03:15 São Paulo time) |
-| Weekly Docker image & build-cache cleanup | 05:00 UTC Sunday (02:00 São Paulo time) |
+| Safe Docker base image refresh (`postgres:16-alpine`, `nginx:alpine`, `certbot`) | 04:00 UTC Sunday (01:00 São Paulo time) |
+| Weekly Docker image & build-cache cleanup | 04:30 UTC Sunday (01:30 São Paulo time) |
+| OS security updates & conditional reboot (root `/etc/cron.d/finance-manager-os-updates`) | 05:00 UTC daily (02:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
 The installer preserves unrelated crontab entries and writes job logs in the project directory. `deploy.sh` also reapplies the cron schedule entries unless `--skip-cron` is passed.
+
+### Automated OS Security Updates, Reboots & Base Image Refreshes
+
+- **OS security updates (`scripts/os-security-update.sh`)**: Installed via `sudo bash scripts/install-os-security-updates.sh` (also called by `scripts/setup-vps.sh`). Runs daily at `05:00 UTC` (`02:00` São Paulo time) as `root` via `/etc/cron.d/finance-manager-os-updates` (logging to `/var/log/finance-manager-os-updates.log`). It runs Ubuntu's `unattended-upgrade` using security-only origins (plus unused kernel/dependency cleanup), aborts and alerts Telegram (Resend fallback) on any APT/dpkg error or >= 90% disk usage, and reboots **only** when `/var/run/reboot-required` is present and no backup/deploy/image-update lock is active.
+- **Post-boot Docker verification (`scripts/post-boot-check.sh`)**: Enabled as `finance-manager-post-boot-check.service` (`After=network-online.target docker.service`). Because `docker.service` is enabled on boot and all Compose services use `restart: unless-stopped`, containers start automatically after reboot. This service waits up to 180 s for `postgres`, `server`, `client`, `nginx`, and `/health` to become healthy, attempts one `docker compose up -d` recovery if needed, alerts Telegram (Resend fallback) on any failure, and sends a brief recovery confirmation after a scheduled security reboot.
+- **Safe Docker base image refresh (`scripts/update-docker-images.sh`)**: Runs Sundays at `04:00 UTC` (`01:00` São Paulo time) via user crontab (logging to `docker-updates.log`). Pulls only `postgres:16-alpine` (verifying major version remains `16.x`), `nginx:alpine` (pre-validating live Nginx config with `nginx -t` inside the new image before swapping), and `certbot/certbot`. Skips and alerts Telegram if disk usage is >= 85%, skips restarts when image digests are unchanged, rolls back automatically if a container fails health checks, and alerts Telegram (Resend fallback) on any error.
 
 ### 6. Verify the installation
 

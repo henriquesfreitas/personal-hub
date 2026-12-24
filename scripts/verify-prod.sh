@@ -292,6 +292,7 @@ else
     finance-manager-corporate-events \
     finance-manager-streaming \
     finance-manager-prod-tests \
+    finance-manager-docker-updates \
     finance-manager-docker-prune; do
     if grep -qF "# $marker" <<<"$current_crontab"; then
       pass "Cron job installed: $marker"
@@ -299,6 +300,18 @@ else
       warn "Cron job missing: $marker (run bash scripts/install-prod-test-schedule.sh)"
     fi
   done
+
+  if [[ -f /etc/cron.d/finance-manager-os-updates ]]; then
+    pass "Root cron installed: /etc/cron.d/finance-manager-os-updates"
+  else
+    warn "Root OS security update cron missing (run sudo bash scripts/install-os-security-updates.sh)"
+  fi
+
+  if systemctl is-enabled --quiet finance-manager-post-boot-check.service 2>/dev/null; then
+    pass "systemd service finance-manager-post-boot-check is enabled"
+  else
+    warn "systemd service finance-manager-post-boot-check is not enabled (run sudo bash scripts/install-os-security-updates.sh)"
+  fi
 
   if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
     if grep -qF "# finance-manager-ssl-renewal" <<<"$current_crontab"; then

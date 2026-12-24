@@ -141,9 +141,10 @@ else
   echo "→ rclone already installed."
 fi
 
-# ── Automatic security updates ────────────────────────────────────────────────
-echo "→ Enabling automatic security updates..."
+# ── Automatic security updates & scheduled 02:00 BRT reboot + boot check ──────
+echo "→ Enabling automatic security updates, 02:00 BRT reboot check, and post-boot Docker verification..."
 dpkg-reconfigure -f noninteractive unattended-upgrades
+bash "$SCRIPT_DIR/install-os-security-updates.sh"
 
 # ── Swap file (important on 1-2 GB RAM VPS tiers) ─────────────────────────────
 if [[ ! -f /swapfile ]]; then
@@ -167,26 +168,14 @@ vm.swappiness=10
 EOF
 sysctl --system >/dev/null
 
-# ── Log caps (journald + project cron logs) ───────────────────────────────────
-echo "→ Configuring journald and cron log rotation..."
+# ── Log caps (journald; logrotate is configured by install-os-security-updates.sh) ──
+echo "→ Configuring journald size limits..."
 install -d -m 0755 /etc/systemd/journald.conf.d
 cat > /etc/systemd/journald.conf.d/finance-manager.conf <<'EOF'
 [Journal]
 SystemMaxUse=500M
 EOF
 systemctl restart systemd-journald || true
-
-cat > /etc/logrotate.d/finance-manager <<EOF
-${PROJECT_DIR}/*.log {
-    weekly
-    rotate 4
-    compress
-    delaycompress
-    missingok
-    notifempty
-    copytruncate
-}
-EOF
 
 systemctl enable --now cron
 

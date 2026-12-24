@@ -23,8 +23,8 @@ CURRENT_CRONTAB="$(crontab -l 2>/dev/null || true)"
 # stay clean and unrelated crontab entries are preserved.
 UPDATED_CRONTAB="$(printf '%s\n' "$CURRENT_CRONTAB" \
   | grep -vE '^# Finance Manager production schedules$' \
-  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|promotions|corporate-events|streaming|prod-tests|ssl-renewal|docker-prune)([[:space:]]|$)' \
-  | grep -vE 'scripts/(backup-db|check-price-targets|check-concursos|check-promotions|check-corporate-events|check-streaming|test-prod|renew-ssl)\.sh' || true)"
+  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|promotions|corporate-events|streaming|prod-tests|ssl-renewal|docker-updates|docker-prune)([[:space:]]|$)' \
+  | grep -vE 'scripts/(backup-db|check-price-targets|check-concursos|check-promotions|check-corporate-events|check-streaming|test-prod|renew-ssl|update-docker-images)\.sh' || true)"
 
 # The previous installer left this timezone directive immediately before its
 # managed test entry. Remove that legacy directive only when migrating it.
@@ -61,8 +61,12 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   # America/Sao_Paulo 03:15 becomes 06:15 UTC (staggered 15 minutes after the 06:00 UTC database backup).
   printf "15 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
-  # Weekly cleanup of dangling images and old build cache (Sundays 05:00 UTC / 02:00 America/Sao_Paulo).
-  printf "0 5 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --filter 'until=168h' >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
+  # Weekly safe refresh of base Docker images (postgres:16-alpine, nginx:alpine, certbot/certbot)
+  # Sundays 04:00 UTC (01:00 America/Sao_Paulo), before Docker prune (04:30 UTC) and OS reboot window (05:00 UTC).
+  printf "0 4 * * 0 cd '%s' && /bin/bash '%s/update-docker-images.sh' >> '%s/docker-updates.log' 2>&1 # finance-manager-docker-updates\n" \
+    "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
+  # Weekly cleanup of dangling images and old build cache (Sundays 04:30 UTC / 01:30 America/Sao_Paulo).
+  printf "30 4 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --filter 'until=168h' >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
     "$PROJECT_DIR" "$PROJECT_DIR"
   if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
     # America/Sao_Paulo 04:00 becomes 07:00 UTC.
@@ -71,7 +75,7 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   fi
 } | crontab -
 
-echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:15 UTC / 03:15 America/Sao_Paulo daily), and weekly Docker cleanup (05:00 Sun UTC / 02:00 America/Sao_Paulo)."
+echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:15 UTC / 03:15 America/Sao_Paulo daily), weekly base Docker image refresh (04:00 Sun UTC / 01:00 America/Sao_Paulo), and weekly Docker cleanup (04:30 Sun UTC / 01:30 America/Sao_Paulo)."
 if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "Installed daily Let's Encrypt renewal check at 07:00 UTC / 04:00 America/Sao_Paulo."
 fi
