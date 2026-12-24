@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import * as cheerio from 'cheerio';
+import { parse } from 'node-html-parser';
 import type { StreamingMediaType } from '../../generated/prisma/client.js';
 import { BadRequestError } from '../../lib/errors.js';
 import {
@@ -225,8 +225,8 @@ function findTitleListSearchObjects(root: unknown): Array<Record<string, unknown
 function extractItemsFromNextData(
   html: string,
 ): { items: NormalizedWatchlistTitle[]; totalReportedCount: number | null } {
-  const $ = cheerio.load(html);
-  const rawScript = $('#__NEXT_DATA__').text().trim();
+  const root = parse(html);
+  const rawScript = root.querySelector('#__NEXT_DATA__')?.rawText.trim() ?? '';
   if (!rawScript) {
     return { items: [], totalReportedCount: null };
   }
@@ -350,18 +350,18 @@ function extractItemsFromNextData(
 function extractItemsFromJsonLd(
   html: string,
 ): { items: NormalizedWatchlistTitle[]; totalReportedCount: number | null } {
-  const $ = cheerio.load(html);
+  const root = parse(html);
   const byId = new Map<string, NormalizedWatchlistTitle>();
   let totalReportedCount: number | null = null;
 
-  $('script[type="application/ld+json"]').each((_idx, el) => {
-    const raw = $(el).text().trim();
-    if (!raw) return;
+  for (const el of root.querySelectorAll('script[type="application/ld+json"]')) {
+    const raw = el.rawText.trim();
+    if (!raw) continue;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return;
+      continue;
     }
 
     const candidates = Array.isArray(parsed) ? parsed : [parsed];
@@ -430,7 +430,7 @@ function extractItemsFromJsonLd(
         });
       });
     }
-  });
+  }
 
   return { items: Array.from(byId.values()), totalReportedCount };
 }

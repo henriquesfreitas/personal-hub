@@ -1,5 +1,4 @@
-import * as cheerio from 'cheerio';
-import type { AnyNode } from 'domhandler';
+import { parse } from 'node-html-parser';
 import type { ConcursoScraperOptions, RawConcursoListing, SourceScrapeResult } from '../types.js';
 import { cleanWhitespace, parseBrazilianDate, safeResolveUrl } from './pci-concursos-scraper.js';
 import { readBoundedText } from '../../../lib/http-safe.js';
@@ -47,48 +46,45 @@ export function parseConcursosNoBrasilHtml(
   target: ConcursosNoBrasilTarget,
   referenceDate: Date = new Date(),
 ): RawConcursoListing[] {
-  const $ = cheerio.load(html);
+  const root = parse(html);
   const listings: RawConcursoListing[] = [];
   const seenUrls = new Set<string>();
 
   let currentSectionStatus: 'OPEN' | 'UPCOMING' = 'OPEN';
 
-  $('h1, h2, h3, table').each((_index: number, element: AnyNode) => {
-    const $el = $(element);
-    const tagName = 'name' in element && typeof element.name === 'string' ? element.name.toLowerCase() : '';
+  for (const element of root.querySelectorAll('h1, h2, h3, table')) {
+    const tagName = element.rawTagName.toLowerCase();
 
     if (tagName === 'h1' || tagName === 'h2' || tagName === 'h3') {
-      const headingText = cleanWhitespace($el.text()).toLowerCase();
+      const headingText = cleanWhitespace(element.text).toLowerCase();
       if (headingText.includes('previsto') || headingText.includes('autorizado')) {
         currentSectionStatus = 'UPCOMING';
       } else if (headingText.includes('aberto') || headingText.includes('inscri')) {
         currentSectionStatus = 'OPEN';
       }
-      return;
+      continue;
     }
 
     if (tagName === 'table') {
-      $el.find('tbody tr, tr').each((_rowIdx: number, row: AnyNode) => {
-        const $row = $(row);
-        if ($row.find('th').length > 0) return;
+      for (const row of element.querySelectorAll('tbody tr, tr')) {
+        if (row.querySelector('th') !== null) continue;
 
-        const link = $row.find('a[href]').first();
-        const detailUrl = safeResolveUrl(link.attr('href'), target.sourceUrl);
-        if (!detailUrl || seenUrls.has(detailUrl)) return;
+        const link = row.querySelector('a[href]');
+        const detailUrl = safeResolveUrl(link?.getAttribute('href'), target.sourceUrl);
+        if (!detailUrl || seenUrls.has(detailUrl)) continue;
 
-        const title = cleanWhitespace(link.attr('title') ?? link.text());
-        if (!title || title.length < 3) return;
+        const title = cleanWhitespace(link?.getAttribute('title') ?? link?.text ?? '');
+        if (!title || title.length < 3) continue;
 
-        const cells = $row
-          .find('td')
-          .toArray()
-          .map((cell) => cleanWhitespace($(cell).text()))
+        const cells = row
+          .querySelectorAll('td')
+          .map((cell) => cleanWhitespace(cell.text))
           .filter(Boolean);
-        const rowText = cleanWhitespace(cells.join(' — ') || $row.text());
+        const rowText = cleanWhitespace(cells.join(' — ') || row.text);
 
         const isUpcoming =
           currentSectionStatus === 'UPCOMING' ||
-          $row.hasClass('previsto') ||
+          row.classList.contains('previsto') ||
           /\b(previsto|autorizado|comiss[ãa]o)\b/i.test(rowText);
 
         const vacanciesCell = cells[1] ?? '';
@@ -114,9 +110,9 @@ export function parseConcursosNoBrasilHtml(
           registrationEndHint: parseBrazilianDate(rowText, referenceDate),
           bancaHint: null,
         });
-      });
+      }
     }
-  });
+  }
 
   return listings;
 }

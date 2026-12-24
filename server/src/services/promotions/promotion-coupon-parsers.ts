@@ -1,5 +1,4 @@
-import { load } from 'cheerio';
-import type { AnyNode } from 'domhandler';
+import { NodeType, parse, type Node as HtmlNode } from 'node-html-parser';
 import type { PromotionCouponDiscountType, PromotionStore } from '../../generated/prisma/client.js';
 import { parseBrlPrice } from './promotion-price-parsers.js';
 import type {
@@ -663,11 +662,11 @@ interface PelandoOfferMeta {
 
 function extractPelandoJsonLdOffers(html: string): Map<string, PelandoOfferMeta> {
   const offers = new Map<string, PelandoOfferMeta>();
-  const $ = load(html);
+  const root = parse(html);
 
-  $('script[type="application/ld+json"]').each((_idx, el) => {
-    const raw = $(el).text().trim();
-    if (!raw) return;
+  for (const el of root.querySelectorAll('script[type="application/ld+json"]')) {
+    const raw = el.rawText.trim();
+    if (!raw) continue;
     try {
       const parsed = JSON.parse(raw) as { '@graph'?: unknown[] } | unknown[];
       const nodes = Array.isArray(parsed)
@@ -692,7 +691,7 @@ function extractPelandoJsonLdOffers(html: string): Map<string, PelandoOfferMeta>
     } catch {
       // Ignore malformed JSON-LD blocks
     }
-  });
+  }
 
   return offers;
 }
@@ -707,51 +706,48 @@ export function parsePelandoStoreHtml(
   pageUrl: string,
 ): ScrapedCoupon[] {
   const offerMetaMap = extractPelandoJsonLdOffers(html);
-  const $ = load(html);
+  const root = parse(html);
   const seenIds = new Set<string>();
   const coupons: ScrapedCoupon[] = [];
 
-  $('[data-coupon-id]').each((_idx, el) => {
-    const $el = $(el);
-    const couponId = ($el.attr('data-coupon-id') ?? '').trim();
-    if (!couponId || seenIds.has(couponId)) return;
+  for (const el of root.querySelectorAll('[data-coupon-id]')) {
+    const couponId = (el.getAttribute('data-coupon-id') ?? '').trim();
+    if (!couponId || seenIds.has(couponId)) continue;
     seenIds.add(couponId);
 
-    const status = ($el.attr('data-status') ?? '').trim().toLowerCase();
-    if (status && status !== 'active') return;
+    const status = (el.getAttribute('data-status') ?? '').trim().toLowerCase();
+    if (status && status !== 'active') continue;
 
-    const $cardSide = $el.closest('.card__side');
-    const $card = $el.closest('article, .card, li').length > 0
-      ? $el.closest('article, .card, li')
-      : $cardSide.parent();
+    const cardSide = el.closest('.card__side');
+    const card = el.closest('article, .card, li') ?? cardSide?.parentNode ?? null;
 
     const rawCodeCandidates = [
-      $cardSide.find('[data-copy-code]').first().attr('data-copy-code'),
-      $cardSide.find('.card__code-text').first().text().trim(),
-      $cardSide.find('.card__cta-hidden-text').first().text().trim(),
-      $card.find('[data-copy-code]').first().attr('data-copy-code'),
-      $card.find('.card__code-text').first().text().trim(),
+      cardSide?.querySelector('[data-copy-code]')?.getAttribute('data-copy-code'),
+      cardSide?.querySelector('.card__code-text')?.text.trim(),
+      cardSide?.querySelector('.card__cta-hidden-text')?.text.trim(),
+      card?.querySelector('[data-copy-code]')?.getAttribute('data-copy-code'),
+      card?.querySelector('.card__code-text')?.text.trim(),
     ];
     const rawCode = rawCodeCandidates.find((value) => Boolean(value && value.trim())) ?? null;
     const code = normalizeCouponCode(rawCode);
 
     const ldMeta = offerMetaMap.get(couponId);
-    const ariaLabel = ($el.attr('aria-label') ?? '').replace(/^Pegar cupom\s*/i, '').trim();
-    const domTitle = $card.find('.card__title, h2, h3').first().text().replace(/\s+/g, ' ').trim();
+    const ariaLabel = (el.getAttribute('aria-label') ?? '').replace(/^Pegar cupom\s*/i, '').trim();
+    const domTitle = card?.querySelector('.card__title, h2, h3')?.text.replace(/\s+/g, ' ').trim();
     const fallbackTitle = code ? `${storeDisplayName} — Cupom ${code}` : '';
     const title = [ldMeta?.name, domTitle, ariaLabel, fallbackTitle]
       .find((value) => Boolean(value && value.trim()))
       ?.slice(0, 300) ?? '';
-    if (!title) return;
+    if (!title) continue;
 
-    const domDesc = $card.find('.card__description, .card__details').first().text().replace(/\s+/g, ' ').trim();
+    const domDesc = card?.querySelector('.card__description, .card__details')?.text.replace(/\s+/g, ' ').trim();
     const rawDescription =
       [ldMeta?.description, domDesc].find((value) => Boolean(value && value.trim())) ?? null;
     const description = rawDescription ? rawDescription.slice(0, 1000) : null;
 
     const rulesText = [title, description].filter(Boolean).join(' ');
     const rules = parseCouponDiscountRules(rulesText);
-    const attrStoreName = ($el.attr('data-store-name') ?? '').trim();
+    const attrStoreName = (el.getAttribute('data-store-name') ?? '').trim();
     const storeName = attrStoreName !== '' ? attrStoreName : storeDisplayName;
 
     coupons.push({
@@ -771,7 +767,7 @@ export function parsePelandoStoreHtml(
       maxDiscount: rules.maxDiscount,
       expiresAt: null,
     });
-  });
+  }
 
   // Fallback if DOM cards changed structure but JSON-LD offers are still present
   if (coupons.length === 0 && offerMetaMap.size > 0) {
@@ -801,22 +797,22 @@ export function parsePelandoStoreHtml(
   return coupons;
 }
 
-const DOM_TEXT_NODE = 3;
-
 function extractPlainTextFromHtmlFragment(fragment: string): string {
-  const $ = load(fragment, undefined, false);
-  $('script, style').remove();
+  const root = parse(fragment);
+  for (const el of root.querySelectorAll('script, style')) {
+    el.remove();
+  }
   const parts: string[] = [];
-  const collectText = (nodes: readonly AnyNode[]): void => {
+  const collectText = (nodes: readonly HtmlNode[]): void => {
     for (const node of nodes) {
-      if (node.nodeType === DOM_TEXT_NODE && 'data' in node && typeof node.data === 'string') {
-        parts.push(node.data);
-      } else if ('children' in node && Array.isArray(node.children)) {
-        collectText(node.children);
+      if (node.nodeType === NodeType.TEXT_NODE) {
+        parts.push(node.text);
+      } else if (node.childNodes.length > 0) {
+        collectText(node.childNodes);
       }
     }
   };
-  collectText($.root().contents().toArray());
+  collectText(root.childNodes);
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 

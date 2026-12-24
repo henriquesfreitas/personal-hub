@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { parse } from 'node-html-parser';
 import type { ConcursoCandidate, RawConcursoListing } from './types.js';
 import { cleanWhitespace, safeResolveUrl } from './scrapers/pci-concursos-scraper.js';
 import {
@@ -315,13 +315,12 @@ export function extractDetailPageContent(
   html: string,
   pageUrl: string,
 ): { text: string; editalUrl: string | null } {
-  const $ = cheerio.load(html);
+  const root = parse(html);
 
   let editalUrl: string | null = null;
-  for (const element of $('a[href]').toArray()) {
-    const $a = $(element);
-    const href = $a.attr('href') ?? '';
-    const linkText = normalizeForSearch($a.text());
+  for (const anchor of root.querySelectorAll('a[href]')) {
+    const href = anchor.getAttribute('href') ?? '';
+    const linkText = normalizeForSearch(anchor.text);
     const isPdf = /\.pdf(\?|$)/i.test(href);
     const mentionsEdital = linkText.includes('edital') || href.toLowerCase().includes('edital');
     if (
@@ -337,9 +336,11 @@ export function extractDetailPageContent(
     }
   }
 
-  $('script, style, noscript, iframe, nav, footer, header, aside, form').remove();
-  const mainContainer = $('article, main, #noticia, .noticia, .entry-content, .content').first();
-  const rawText = mainContainer.length > 0 ? mainContainer.text() : $('body').text();
+  for (const el of root.querySelectorAll('script, style, noscript, iframe, nav, footer, header, aside, form')) {
+    el.remove();
+  }
+  const mainContainer = root.querySelector('article, main, #noticia, .noticia, .entry-content, .content');
+  const rawText = mainContainer ? mainContainer.text : (root.querySelector('body')?.text ?? root.text);
   const text = cleanWhitespace(rawText).slice(0, MAX_DETAIL_TEXT_LENGTH);
 
   return { text, editalUrl };

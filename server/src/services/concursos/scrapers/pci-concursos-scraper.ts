@@ -1,5 +1,4 @@
-import * as cheerio from 'cheerio';
-import type { AnyNode } from 'domhandler';
+import { parse } from 'node-html-parser';
 import type { ConcursoScraperOptions, RawConcursoListing, SourceScrapeResult } from '../types.js';
 import { readBoundedText } from '../../../lib/http-safe.js';
 
@@ -152,7 +151,7 @@ export function parsePciConcursosHtml(
   target: PciTarget,
   referenceDate: Date = new Date(),
 ): RawConcursoListing[] {
-  const $ = cheerio.load(html);
+  const root = parse(html);
   const listings: RawConcursoListing[] = [];
   const seenUrls = new Set<string>();
 
@@ -160,30 +159,29 @@ export function parsePciConcursosHtml(
 
   // Walk container children in document order so state headers (<div class="ua" id="SC"> / <div class="uf">)
   // accurately scope subsequent `.na` / `.da` / `.ea` / `.ca` entries on regional pages like /sul/.
-  const nodes = $('.uf, .ua, .na, .da, .ea, .ca, article.item, #noticias li');
+  const nodes = root.querySelectorAll('.uf, .ua, .na, .da, .ea, .ca, article.item, #noticias li');
 
-  nodes.each((_index: number, element: AnyNode) => {
-    const $el = $(element);
-
-    if ($el.hasClass('uf') || $el.hasClass('ua')) {
-      const idAttr = ($el.attr('id') ?? '').trim().toUpperCase();
-      const textState = extractStateFromText($el.text(), null);
+  for (const element of nodes) {
+    if (element.classList.contains('uf') || element.classList.contains('ua')) {
+      const idAttr = (element.getAttribute('id') ?? '').trim().toUpperCase();
+      const textState = extractStateFromText(element.text, null);
       currentSectionState = /^[A-Z]{2}$/.test(idAttr) ? idAttr : textState;
-      return;
+      continue;
     }
 
-    const linkEl = $el.find('.ca a[href], a[href*="/noticias/"], a[href*="/concursos/"]').first();
-    const fallbackLink = linkEl.length > 0 ? linkEl : $el.find('a[href]').first();
-    const detailUrl = safeResolveUrl(fallbackLink.attr('href'), target.sourceUrl);
-    if (!detailUrl || seenUrls.has(detailUrl)) return;
+    const fallbackLink =
+      element.querySelector('.ca a[href], a[href*="/noticias/"], a[href*="/concursos/"]') ??
+      element.querySelector('a[href]');
+    const detailUrl = safeResolveUrl(fallbackLink?.getAttribute('href'), target.sourceUrl);
+    if (!detailUrl || seenUrls.has(detailUrl)) continue;
 
-    const rawTitle = cleanWhitespace(fallbackLink.attr('title') ?? fallbackLink.text());
-    if (!rawTitle || rawTitle.length < 4) return;
+    const rawTitle = cleanWhitespace(fallbackLink?.getAttribute('title') ?? fallbackLink?.text ?? '');
+    if (!rawTitle || rawTitle.length < 4) continue;
 
-    const ufCell = cleanWhitespace($el.find('.cc').first().text());
-    const detailCell = cleanWhitespace($el.find('.cd').first().text());
-    const dateCell = cleanWhitespace($el.find('.ce').first().text());
-    const fullText = cleanWhitespace($el.text());
+    const ufCell = cleanWhitespace(element.querySelector('.cc')?.text ?? '');
+    const detailCell = cleanWhitespace(element.querySelector('.cd')?.text ?? '');
+    const dateCell = cleanWhitespace(element.querySelector('.ce')?.text ?? '');
+    const fullText = cleanWhitespace(element.text);
 
     const detectedState =
       extractStateFromText(ufCell, null) ??
@@ -192,7 +190,7 @@ export function parsePciConcursosHtml(
       target.defaultState;
 
     if (target.onlyState && detectedState !== target.onlyState) {
-      return;
+      continue;
     }
 
     const snippet = cleanWhitespace([rawTitle, detailCell, dateCell].filter(Boolean).join(' — ') || fullText).slice(
@@ -222,7 +220,7 @@ export function parsePciConcursosHtml(
       registrationEndHint: parseBrazilianDate(dateCell || fullText, referenceDate),
       bancaHint: null,
     });
-  });
+  }
 
   // PCI `/cargos/*` pages render each concurso as a direct `#pagina > ul.link-d`
   // containing `<a class="noticia_desc">` followed by one or more sibling `ul.link-i`
@@ -239,26 +237,24 @@ export function parsePciConcursosHtml(
     activeCargoRoles.length = 0;
   };
 
-  $('#pagina > ul.link-d, #pagina > ul.link-i').each((_index: number, element: AnyNode) => {
-    const $ul = $(element);
-
-    if ($ul.hasClass('link-d')) {
-      const link = $ul.find('a.noticia_desc[href], a[href*="/noticias/"]').first();
-      if (link.length === 0) {
+  for (const ul of root.querySelectorAll('#pagina > ul.link-d, #pagina > ul.link-i')) {
+    if (ul.classList.contains('link-d')) {
+      const link = ul.querySelector('a.noticia_desc[href], a[href*="/noticias/"]');
+      if (!link) {
         // Empty `<ul class="link-d"></ul>` separates additional matching roles for the previous concurso.
-        return;
+        continue;
       }
 
       flushActiveCargoRoles();
       activeCargoListing = null;
 
-      const detailUrl = safeResolveUrl(link.attr('href'), target.sourceUrl);
-      if (!detailUrl || seenUrls.has(detailUrl)) return;
+      const detailUrl = safeResolveUrl(link.getAttribute('href'), target.sourceUrl);
+      if (!detailUrl || seenUrls.has(detailUrl)) continue;
 
-      const linkText = cleanWhitespace(link.text());
-      const rawTitle = cleanWhitespace(link.attr('title') ?? linkText);
+      const linkText = cleanWhitespace(link.text);
+      const rawTitle = cleanWhitespace(link.getAttribute('title') ?? linkText);
       const organization = linkText || rawTitle;
-      if (!rawTitle || rawTitle.length < 4) return;
+      if (!rawTitle || rawTitle.length < 4) continue;
 
       const detectedState =
         extractStateFromText(organization, null) ??
@@ -266,7 +262,7 @@ export function parsePciConcursosHtml(
         target.defaultState;
 
       if (target.onlyState && detectedState !== target.onlyState) {
-        return;
+        continue;
       }
 
       const combinedText = organization !== rawTitle ? `${rawTitle} — ${organization}` : rawTitle;
@@ -294,18 +290,18 @@ export function parsePciConcursosHtml(
         bancaHint: null,
       };
       listings.push(activeCargoListing);
-      return;
+      continue;
     }
 
-    if ($ul.hasClass('link-i') && activeCargoListing) {
-      $ul.find('li').each((_liIndex: number, li: AnyNode) => {
-        const roleName = cleanWhitespace($(li).text());
+    if (ul.classList.contains('link-i') && activeCargoListing) {
+      for (const li of ul.querySelectorAll('li')) {
+        const roleName = cleanWhitespace(li.text);
         if (roleName && !activeCargoRoles.includes(roleName)) {
           activeCargoRoles.push(roleName);
         }
-      });
+      }
     }
-  });
+  }
   flushActiveCargoRoles();
 
   return listings;

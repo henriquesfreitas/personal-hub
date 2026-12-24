@@ -32,7 +32,6 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
-    "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
@@ -40,6 +39,7 @@
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "ipaddr.js": "^2.5.0",
+    "node-html-parser": "^9.0.22",
     "pg": "^8.23.1",
     "prisma": "^7.10.1",
     "tsx": "^4.23.15",
@@ -71,8 +71,6 @@
   "overrides": {
     "minimatch@^10": "^11.0.12",
     "effect": "^3.22.6",
-    "mysql2": "^3.27.0",
-    "parse5": "^8.1.1",
-    "css-what": "^8.1.0"
+    "mysql2": "^3.27.0"
   }
 }
