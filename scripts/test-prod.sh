@@ -17,9 +17,96 @@ source "$ENV_FILE"
 set +a
 
 OUTPUT_FILE="$(mktemp)"
-trap 'rm -f "$OUTPUT_FILE"' EXIT
+ATTEMPT_LOG=""
+trap 'rm -f "$OUTPUT_FILE" "${ATTEMPT_LOG:-}"' EXIT
 
 echo "[prod-tests] Starting $RUN_SOURCE production test run at $(date --iso-8601=seconds)"
+
+is_snapshot_extract_error() {
+  local log_file="$1"
+  grep -Eq 'failed to prepare extraction snapshot|parent snapshot sha256:[0-9a-f]+ does not exist' "$log_file"
+}
+
+resolve_test_runner_image() {
+  docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml --profile test config --format json 2>/dev/null \
+    | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except ValueError:
+    raise SystemExit(0)
+service = (data.get("services") or {}).get("test-runner") or {}
+image = service.get("image")
+if isinstance(image, str) and image.strip():
+    print(image.strip())
+    raise SystemExit(0)
+project = data.get("name")
+if isinstance(project, str) and project.strip():
+    print(f"{project.strip()}-test-runner:latest")
+' 2>/dev/null || true
+}
+
+build_test_image() {
+  local compose_args=(--env-file "$ENV_FILE" -f docker-compose.prod.yml --profile test)
+  ATTEMPT_LOG="$(mktemp)"
+
+  if docker compose "${compose_args[@]}" build test-runner >"$ATTEMPT_LOG" 2>&1; then
+    cat "$ATTEMPT_LOG"
+    rm -f "$ATTEMPT_LOG"
+    ATTEMPT_LOG=""
+    return 0
+  fi
+  local status=$?
+
+  if ! is_snapshot_extract_error "$ATTEMPT_LOG"; then
+    cat "$ATTEMPT_LOG"
+    rm -f "$ATTEMPT_LOG"
+    ATTEMPT_LOG=""
+    return "$status"
+  fi
+
+  # Docker 29+ containerd image store can hit a transient unpack/GC race
+  # (moby/buildkit#6521) where a parent snapshot disappears during export.
+  echo "[prod-tests] Detected Docker containerd snapshot extraction error; retrying cached build once..."
+  sleep 2
+
+  if docker compose "${compose_args[@]}" build test-runner >"$ATTEMPT_LOG" 2>&1; then
+    cat "$ATTEMPT_LOG"
+    rm -f "$ATTEMPT_LOG"
+    ATTEMPT_LOG=""
+    return 0
+  fi
+  status=$?
+
+  if ! is_snapshot_extract_error "$ATTEMPT_LOG"; then
+    cat "$ATTEMPT_LOG"
+    rm -f "$ATTEMPT_LOG"
+    ATTEMPT_LOG=""
+    return "$status"
+  fi
+
+  # If a stale layer/image snapshot reference persists, remove only the
+  # test-runner image tag and rebuild with --pull --no-cache (BuildKit's
+  # npm-cache mount is still preserved).
+  echo "[prod-tests] Snapshot extraction error persisted; rebuilding test-runner cleanly (--pull --no-cache)..."
+  local test_image
+  test_image="$(resolve_test_runner_image)"
+  if [[ -n "$test_image" ]]; then
+    docker image rm -f "$test_image" >/dev/null 2>&1 || true
+  fi
+
+  if docker compose "${compose_args[@]}" build --pull --no-cache test-runner >"$ATTEMPT_LOG" 2>&1; then
+    cat "$ATTEMPT_LOG"
+    rm -f "$ATTEMPT_LOG"
+    ATTEMPT_LOG=""
+    return 0
+  fi
+  status=$?
+  cat "$ATTEMPT_LOG"
+  rm -f "$ATTEMPT_LOG"
+  ATTEMPT_LOG=""
+  return "$status"
+}
 
 notify_failure() {
   local status="$1"
@@ -95,6 +182,6 @@ run_test_step() {
   fi
 }
 
-run_test_step test_build docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml --profile test build test-runner
+run_test_step test_build build_test_image
 run_test_step test_run docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml --profile test run --rm test-runner
 echo "[prod-tests] Tests passed."

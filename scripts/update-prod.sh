@@ -46,6 +46,7 @@ report_step() {
 
 NGINX_DEFAULT_CONF="nginx/conf.d/default.conf"
 SAVED_NGINX_CONF=""
+BUILD_LOG_FILE=""
 
 restore_nginx_conf() {
   if [[ -n "$SAVED_NGINX_CONF" && -f "$SAVED_NGINX_CONF" ]]; then
@@ -57,7 +58,81 @@ restore_nginx_conf() {
   fi
 }
 
-trap restore_nginx_conf EXIT
+cleanup() {
+  restore_nginx_conf
+  if [[ -n "$BUILD_LOG_FILE" ]]; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+  fi
+}
+
+is_snapshot_extract_error() {
+  local log_file="$1"
+  grep -Eq 'failed to prepare extraction snapshot|parent snapshot sha256:[0-9a-f]+ does not exist' "$log_file"
+}
+
+compose_build_service() {
+  local service="$1"
+  local status=0
+  BUILD_LOG_FILE="$(mktemp)"
+
+  if "${COMPOSE[@]}" build "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  if ! is_snapshot_extract_error "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return "$status"
+  fi
+
+  # Docker 29+ containerd image store can hit a transient unpack/GC race
+  # (moby/buildkit#6521) where a parent snapshot disappears during export.
+  echo "→ Detected Docker containerd snapshot extraction error building $service; retrying once..."
+  sleep 2
+
+  if "${COMPOSE[@]}" build "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  if ! is_snapshot_extract_error "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return "$status"
+  fi
+
+  echo "→ Snapshot extraction error persisted for $service; retrying cleanly (--pull --no-cache)..."
+  if "${COMPOSE[@]}" build --pull --no-cache "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  rm -f "$BUILD_LOG_FILE"
+  BUILD_LOG_FILE=""
+  return "$status"
+}
+
+compose_build_services() {
+  local service
+  # Build sequentially to avoid parallel containerd snapshotter races on the
+  # shared Node base image and npm cache mount.
+  for service in "$@"; do
+    compose_build_service "$service"
+  done
+}
+
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -169,7 +244,7 @@ case "$MODE" in
           needs_client=1
           needs_tests=1
           ;;
-        Dockerfile.test|package.json|.dockerignore)
+        Dockerfile.test|package.json|.dockerignore|scripts/test-prod.sh)
           needs_tests=1
           ;;
         docker-compose.prod.yml)
@@ -245,15 +320,15 @@ case "$MODE" in
     if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
       report_step build_both
       echo "→ Building the server and client images..."
-      "${COMPOSE[@]}" build server client
+      compose_build_services server client
     elif [[ "$needs_server" -eq 1 ]]; then
       report_step build_server
       echo "→ Building the server image..."
-      "${COMPOSE[@]}" build server
+      compose_build_services server
     elif [[ "$needs_client" -eq 1 ]]; then
       report_step build_client
       echo "→ Building the client image..."
-      "${COMPOSE[@]}" build client
+      compose_build_services client
     fi
 
     if [[ "$needs_migrate" -eq 1 ]]; then
@@ -306,7 +381,7 @@ case "$MODE" in
   frontend)
     report_step build
     echo "→ Building the client image..."
-    "${COMPOSE[@]}" build client
+    compose_build_services client
     report_step start
     echo "→ Starting the client..."
     "${COMPOSE[@]}" up -d --no-deps client
@@ -314,7 +389,7 @@ case "$MODE" in
   backend)
     report_step build
     echo "→ Building the server image..."
-    "${COMPOSE[@]}" build server
+    compose_build_services server
     report_step start
     echo "→ Starting the server..."
     "${COMPOSE[@]}" up -d --no-deps server
@@ -322,7 +397,7 @@ case "$MODE" in
   both)
     report_step build
     echo "→ Building the server and client images..."
-    "${COMPOSE[@]}" build server client
+    compose_build_services server client
     report_step start
     echo "→ Starting the server and client..."
     "${COMPOSE[@]}" up -d --no-deps server client
@@ -330,7 +405,7 @@ case "$MODE" in
   both-migrate)
     report_step build
     echo "→ Building the server and client images..."
-    "${COMPOSE[@]}" build server client
+    compose_build_services server client
 
     report_step migrate
     echo "→ Applying database migrations..."

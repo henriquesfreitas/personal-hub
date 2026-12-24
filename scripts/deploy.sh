@@ -88,17 +88,77 @@ if ((${#missing_vars[@]} > 0)); then
 fi
 
 COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
+BUILD_LOG_FILE=""
+trap 'rm -f "${BUILD_LOG_FILE:-}"' EXIT
+
+is_snapshot_extract_error() {
+  local log_file="$1"
+  grep -Eq 'failed to prepare extraction snapshot|parent snapshot sha256:[0-9a-f]+ does not exist' "$log_file"
+}
+
+compose_build_service() {
+  local service="$1"
+  local status=0
+  local initial_args=(build)
+  if [[ "$NO_CACHE" -eq 1 ]]; then
+    initial_args=(build --pull --no-cache)
+  fi
+  BUILD_LOG_FILE="$(mktemp)"
+
+  if "${COMPOSE[@]}" "${initial_args[@]}" "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  if ! is_snapshot_extract_error "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return "$status"
+  fi
+
+  echo "→ Detected Docker containerd snapshot extraction error building $service; retrying once..."
+  sleep 2
+
+  if "${COMPOSE[@]}" "${initial_args[@]}" "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  if [[ "$NO_CACHE" -eq 1 ]] || ! is_snapshot_extract_error "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return "$status"
+  fi
+
+  echo "→ Snapshot extraction error persisted for $service; retrying cleanly (--pull --no-cache)..."
+  if "${COMPOSE[@]}" build --pull --no-cache "$service" 2>&1 | tee "$BUILD_LOG_FILE"; then
+    rm -f "$BUILD_LOG_FILE"
+    BUILD_LOG_FILE=""
+    return 0
+  else
+    status=$?
+  fi
+
+  rm -f "$BUILD_LOG_FILE"
+  BUILD_LOG_FILE=""
+  return "$status"
+}
 
 echo ""
 echo "→ Domain: $DOMAIN"
 echo "→ Building and starting containers..."
 echo ""
 
-if [[ "$NO_CACHE" -eq 1 ]]; then
-  "${COMPOSE[@]}" build --no-cache
-else
-  "${COMPOSE[@]}" build
-fi
+# Build sequentially to avoid parallel containerd snapshotter races on the
+# shared Node base image and npm cache mount.
+compose_build_service server
+compose_build_service client
 
 "${COMPOSE[@]}" up -d --wait
 
