@@ -4,6 +4,7 @@ import type {
   PromotionCouponSource,
   PromotionWatch,
 } from '../../generated/prisma/client.js';
+import { getTodaySaoPauloIso } from '../../lib/date.js';
 import { ConflictError } from '../../lib/errors.js';
 import { toIsoOrNull, toNumberOrNull } from '../../lib/text.js';
 import {
@@ -20,13 +21,15 @@ import {
   type CouponMatchingResult,
   type WatchCouponCandidateGroup,
 } from './gemini-promotion-coupon-matcher.js';
-import type {
-  CouponSyncSummary,
-  CouponSyncWatchAlert,
-  OnPageCouponInfo,
-  PromotionCouponMatchDto,
-  PromotionCouponWatchInput,
-  StoreCouponTarget,
+import {
+  isProbableCouponConfidence,
+  PROBABLE_COUPON_CONFIDENCES,
+  type CouponSyncSummary,
+  type CouponSyncWatchAlert,
+  type OnPageCouponInfo,
+  type PromotionCouponMatchDto,
+  type PromotionCouponWatchInput,
+  type StoreCouponTarget,
 } from './promotion-coupon-types.js';
 
 export function serializeCouponMatch(row: PromotionCouponMatch): PromotionCouponMatchDto {
@@ -84,10 +87,12 @@ export function createPromotionCouponService(
   deps: PromotionCouponServiceDeps,
 ): PromotionCouponService {
   const { db } = deps;
+  const nowFn = deps.now ?? (() => new Date());
   const fetchCoupons = deps.fetchCoupons ?? ((targets: StoreCouponTarget[]) => fetchCouponsForStores(targets));
   const matchCoupons =
-    deps.matchCoupons ?? ((groups: readonly WatchCouponCandidateGroup[]) => matchCouponsWithGemini(groups));
-  const nowFn = deps.now ?? (() => new Date());
+    deps.matchCoupons ??
+    ((groups: readonly WatchCouponCandidateGroup[]) =>
+      matchCouponsWithGemini(groups, { todayIso: getTodaySaoPauloIso(nowFn()) }));
 
   let syncRunning = false;
 
@@ -164,13 +169,24 @@ export function createPromotionCouponService(
 
         const watchById = new Map(watchTargets.map((entry) => [entry.row.id, entry] as const));
         const seenFingerprintsByWatch = new Map<string, Set<string>>();
+        const rejectedFingerprintsByWatch = new Map<string, Set<string>>();
         let matchedCount = 0;
         let newMatchesCount = 0;
 
+        const recordRejected = (watchId: string, fingerprint: string): void => {
+          const rejectedSet = rejectedFingerprintsByWatch.get(watchId) ?? new Set<string>();
+          rejectedSet.add(fingerprint);
+          rejectedFingerprintsByWatch.set(watchId, rejectedSet);
+        };
+
         for (const decision of aiResult.decisions) {
-          if (!decision.applicable) continue;
           const watchEntry = watchById.get(decision.watchId);
           if (!watchEntry) continue;
+
+          if (!decision.applicable || !isProbableCouponConfidence(decision.confidence)) {
+            recordRejected(decision.watchId, decision.coupon.fingerprint);
+            continue;
+          }
 
           const estimate = calculateEstimatedCouponPrice(watchEntry.input.currentPrice, {
             discountType: decision.discountType,
@@ -179,7 +195,10 @@ export function createPromotionCouponService(
             maxDiscount: decision.maxDiscount,
           });
           // Guard against Gemini refining minSpend above currentPrice
-          if (estimate.meetsMinSpend === false) continue;
+          if (estimate.meetsMinSpend === false) {
+            recordRejected(decision.watchId, decision.coupon.fingerprint);
+            continue;
+          }
 
           const reachesTarget =
             estimate.estimatedPrice !== null &&
@@ -261,6 +280,9 @@ export function createPromotionCouponService(
           if (pelandoSucceededStores.has(target.storeKey)) cleanSources.push('PELANDO');
 
           const seenFingerprints = Array.from(seenFingerprintsByWatch.get(row.id) ?? []);
+          const rejectedFingerprints = Array.from(rejectedFingerprintsByWatch.get(row.id) ?? []).filter(
+            (fingerprint) => !seenFingerprintsByWatch.get(row.id)?.has(fingerprint),
+          );
 
           if (cleanSources.length > 0) {
             await db.promotionCouponMatch.updateMany({
@@ -276,6 +298,26 @@ export function createPromotionCouponService(
             });
           }
 
+          if (rejectedFingerprints.length > 0) {
+            await db.promotionCouponMatch.updateMany({
+              where: {
+                watchId: row.id,
+                isActive: true,
+                fingerprint: { in: rejectedFingerprints },
+              },
+              data: { isActive: false },
+            });
+          }
+
+          await db.promotionCouponMatch.updateMany({
+            where: {
+              watchId: row.id,
+              isActive: true,
+              confidence: { notIn: [...PROBABLE_COUPON_CONFIDENCES] },
+            },
+            data: { isActive: false },
+          });
+
           await db.promotionCouponMatch.updateMany({
             where: {
               watchId: row.id,
@@ -286,11 +328,12 @@ export function createPromotionCouponService(
           });
         }
 
-        // Gather all active, unnotified coupon matches across active watches for alerting
+        // Gather all active, probable, unnotified coupon matches across active watches for alerting
         const unnotifiedRows = await db.promotionCouponMatch.findMany({
           where: {
             watchId: { in: activeRows.map((row) => row.id) },
             isActive: true,
+            confidence: { in: [...PROBABLE_COUPON_CONFIDENCES] },
             notifiedAt: null,
           },
           orderBy: [{ reachesTarget: 'desc' }, { estimatedPrice: 'asc' }, { lastSeenAt: 'desc' }],
@@ -367,6 +410,13 @@ export function createPromotionCouponService(
         minSpend: onPageCoupon.minSpend,
         maxDiscount: onPageCoupon.maxDiscount,
       });
+      if (estimate.meetsMinSpend === false) {
+        await db.promotionCouponMatch.updateMany({
+          where: { watchId: watch.id, source: 'STORE_PAGE', isActive: true },
+          data: { isActive: false },
+        });
+        return;
+      }
       const reachesTarget =
         estimate.estimatedPrice !== null && estimate.estimatedPrice <= targetPrice;
 

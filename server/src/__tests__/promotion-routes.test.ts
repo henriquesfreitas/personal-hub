@@ -95,15 +95,73 @@ describe('promotion routes', () => {
     expect(fakeDb.promotionWatch.findMany).not.toHaveBeenCalled();
   });
 
-  it('lists promotion watches with computed isTargetReached', async () => {
+  it('lists promotion watches with computed isTargetReached and omits LOW-confidence coupons', async () => {
     const fakeDb = makeFakeDb();
-    fakeDb.promotionWatch.findMany.mockResolvedValueOnce([makeWatchRow()]);
+    const now = new Date('2026-12-13T12:00:00.000Z');
+    fakeDb.promotionWatch.findMany.mockResolvedValueOnce([
+      makeWatchRow({
+        coupons: [
+          {
+            id: 'c-high',
+            watchId: 'watch-1',
+            fingerprint: 'amazon:code:TECH10',
+            source: 'MELHORES_CARTOES',
+            sourceUrl: 'https://www.amazon.com.br/promo',
+            code: 'TECH10',
+            title: '10% OFF em eletrônicos',
+            description: null,
+            discountType: 'PERCENTAGE',
+            discountValue: { toNumber: () => 10 },
+            minSpend: null,
+            maxDiscount: null,
+            estimatedPrice: { toNumber: () => 522 },
+            reachesTarget: true,
+            confidence: 'HIGH',
+            aiReason: 'Válido em eletrônicos.',
+            expiresAt: null,
+            isActive: true,
+            firstSeenAt: now,
+            lastSeenAt: now,
+            notifiedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: 'c-low',
+            watchId: 'watch-1',
+            fingerprint: 'amazon:code:DOUBTFUL',
+            source: 'MELHORES_CARTOES',
+            sourceUrl: 'https://www.amazon.com.br/promo',
+            code: 'DOUBTFUL',
+            title: '20% OFF selecionados',
+            description: null,
+            discountType: 'PERCENTAGE',
+            discountValue: { toNumber: () => 20 },
+            minSpend: null,
+            maxDiscount: null,
+            estimatedPrice: { toNumber: () => 464 },
+            reachesTarget: true,
+            confidence: 'LOW',
+            aiReason: 'Baixa chance.',
+            expiresAt: null,
+            isActive: true,
+            firstSeenAt: now,
+            lastSeenAt: now,
+            notifiedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
+    ]);
 
     const res = await request(buildApp(fakeDb)).get('/api/promotions');
     expect(res.status).toBe(200);
     expect(res.body).toHaveLength(1);
     expect(res.body[0].isTargetReached).toBe(true);
     expect(res.body[0].currentPrice).toBe(580);
+    expect(res.body[0].coupons).toHaveLength(1);
+    expect(res.body[0].coupons[0].code).toBe('TECH10');
   });
 
   it('validates input and rejects private URLs on POST /api/promotions', async () => {

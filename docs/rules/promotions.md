@@ -40,7 +40,9 @@ Module rules for product price tracking, smart price-drop alerts, and coupon mat
   - **Melhores Cartões** (`melhorescartoes.com.br/cupom-desconto.html`),
   - **Pelando** (`pelando.com.br/cupons-de-descontos/<store>`), using direct HTTP with optional `SCRAPER_API_KEY` fallback (recording `BLOCKED` without bypassing challenges), and
   - **Amazon BR product pages** (`STORE_PAGE`), extracting public on-page clip-on coupon badges during price checks.
-- External candidate coupons are pre-filtered by store and minimum spend, then evaluated per product using Gemini (follows the shared Gemini quota/fallback policy in [`general.md`](general.md)).
+- External candidate coupons are pre-filtered by store and minimum spend, then evaluated per product using Gemini (follows the shared Gemini quota/fallback policy in [`general.md`](general.md)) to keep **only coupons that will probably work** at checkout:
+  - Gemini rejects mismatched categories/brands, curated "produtos selecionados" / "itens participantes" lists unless the product is clearly included, restrictive account/payment gates (first purchase, selected accounts, exclusive co-branded cards unless mentioned in watch notes), non-discount/codeless promo links, expired coupons, unmet minimum spend, and uncertain (`LOW`-confidence) matches.
+  - Only probable matches (`HIGH`, `MEDIUM`, `ON_PAGE`, or strict deterministic `KEYWORD_ONLY` fallback when Gemini is unavailable) are persisted as active, returned by the API, alerted, and shown in the UI; `LOW`-confidence or AI-rejected coupons are excluded and deactivated.
 - Matched coupons are persisted in `PromotionCouponMatch` with an `estimatedPrice` clearly marked as **unverified at checkout**.
 - `notifiedAt` is persisted only after alert delivery succeeds so the same coupon is not re-alerted daily.
-- Stale coupon matches are deactivated (`isActive = false`) only when their source fetch succeeds cleanly or their expiration timestamp passes.
+- Stale coupon matches are deactivated (`isActive = false`) when their source fetch succeeds cleanly, when the AI explicitly rejects them, when they have `LOW` confidence, or when their expiration timestamp passes.

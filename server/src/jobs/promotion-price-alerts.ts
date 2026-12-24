@@ -119,7 +119,7 @@ export function buildPromotionAlertText(
       }),
     );
   } else if (couponAlerts.length > 0) {
-    lines.push(`🏷️ Finance Manager — possible coupons found (${checkedAt} Brasília time)`);
+    lines.push(`🏷️ Finance Manager — likely coupons found (${checkedAt} Brasília time)`);
   } else {
     lines.push(`⚠️ Finance Manager — promotion check errors (${checkedAt} Brasília time)`);
   }
@@ -128,8 +128,8 @@ export function buildPromotionAlertText(
     lines.push(
       '',
       alerts.length > 0
-        ? `🏷️ Possible coupons (${String(couponAlerts.length)} — unverified at checkout):`
-        : `Possible coupons (${String(couponAlerts.length)} — unverified at checkout):`,
+        ? `🏷️ Likely coupons (${String(couponAlerts.length)} — unverified at checkout):`
+        : `Likely coupons (${String(couponAlerts.length)} — unverified at checkout):`,
       ...couponAlerts.flatMap((entry) => formatCouponLineBlock(entry)),
     );
   }
@@ -194,7 +194,7 @@ export function buildPromotionStdoutSummary(
 
   const watchesWithCoupons = active.filter((watch) => watch.coupons.length > 0);
   if (watchesWithCoupons.length > 0) {
-    lines.push('', `Possible coupons (${String(watchesWithCoupons.length)} product(s)):`);
+    lines.push('', `Likely coupons (${String(watchesWithCoupons.length)} product(s)):`);
     for (const watch of watchesWithCoupons) {
       const couponLabels = watch.coupons.slice(0, 3).map((coupon) => {
         const code = coupon.code ?? 'link/page';
@@ -311,7 +311,7 @@ async function sendPromotionAlertEmail(
       : alerts.length > 0
         ? 'Finance Manager — promotion price alert'
         : couponAlerts.length > 0
-          ? 'Finance Manager — possible coupons found'
+          ? 'Finance Manager — likely coupons found'
           : 'Finance Manager — promotion check errors';
 
   const subject =
@@ -320,14 +320,14 @@ async function sendPromotionAlertEmail(
       : alerts.length > 0
         ? '[Finance Manager] Promotion price alert (Telegram delivery failed)'
         : couponAlerts.length > 0
-          ? '[Finance Manager] Possible promotion coupons found (Telegram delivery failed)'
+          ? '[Finance Manager] Likely promotion coupons found (Telegram delivery failed)'
           : '[Finance Manager] Promotion check errors (Telegram delivery failed)';
 
   const intro =
     alerts.length > 0
       ? `Checked ${escapeHtml(checkedAt)} (Brasília time). These tracked products reached your target price:`
       : couponAlerts.length > 0
-        ? `Checked ${escapeHtml(checkedAt)} (Brasília time). Possible coupons were found for your tracked products (verify eligibility at checkout):`
+        ? `Checked ${escapeHtml(checkedAt)} (Brasília time). Likely working coupons were found for your tracked products (verify eligibility at checkout):`
         : `Checked ${escapeHtml(checkedAt)} (Brasília time). One or more active promotion checks failed or were blocked:`;
 
   const alertsSection =
@@ -342,7 +342,7 @@ async function sendPromotionAlertEmail(
 
   const couponsSection =
     couponAlerts.length > 0
-      ? `${alerts.length > 0 ? '<h3 style="margin-top:20px">Possible coupons (unverified at checkout)</h3>' : ''}
+      ? `${alerts.length > 0 ? '<h3 style="margin-top:20px">Likely coupons (unverified at checkout)</h3>' : ''}
         <table style="border-collapse:collapse;width:100%;text-align:left">
           <thead><tr style="background:#ecfdf5">
             <th style="padding:10px">Product</th><th style="padding:10px">Coupon</th><th style="padding:10px">Est. price</th>

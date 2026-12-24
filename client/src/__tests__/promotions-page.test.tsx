@@ -84,6 +84,29 @@ const sampleWatches: PromotionWatch[] = [
         lastSeenAt: '2026-12-13T12:00:00.000Z',
         notifiedAt: null,
       },
+      {
+        id: 'match-low',
+        watchId: 'w-1',
+        fingerprint: 'amazon:code:UNLIKELY20',
+        source: 'PELANDO',
+        sourceUrl: 'https://www.pelando.com.br/cupons-de-descontos/amazon',
+        code: 'UNLIKELY20',
+        title: '20% OFF em itens selecionados',
+        description: null,
+        discountType: 'PERCENTAGE',
+        discountValue: 20,
+        minSpend: null,
+        maxDiscount: null,
+        estimatedPrice: 439.92,
+        reachesTarget: true,
+        confidence: 'LOW',
+        aiReason: 'Baixa chance de funcionar.',
+        expiresAt: null,
+        isActive: true,
+        firstSeenAt: '2026-12-13T12:00:00.000Z',
+        lastSeenAt: '2026-12-13T12:00:00.000Z',
+        notifiedAt: null,
+      },
     ],
   },
   {
@@ -243,7 +266,7 @@ describe('PromotionsPage', () => {
     expect(screen.getByText('Buscar cupons')).toBeInTheDocument();
   });
 
-  it('displays possible coupons on active watches and triggers on-demand coupon check', async () => {
+  it('displays only likely coupons on active watches and triggers on-demand coupon check', async () => {
     const checkCouponsSpy = vi.spyOn(promoApi, 'checkPromotionCoupons').mockResolvedValue({
       checkedSources: 2,
       couponsFound: 8,
@@ -264,7 +287,9 @@ describe('PromotionsPage', () => {
 
     expect(screen.getByText('10% OFF em eletrônicos no app')).toBeInTheDocument();
     expect(screen.getByText('Melhores Cartões')).toBeInTheDocument();
-    expect(screen.getByText(/1 possible coupon/i)).toBeInTheDocument();
+    expect(screen.getByText('AI: High chance')).toBeInTheDocument();
+    expect(screen.getByText(/1 likely coupon/i)).toBeInTheDocument();
+    expect(screen.queryByText('UNLIKELY20')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Check coupons/i }));
     await waitFor(() => {

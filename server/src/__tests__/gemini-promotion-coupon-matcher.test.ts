@@ -54,7 +54,7 @@ const unrelatedCoupon: ScrapedCoupon = {
 };
 
 describe('gemini-promotion-coupon-matcher', () => {
-  it('filters unrelated verticals and min-spend mismatches in deterministic keyword fallback', () => {
+  it('filters unrelated verticals, restricted selections, account gates, codeless/no-discount promos, and min-spend mismatches in deterministic keyword fallback', () => {
     const kept = evaluateCouponWithKeywords(sampleWatch, generalCoupon);
     expect(kept.applicable).toBe(true);
     expect(kept.confidence).toBe('KEYWORD_ONLY');
@@ -67,6 +67,35 @@ describe('gemini-promotion-coupon-matcher', () => {
       minSpend: 1000,
     });
     expect(minSpendRejected.applicable).toBe(false);
+
+    const selectedListRejected = evaluateCouponWithKeywords(sampleWatch, {
+      ...generalCoupon,
+      title: '15% OFF em produtos selecionados',
+      description: 'Válido apenas na lista selecionada',
+    });
+    expect(selectedListRejected.applicable).toBe(false);
+
+    const firstPurchaseRejected = evaluateCouponWithKeywords(sampleWatch, {
+      ...generalCoupon,
+      title: 'R$ 50 OFF na primeira compra no app',
+      coverage: 'all_site',
+    });
+    expect(firstPurchaseRejected.applicable).toBe(false);
+
+    const noDiscountRejected = evaluateCouponWithKeywords(sampleWatch, {
+      ...generalCoupon,
+      title: 'Frete grátis em compras acima de R$ 99',
+      discountType: 'UNKNOWN',
+      discountValue: null,
+    });
+    expect(noDiscountRejected.applicable).toBe(false);
+
+    const codelessNonSitewideRejected = evaluateCouponWithKeywords(sampleWatch, {
+      ...generalCoupon,
+      code: null,
+      coverage: 'by_category',
+    });
+    expect(codelessNonSitewideRejected.applicable).toBe(false);
   });
 
   it('uses Gemini JSON response when GEMINI_API_KEY is configured', async () => {
@@ -195,5 +224,90 @@ describe('gemini-promotion-coupon-matcher', () => {
     expect(result.aiStatus).toBe('SKIPPED');
     expect(result.decisions.filter((d) => d.applicable)).toHaveLength(1);
     expect(result.decisions[0]?.confidence).toBe('KEYWORD_ONLY');
+  });
+
+  it('rejects LOW-confidence and omitted coupons even if Gemini marks them applicable or skips them', async () => {
+    const doubtfulCoupon: ScrapedCoupon = {
+      ...generalCoupon,
+      fingerprint: 'amazon:code:SELECIONADOS20',
+      code: 'SELECIONADOS20',
+      title: '20% OFF em produtos selecionados',
+      description: 'Válido apenas em itens participantes',
+    };
+    const omittedCoupon: ScrapedCoupon = {
+      ...generalCoupon,
+      fingerprint: 'amazon:code:OMITTED10',
+      code: 'OMITTED10',
+      title: '10% OFF no app',
+    };
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      decisions: [
+                        {
+                          fingerprint: 'amazon:code:TECH10',
+                          applicable: true,
+                          confidence: 'HIGH',
+                          reason: 'Kindle é eletrônico; cupom compatível no app.',
+                        },
+                        {
+                          fingerprint: 'amazon:code:SELECIONADOS20',
+                          applicable: true,
+                          confidence: 'LOW',
+                          reason: 'Restrito a produtos selecionados; baixa chance de funcionar.',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const result = await matchCouponsWithGemini(
+      [{ watch: sampleWatch, coupons: [generalCoupon, doubtfulCoupon, omittedCoupon] }],
+      {
+        apiKey: 'test-gemini-key',
+        todayIso: '2026-12-24',
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        interBatchDelayMs: 0,
+      },
+    );
+
+    expect(result.aiStatus).toBe('OK');
+    expect(result.decisions).toHaveLength(3);
+    expect(result.decisions[0]).toMatchObject({
+      applicable: true,
+      confidence: 'HIGH',
+    });
+    expect(result.decisions[1]).toMatchObject({
+      applicable: false,
+      confidence: 'LOW',
+    });
+    expect(result.decisions[2]).toMatchObject({
+      applicable: false,
+      confidence: 'LOW',
+    });
+
+    const requestBody = JSON.parse(
+      (fetchImpl.mock.calls[0]?.[1] as { body: string }).body,
+    ) as { contents: Array<{ parts: Array<{ text: string }> }> };
+    const sentPayload = JSON.parse(requestBody.contents[0]?.parts[0]?.text ?? '{}') as {
+      todayIso: string;
+      candidateCoupons: Array<{ sourceUrl?: string }>;
+    };
+    expect(sentPayload.todayIso).toBe('2026-12-24');
+    expect(sentPayload.candidateCoupons[0]?.sourceUrl).toBe('https://www.amazon.com.br/promo');
   });
 });

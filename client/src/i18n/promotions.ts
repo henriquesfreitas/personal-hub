@@ -62,18 +62,23 @@ export const promotionsCopy = {
     checkingCoupons: 'Checking coupons...',
     checkedCouponsToast: (matched: number, totalFound: number) =>
       matched > 0
-        ? `Found ${String(matched)} possible coupon match(es) from ${String(totalFound)} store coupon(s)`
-        : `Checked ${String(totalFound)} store coupon(s) — no plausible matches found`,
+        ? `Found ${String(matched)} likely coupon match(es) from ${String(totalFound)} store coupon(s)`
+        : `Checked ${String(totalFound)} store coupon(s) — no likely matches found`,
     couponsSectionTitle: (count: number) =>
       count === 1
-        ? '1 possible coupon (verify at checkout)'
-        : `${String(count)} possible coupons (verify at checkout)`,
+        ? '1 likely coupon (verify at checkout)'
+        : `${String(count)} likely coupons (verify at checkout)`,
     couponCopyCode: 'Copy code',
     couponCodeCopied: (code: string) => `Copied coupon ${code}`,
     couponLinkOnly: 'Link / on-page',
     couponEstPrice: 'Est.',
     couponReachesTarget: 'Reaches target (est.)',
     couponOpenSource: 'Open coupon',
+    couponConfidenceLabels: {
+      HIGH: 'AI: High chance',
+      MEDIUM: 'AI: Likely',
+      KEYWORD_ONLY: 'Rule filter (no AI)',
+    } as Record<string, string>,
     couponSources: {
       MELHORES_CARTOES: 'Melhores Cartões',
       PELANDO: 'Pelando',
@@ -177,18 +182,23 @@ export const promotionsCopy = {
     checkingCoupons: 'Buscando cupons...',
     checkedCouponsToast: (matched: number, totalFound: number) =>
       matched > 0
-        ? `${String(matched)} possível(is) cupom(ns) encontrado(s) entre ${String(totalFound)} da loja`
-        : `${String(totalFound)} cupom(ns) verificado(s) — nenhum compatível encontrado`,
+        ? `${String(matched)} cupom(ns) provável(is) encontrado(s) entre ${String(totalFound)} da loja`
+        : `${String(totalFound)} cupom(ns) verificado(s) — nenhum com boa chance de funcionar`,
     couponsSectionTitle: (count: number) =>
       count === 1
-        ? '1 possível cupom (confirmar no checkout)'
-        : `${String(count)} possíveis cupons (confirmar no checkout)`,
+        ? '1 cupom provável (confirmar no checkout)'
+        : `${String(count)} cupons prováveis (confirmar no checkout)`,
     couponCopyCode: 'Copiar código',
     couponCodeCopied: (code: string) => `Cupom ${code} copiado`,
     couponLinkOnly: 'Link / na página',
     couponEstPrice: 'Est.',
     couponReachesTarget: 'Atinge o alvo (est.)',
     couponOpenSource: 'Abrir cupom',
+    couponConfidenceLabels: {
+      HIGH: 'IA: Alta chance',
+      MEDIUM: 'IA: Provável',
+      KEYWORD_ONLY: 'Filtro sem IA',
+    } as Record<string, string>,
     couponSources: {
       MELHORES_CARTOES: 'Melhores Cartões',
       PELANDO: 'Pelando',

@@ -88,6 +88,20 @@ export interface PromotionCouponWatchInput {
   notes: string | null;
 }
 
+export const PROBABLE_COUPON_CONFIDENCES = [
+  'HIGH',
+  'MEDIUM',
+  'ON_PAGE',
+  'KEYWORD_ONLY',
+] as const;
+
+export type ProbableCouponConfidence = (typeof PROBABLE_COUPON_CONFIDENCES)[number];
+
+export function isProbableCouponConfidence(confidence: string | null | undefined): boolean {
+  if (!confidence) return false;
+  return (PROBABLE_COUPON_CONFIDENCES as readonly string[]).includes(confidence);
+}
+
 export type CouponAiStatus = 'OK' | 'PARTIAL' | 'FAILED' | 'SKIPPED';
 
 export interface CouponSyncWatchAlert {

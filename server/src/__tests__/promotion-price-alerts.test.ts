@@ -566,7 +566,7 @@ describe('promotion-price-alerts job', () => {
 
     const requestInit = fetchFn.mock.calls[0]?.[1] as { body: string };
     const body = JSON.parse(requestInit.body) as { text: string };
-    expect(body.text).toContain('possible coupons found');
+    expect(body.text).toContain('likely coupons found');
     expect(body.text).toContain('TECH10');
     expect(body.text).toContain('reaches target!');
     expect(body.text).toContain('verify at checkout');

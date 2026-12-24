@@ -190,4 +190,67 @@ describe('promotion-coupon-service', () => {
       data: { notifiedAt },
     });
   });
+
+  it('ignores LOW-confidence decisions and deactivates previously stored rejected coupons', async () => {
+    const fakeDb = makeFakeDb();
+    const now = new Date('2026-12-20T12:15:00.000Z');
+    fakeDb.promotionWatch.findMany.mockResolvedValueOnce([makeWatchRow()]);
+    fakeDb.promotionCouponMatch.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.promotionCouponMatch.findMany.mockResolvedValueOnce([]);
+
+    const service = createPromotionCouponService({
+      db: fakeDb as unknown as PrismaClient,
+      now: () => now,
+      fetchCoupons: vi.fn().mockResolvedValue({
+        coupons: [sampleCoupon],
+        sourceLogs: [
+          {
+            source: 'MELHORES_CARTOES',
+            target: 'https://www.melhorescartoes.com.br/cupom-desconto.html',
+            storeKey: null,
+            status: 'OK',
+            couponsFound: 1,
+            provider: 'direct',
+            errorMessage: null,
+          },
+        ],
+      }),
+      matchCoupons: vi.fn().mockResolvedValue({
+        provider: 'gemini',
+        modelUsed: 'gemini-3.5-flash-lite',
+        aiStatus: 'OK',
+        aiErrorMessage: null,
+        limitations: [],
+        decisions: [
+          {
+            watchId: 'watch-1',
+            coupon: sampleCoupon,
+            applicable: true,
+            confidence: 'LOW',
+            aiReason: 'Baixa probabilidade de funcionar.',
+            discountType: 'PERCENTAGE',
+            discountValue: 10,
+            minSpend: 300,
+            maxDiscount: null,
+          },
+        ],
+      }),
+    });
+
+    const summary = await service.syncCouponsForActiveWatches();
+
+    expect(summary.matchedCount).toBe(0);
+    expect(summary.newMatchesCount).toBe(0);
+    expect(fakeDb.promotionCouponMatch.upsert).not.toHaveBeenCalled();
+    expect(fakeDb.promotionCouponMatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          watchId: 'watch-1',
+          isActive: true,
+          fingerprint: { in: ['amazon:code:TECH10'] },
+        }),
+        data: { isActive: false },
+      }),
+    );
+  });
 });

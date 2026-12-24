@@ -109,6 +109,9 @@ export function PromotionsPage(): React.JSX.Element {
             .join(' · '),
         );
       }
+      if (result.limitations.length > 0) {
+        toast.warning(result.limitations.join(' · '));
+      }
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : copy.actionError);
     }

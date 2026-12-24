@@ -64,6 +64,7 @@ export function ActivePromotionCard({
       ? ((watch.currentPrice - watch.targetPrice) / watch.targetPrice) * 100
       : null;
   const safeWatchUrl = safeHttpUrl(watch.url);
+  const probableCoupons = (watch.coupons ?? []).filter((coupon) => coupon.confidence !== 'LOW');
 
   return (
     <article
@@ -170,17 +171,18 @@ export function ActivePromotionCard({
             <p className="text-xs text-destructive">{watch.lastFetchError}</p>
           )}
 
-          {watch.coupons && watch.coupons.length > 0 && (
+          {probableCoupons.length > 0 && (
             <div className="mt-2 space-y-2 rounded-md border border-dashed border-primary/30 bg-primary/5 p-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
                 <Ticket className="h-3.5 w-3.5 shrink-0" />
-                <span>{copy.couponsSectionTitle(watch.coupons.length)}</span>
+                <span>{copy.couponsSectionTitle(probableCoupons.length)}</span>
               </div>
               <ul className="space-y-2">
-                {watch.coupons.map((coupon) => {
+                {probableCoupons.map((coupon) => {
                   const isCopied = copiedCodeKey === coupon.id;
                   const couponCode = coupon.code;
                   const safeCouponUrl = safeHttpUrl(coupon.sourceUrl);
+                  const confidenceLabel = copy.couponConfidenceLabels[coupon.confidence];
                   return (
                     <li
                       key={coupon.id}
@@ -210,6 +212,18 @@ export function ActivePromotionCard({
                           <Badge variant="secondary" className="text-[11px]">
                             {copy.couponSources[coupon.source]}
                           </Badge>
+                          {confidenceLabel && (
+                            <Badge
+                              variant={coupon.confidence === 'HIGH' ? 'secondary' : 'outline'}
+                              className={
+                                coupon.confidence === 'HIGH'
+                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-[11px] text-emerald-700 dark:text-emerald-300'
+                                  : 'text-[11px]'
+                              }
+                            >
+                              {confidenceLabel}
+                            </Badge>
+                          )}
                           {coupon.estimatedPrice !== null && (
                             <Badge
                               variant={coupon.reachesTarget ? 'default' : 'outline'}

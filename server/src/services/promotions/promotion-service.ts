@@ -18,7 +18,11 @@ import {
   serializeCouponMatch,
   type PromotionCouponService,
 } from './promotion-coupon-service.js';
-import type { PromotionCouponMatchDto } from './promotion-coupon-types.js';
+import {
+  isProbableCouponConfidence,
+  PROBABLE_COUPON_CONFIDENCES,
+  type PromotionCouponMatchDto,
+} from './promotion-coupon-types.js';
 import {
   fetchProductPrice,
   type PriceFetchOutcome,
@@ -142,7 +146,11 @@ export function serializeWatch(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     isTargetReached,
-    coupons: Array.isArray(row.coupons) ? row.coupons.map(serializeCouponMatch) : [],
+    coupons: Array.isArray(row.coupons)
+      ? row.coupons
+          .filter((coupon) => coupon.isActive && isProbableCouponConfidence(coupon.confidence))
+          .map(serializeCouponMatch)
+      : [],
   };
 }
 
@@ -189,7 +197,10 @@ export function createPromotionService(deps: PromotionServiceDeps): PromotionSer
 
   const activeCouponsInclude = {
     coupons: {
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        confidence: { in: [...PROBABLE_COUPON_CONFIDENCES] },
+      },
       orderBy: [
         { reachesTarget: 'desc' as const },
         { estimatedPrice: 'asc' as const },
