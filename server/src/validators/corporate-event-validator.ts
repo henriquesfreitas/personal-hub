@@ -39,6 +39,7 @@ export const corporateEventSuggestedActionSchema = z.object({
   renameTicker: z.boolean().default(false),
   newTicker: stockTickerSchema.nullable().default(null),
   suggestedComment: z.string().trim().max(10000).default(''),
+  importanceReason: z.string().trim().max(500).nullable().default(null),
   alreadyAppliedOrderId: z.string().nullable().default(null),
   alreadyAppliedOrderSummary: z.string().max(300).nullable().default(null),
 });

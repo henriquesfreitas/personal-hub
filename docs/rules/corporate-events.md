@@ -5,8 +5,11 @@ Module rules for automated and on-demand detection and approval of stock/FII/ETF
 ## Monitored scope & event types
 
 - Monitors active `STOCK` investments (including FIIs and ETFs) daily and on-demand.
-- **Tracked event types**: `SPLIT` (*desdobramento*), `REVERSE_SPLIT` (*grupamento*), `BONUS` (*bonificação*), `INCORPORATION`, `TICKER_CHANGE`, `VOTING` (AGE/AGO/*consulta formal*), `MATERIAL_FACT` (*fato relevante*), `SUBSCRIPTION` (*subscrição*), `SPIN_OFF` (*cisão*), `OPA_DELISTING`, `AMORTIZATION`, and `OTHER` material events.
-- **Excluded**: routine cash dividends, JCP, and monthly FII yield distributions are explicitly excluded.
+- **Tracked event types**: `SPLIT` (*desdobramento*), `REVERSE_SPLIT` (*grupamento*), `BONUS` (*bonificação*), `INCORPORATION` (*fusão* / *incorporação*), `TICKER_CHANGE`, `VOTING` (material AGE/AGO/*consulta formal* agendas only), `MATERIAL_FACT` (high-impact *fato relevante* only), `SUBSCRIPTION` (*subscrição*), `SPIN_OFF` (*cisão*), `OPA_DELISTING`, `AMORTIZATION`, and `OTHER` high-impact structural events.
+- **Importance filtering & exclusions**:
+  - Routine cash dividends, JCP, monthly FII yield distributions, and purely procedural voting companion filings (*boletim de voto a distância*, voting tally maps, participation manuals, attendance sheets) are excluded deterministically.
+  - Gemini AI analyzes the materiality (`importanceReason` + `isImportant`) of every unstructured filing, especially `VOTING` (AGE/AGO/*consulta formal*) and `MATERIAL_FACT`/`OTHER`: only major structural/patrimonial changes or high-impact votes (e.g., mergers/*fusão*, *incorporação*, *cisão*, splits/reverse splits/bonuses, ticker/share-class/B3-segment changes, subscriptions/new unit issuances, OPA/delisting/fund liquidation, capital reduction/amortization, FII manager/administrator/fee/investment-policy changes, control changes, judicial recovery) produce alerts.
+  - Less important / routine votings (routine annual AGO account approvals, board/fiscal-council/auditor elections, management compensation/ILP, minor bureaucratic bylaw updates, generic assemblies without a material agenda) and routine market notices are suppressed (`isImportant = false`).
 - **Investment eligibility**: an investment is monitored when `archivedAt === null`, `type === 'STOCK'`, and at least one of:
   - computed position `quantity > 0`,
   - planned buy `targetBuyQuantity > 0`, or
@@ -21,7 +24,7 @@ Module rules for automated and on-demand detection and approval of stock/FII/ETF
   3. CVM Dados Abertos IPE filings (for stocks)
   4. B3 Fundos.NET / FNET filings (for FIIs and ETFs)
 - Pipeline: deterministic pre-filtering → cross-source deduplication → Gemini analysis (follows the shared Gemini quota/fallback policy in [`general.md`](general.md)).
-- When `GEMINI_API_KEY` is unset or Gemini fails, structured Yahoo/B3 splits, reverse splits, and bonuses still produce exact `DETERMINISTIC` suggestions while unstructured CVM/FNET filings fall back to `KEYWORD_ONLY` classification and record run limitations.
+- When `GEMINI_API_KEY` is unset or Gemini fails, structured Yahoo/B3 splits, reverse splits, and bonuses still produce exact `DETERMINISTIC` suggestions while unstructured CVM/FNET filings fall back to `KEYWORD_ONLY` classification (requiring explicit high-impact structural keywords for `VOTING`/`MATERIAL_FACT`/`OTHER` to set `isImportant = true`) and record run limitations.
 - **Duplicate-order guard**: before proposing a `SPLIT` or `BONUS` order, the analyzer checks existing orders on the investment within **±5 calendar days** of `eventDate` (within 1% factor tolerance for `SPLIT`, or any `BONUS` order in the window). When a match exists, the suggestion includes `alreadyAppliedOrderId` and warns the user to avoid accidental duplicate application.
 
 ## Approval, dismissal & lifecycle
@@ -40,3 +43,4 @@ Module rules for automated and on-demand detection and approval of stock/FII/ETF
 
 - Runs daily at **12:30 UTC (09:30 `America/Sao_Paulo`)**.
 - Follows the shared notification delivery rules in [`general.md`](general.md): notifies only when unnotified `PENDING` events exist or when a run ends in `PARTIAL` or `FAILED` status.
+- Telegram notifications (and `/show events`) render a short list containing only each stock ticker and why the event is important (using AI `importanceReason` or a concise fallback), directing the user to open the web app for full details, source links, and approval controls.

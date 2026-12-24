@@ -37,6 +37,7 @@ export interface CorporateEventSuggestedAction {
   renameTicker: boolean;
   newTicker: string | null;
   suggestedComment: string;
+  importanceReason?: string | null;
   alreadyAppliedOrderId: string | null;
   alreadyAppliedOrderSummary: string | null;
 }

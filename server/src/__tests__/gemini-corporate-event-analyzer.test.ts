@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   analyzeCorporateEventsWithGemini,
+  buildCorporateEventSystemInstruction,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
 } from '../services/corporate-events/gemini-corporate-event-analyzer.js';
@@ -240,6 +241,7 @@ describe('analyzeCorporateEventsWithGemini', () => {
       sourceName: 'CVM Dados Abertos (IPE)',
       typeHint: 'VOTING',
       isStructured: false,
+      category: 'Assembleia',
       splitFactorHint: null,
       title: 'Convocação de AGE',
       rawDetails: 'Assembleia Geral Extraordinária',
@@ -274,6 +276,120 @@ describe('analyzeCorporateEventsWithGemini', () => {
 
     const votingEvt = result.events.find((e) => e.type === 'VOTING');
     expect(votingEvt?.aiConfidence).toBe('KEYWORD_ONLY');
+    expect(votingEvt?.isImportant).toBe(false);
     expect(votingEvt?.suggestedAction.applyOrder).toBe(false);
+  });
+
+  it('instructs Gemini to analyze voting/change importance and separates material mergers from routine votings', async () => {
+    const instruction = buildCorporateEventSystemInstruction('2026-12-24');
+    expect(instruction).toContain('importanceReason');
+    expect(instruction).toContain('fusão');
+    expect(instruction).toContain('incorporação');
+    expect(instruction).toContain('Marque isImportant=false para votações rotineiras ou de baixa importância');
+
+    const target = makeTarget();
+    const routineAgo = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:ago-routine',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'VOTING',
+      isStructured: false,
+      category: 'Assembleia',
+      splitFactorHint: null,
+      title: 'Assembleia — AGO — Aprovação de contas e eleição do conselho',
+      rawDetails: 'Categoria: Assembleia | Tipo: AGO | Assunto: Aprovação de contas e remuneração global',
+    });
+    const mergerAge = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:age-merger',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'INCORPORATION',
+      isStructured: false,
+      category: 'Assembleia',
+      splitFactorHint: null,
+      title: 'Assembleia — AGE — Aprovação de fusão e incorporação de ações',
+      rawDetails: 'Categoria: Assembleia | Tipo: AGE | Assunto: Fusão e incorporação societária',
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          fingerprint: routineAgo.fingerprint,
+          importanceReason: 'AGO rotineira apenas para aprovação de contas e remuneração.',
+          isImportant: false,
+          type: 'VOTING',
+          confidence: 'HIGH',
+          title: 'AGO rotineira de ITUB3',
+          summary: 'Aprovação de contas anuais e eleição do conselho.',
+          eventDate: '2026-12-15',
+        },
+        {
+          fingerprint: mergerAge.fingerprint,
+          importanceReason: 'AGE delibera sobre fusão e incorporação societária com impacto estrutural.',
+          isImportant: true,
+          type: 'INCORPORATION',
+          confidence: 'HIGH',
+          title: 'AGE de fusão e incorporação — ITUB3',
+          summary: 'Votação de fusão e incorporação societária.',
+          eventDate: '2026-12-15',
+        },
+      ]),
+    );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [routineAgo, mergerAge],
+      new Map([['inv-1', target]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(result.aiStatus).toBe('OK');
+    expect(result.events).toHaveLength(2);
+    expect(result.events.find((e) => e.fingerprint === routineAgo.fingerprint)?.isImportant).toBe(false);
+    const mergerEvent = result.events.find((e) => e.fingerprint === mergerAge.fingerprint);
+    expect(mergerEvent?.isImportant).toBe(true);
+    expect(mergerEvent?.suggestedAction.importanceReason).toBe(
+      'AGE delibera sobre fusão e incorporação societária com impacto estrutural.',
+    );
+  });
+
+  it('in KEYWORD_ONLY fallback (no API key), keeps merger/incorporation votes important and filters out routine AGO votes', async () => {
+    const target = makeTarget();
+    const routineAgo = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:ago-routine',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'VOTING',
+      isStructured: false,
+      category: 'Assembleia',
+      splitFactorHint: null,
+      title: 'Assembleia — AGO — Aprovação das demonstrações financeiras',
+      rawDetails: 'Aprovação de contas e eleição do conselho fiscal',
+    });
+    const mergerAge = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:age-merger',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'VOTING',
+      isStructured: false,
+      category: 'Assembleia',
+      splitFactorHint: null,
+      title: 'Assembleia — AGE — Deliberação sobre fusão e incorporação',
+      rawDetails: 'Assunto: Fusão societária',
+    });
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [routineAgo, mergerAge],
+      new Map([['inv-1', target]]),
+      { apiKey: '' },
+    );
+
+    expect(result.aiStatus).toBe('SKIPPED');
+    expect(result.events.find((e) => e.fingerprint === routineAgo.fingerprint)?.isImportant).toBe(false);
+    expect(result.events.find((e) => e.fingerprint === mergerAge.fingerprint)?.isImportant).toBe(true);
   });
 });

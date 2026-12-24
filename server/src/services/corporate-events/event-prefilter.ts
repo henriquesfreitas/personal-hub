@@ -74,14 +74,20 @@ const HIGH_SIGNAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
   /\bsplit\b/,
   /\bbonificacao\b/,
   /\bincorporacao\b/,
+  /\bfusao\b/,
+  /\bmerger\b/,
+  /\bcombinacao de negocios\b/,
+  /\breorganizacao societaria\b/,
   /\bcisao\b/,
   /\bspin[\s-]?off\b/,
   /\bsubscricao\b/,
   /\bdireito de preferencia\b/,
   /\boferta publica de aquisicao\b/,
   /\bopa\b/,
+  /\bfechamento de capital\b/,
   /\bcancelamento de registro\b/,
   /\bdeslistagem\b/,
+  /\bliquidacao\b/,
   /\bmudanca de ticker\b/,
   /\balteracao de codigo de negociacao\b/,
   /\bcodigo de negociacao\b/,
@@ -92,6 +98,78 @@ const HIGH_SIGNAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
   /\b(?:age|ago)\b/,
   /\bfato relevante\b/,
 ];
+
+/**
+ * Purely procedural voting companion documents (ballots, vote tallies, attendance sheets,
+ * participation manuals) that duplicate an assembly without being the main notice/resolution.
+ */
+const PROCEDURAL_VOTING_DOCUMENT_PATTERNS: readonly RegExp[] = [
+  /\bboletim de voto a distancia\b/,
+  /\bmapa(?:s)?\s+(?:final|sintetico|analitico|detalhado)?\s*(?:de\s+)?votacao\b/,
+  /\bmapa(?:s)?\s+de\s+votacao\s+(?:sintetico|analitico|detalhado|final)\b/,
+  /\bmanual\s+(?:de|para)\s+participacao\b/,
+  /\blista\s+de\s+presenca\b/,
+];
+
+/**
+ * High-impact corporate/structural keywords used in deterministic KEYWORD_ONLY fallback
+ * when Gemini is unavailable so routine AGOs and minor market notices do not trigger alerts.
+ */
+const IMPORTANT_STRUCTURAL_EVENT_PATTERNS: readonly RegExp[] = [
+  /\bdesdobramento\b/,
+  /\bgrupamento\b/,
+  /\binplit\b/,
+  /\bsplit\b/,
+  /\breverse[\s-]?split\b/,
+  /\bbonificacao\b/,
+  /\bincorporacao\b/,
+  /\bfusao\b/,
+  /\bmerger\b/,
+  /\bcombinacao de negocios\b/,
+  /\breorganizacao societaria\b/,
+  /\breestruturacao societaria\b/,
+  /\bcisao\b/,
+  /\bspin[\s-]?off\b/,
+  /\bsubscricao\b/,
+  /\bdireito de preferencia\b/,
+  /\baumento de capital\b/,
+  /\breducao de capital\b/,
+  /\bemissao de (?:novas )?cotas\b/,
+  /\boferta publica de aquisicao\b/,
+  /\bopa\b/,
+  /\bfechamento de capital\b/,
+  /\bcancelamento de registro\b/,
+  /\bdeslistagem\b/,
+  /\bliquidacao\b/,
+  /\bencerramento do fundo\b/,
+  /\bmudanca de ticker\b/,
+  /\balteracao de codigo de negociacao\b/,
+  /\bcodigo de negociacao\b/,
+  /\bconversao de acoes\b/,
+  /\bmigracao de segmento\b/,
+  /\bnovo mercado\b/,
+  /\bamortizacao\b/,
+  /\b(?:troca|substituicao) (?:do |de )?(?:gestor|administrador)\b/,
+  /\btaxa de (?:administracao|performance|gestao)\b/,
+  /\bpolitica de investimento\b/,
+  /\bconflito de interesses\b/,
+  /\brecuperacao judicial\b/,
+  /\bfalencia\b/,
+  /\b(?:mudanca|alienacao|aquisicao|transferencia) de controle\b/,
+  /\btag along\b/,
+];
+
+const STRUCTURAL_HIGH_IMPORTANCE_TYPES: ReadonlySet<CorporateEventType> = new Set([
+  'SPLIT',
+  'REVERSE_SPLIT',
+  'BONUS',
+  'INCORPORATION',
+  'TICKER_CHANGE',
+  'SPIN_OFF',
+  'OPA_DELISTING',
+  'SUBSCRIPTION',
+  'AMORTIZATION',
+]);
 
 const ROUTINE_INCOME_PATTERNS: readonly RegExp[] = [
   /\bdividendos?\b/,
@@ -135,7 +213,7 @@ export function isRoutineIncomeEvent(
     ) && !/\bamortizacao\b/.test(normalizeText(title));
 
   if (isPureMonthlyYield) {
-    return !/\b(?:desdobramento|grupamento|bonificacao|incorporacao|cisao|subscricao|assembleia|consulta formal|fato relevante|opa)\b/.test(
+    return !/\b(?:desdobramento|grupamento|bonificacao|incorporacao|fusao|merger|cisao|subscricao|assembleia|consulta formal|fato relevante|opa)\b/.test(
       combined,
     );
   }
@@ -147,7 +225,7 @@ export function isRoutineIncomeEvent(
     /\b(?:dividendos?|juros sobre (?:o )?capital proprio|jcp|distribuicao de rendimentos?|pagamento de rendimentos?)\b/.test(
       headerText,
     ) &&
-    !/\b(?:desdobramento|grupamento|bonificacao|incorporacao|cisao|subscricao|amortizacao|opa|deslistagem|mudanca de ticker|codigo de negociacao|assembleia|consulta formal|age|ago)\b/.test(
+    !/\b(?:desdobramento|grupamento|bonificacao|incorporacao|fusao|merger|cisao|subscricao|amortizacao|opa|fechamento de capital|deslistagem|mudanca de ticker|codigo de negociacao|assembleia|consulta formal|age|ago)\b/.test(
       combined,
     );
 
@@ -268,7 +346,9 @@ export function classifyEventTypeByKeywords(
   if (/\bgrupamento\b|\binplit\b|\breverse[\s-]?split\b/.test(text)) return 'REVERSE_SPLIT';
   if (/\bdesdobramento\b|\bsplit\b/.test(text)) return 'SPLIT';
   if (/\bbonificacao\b/.test(text)) return 'BONUS';
-  if (/\bincorporacao\b|\bfusao\b/.test(text)) return 'INCORPORATION';
+  if (/\bincorporacao\b|\bfusao\b|\bmerger\b|\bcombinacao de negocios\b|\breorganizacao societaria\b/.test(text)) {
+    return 'INCORPORATION';
+  }
   if (/\bmudanca de ticker\b|\balteracao de codigo de negociacao\b|\bcodigo de negociacao\b/.test(text)) {
     return 'TICKER_CHANGE';
   }
@@ -283,6 +363,46 @@ export function classifyEventTypeByKeywords(
   }
   if (/\bfato relevante\b/.test(text)) return 'MATERIAL_FACT';
   return 'OTHER';
+}
+
+/**
+ * Returns true when a filing is purely a procedural voting companion document
+ * (remote voting ballot, synthetic/final vote tally map, attendance sheet, participation manual)
+ * rather than the substantive notice, proposal, or resolution itself.
+ */
+export function isProceduralVotingDocument(
+  title: string,
+  category?: string | null,
+  rawDetails?: string | null,
+): boolean {
+  const combined = normalizeText(`${category ?? ''} ${title} ${rawDetails ?? ''}`);
+  if (!combined) return false;
+  return PROCEDURAL_VOTING_DOCUMENT_PATTERNS.some((pattern) => pattern.test(combined));
+}
+
+/**
+ * Deterministic materiality check used only in KEYWORD_ONLY fallback mode when Gemini is
+ * unavailable. Structural corporate actions always pass; generic/routine VOTING, MATERIAL_FACT,
+ * and OTHER filings must mention a high-impact structural topic (merger, incorporation, spin-off,
+ * split, bonus, subscription, OPA, liquidation, FII manager/fee change, etc.) to trigger an alert.
+ */
+export function isImportantUnstructuredEventByKeywords(
+  type: CorporateEventType,
+  title: string,
+  category?: string | null,
+  rawDetails?: string | null,
+): boolean {
+  if (isProceduralVotingDocument(title, category, rawDetails)) {
+    return false;
+  }
+
+  if (STRUCTURAL_HIGH_IMPORTANCE_TYPES.has(type)) {
+    return true;
+  }
+
+  const combined = normalizeText(`${category ?? ''} ${title} ${rawDetails ?? ''}`);
+  if (!combined) return false;
+  return IMPORTANT_STRUCTURAL_EVENT_PATTERNS.some((pattern) => pattern.test(combined));
 }
 
 export interface DeduplicatedCandidate extends RawCorporateEventCandidate {
@@ -368,7 +488,8 @@ export function prefilterAndDeduplicateCandidates(
   for (const candidate of rawCandidates) {
     if (
       !candidate.isStructured &&
-      isRoutineIncomeEvent(candidate.title, candidate.category, candidate.rawDetails)
+      (isRoutineIncomeEvent(candidate.title, candidate.category, candidate.rawDetails) ||
+        isProceduralVotingDocument(candidate.title, candidate.category, candidate.rawDetails))
     ) {
       continue;
     }

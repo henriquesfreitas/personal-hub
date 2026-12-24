@@ -126,7 +126,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     checkStartedToast: 'Corporate events check started.',
     dialogTitle: 'Corporate Events & Approval Suggestions',
     dialogDescription:
-      'Review detected splits, reverse splits, bonuses, ticker changes, assemblies, and material facts. All selected adjustments apply atomically.',
+      'Review detected splits, reverse splits, bonuses, mergers/incorporations, ticker changes, and high-impact votes or material facts. All selected adjustments apply atomically.',
     filteredByTicker: (ticker) => `Filtered by ${ticker}`,
     showAllTickers: 'Show all tickers',
     tabs: {
@@ -238,7 +238,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
       autoOwned: 'Auto-monitored (active position)',
       autoPlannedBuy: 'Auto-monitored (planned buy)',
       followToggle: 'Follow corporate events',
-      followHelper: 'Receive alerts for splits, bonuses, assemblies, and material facts even with 0 shares.',
+      followHelper: 'Receive alerts for splits, bonuses, mergers/incorporations, and high-impact votes or changes even with 0 shares.',
       pendingAlertsPill: (count) =>
         count === 1 ? '1 pending event' : `${String(count)} pending events`,
       rowBadgeTitle: (count) =>
@@ -259,7 +259,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     checkStartedToast: 'Verificação de eventos corporativos iniciada.',
     dialogTitle: 'Eventos Corporativos e Sugestões de Aprovação',
     dialogDescription:
-      'Revise desdobramentos, grupamentos, bonificações, mudanças de ticker, assembleias e fatos relevantes. Todos os ajustes selecionados são aplicados atomicamente.',
+      'Revise desdobramentos, grupamentos, bonificações, fusões/incorporações, mudanças de ticker e votações ou fatos relevantes de alto impacto. Todos os ajustes selecionados são aplicados atomicamente.',
     filteredByTicker: (ticker) => `Filtrado por ${ticker}`,
     showAllTickers: 'Mostrar todos os ativos',
     tabs: {
@@ -371,7 +371,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
       autoOwned: 'Monitorado automaticamente (posição ativa)',
       autoPlannedBuy: 'Monitorado automaticamente (compra planejada)',
       followToggle: 'Acompanhar eventos corporativos',
-      followHelper: 'Receba alertas de splits, bonificações, assembleias e fatos relevantes mesmo com quantidade 0.',
+      followHelper: 'Receba alertas de splits, bonificações, fusões/incorporações e votações ou mudanças importantes mesmo com quantidade 0.',
       pendingAlertsPill: (count) =>
         count === 1 ? '1 evento pendente' : `${String(count)} eventos pendentes`,
       rowBadgeTitle: (count) =>

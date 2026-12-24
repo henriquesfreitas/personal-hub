@@ -343,9 +343,22 @@ export async function runCorporateEventCheck(
 
     let newAlertsCount = 0;
     for (const analyzed of analysis.events) {
-      if (!analyzed.isImportant) continue;
-
       const existing = existingByFingerprint.get(analyzed.fingerprint);
+      if (!analyzed.isImportant) {
+        if (
+          existing &&
+          existing.status === 'PENDING' &&
+          existing.notifiedAt === null &&
+          analyzed.aiConfidence !== 'KEYWORD_ONLY'
+        ) {
+          await db.corporateEvent.update({
+            where: { id: existing.id },
+            data: { status: 'DISMISSED', resolvedAt: new Date() },
+          });
+        }
+        continue;
+      }
+
       if (existing && existing.status !== 'PENDING') {
         // Never overwrite APPROVED or DISMISSED decisions.
         continue;

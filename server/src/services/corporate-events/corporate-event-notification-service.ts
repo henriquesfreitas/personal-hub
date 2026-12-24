@@ -11,7 +11,7 @@ import {
   sendTelegramMessage,
   type SendTelegramOptions,
 } from '../../lib/notifications.js';
-import { escapeHtml } from '../../lib/text.js';
+import { escapeHtml, normalizeSearchText } from '../../lib/text.js';
 
 export interface NotifiableCorporateEvent {
   id: string;
@@ -101,6 +101,43 @@ export function shouldSendCorporateEventNotification(
   );
 }
 
+function truncateCompact(text: string, maxLength: number): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+/**
+ * Formats a concise single-line explanation of why a corporate event is important
+ * for Telegram alerts, avoiding redundant ticker/type prefixes.
+ */
+export function formatShortImportanceReason(event: NotifiableCorporateEvent): string {
+  const typeLabel = EVENT_TYPE_LABELS_PT[event.type];
+  const normalizedType = normalizeSearchText(typeLabel);
+
+  const aiReason = event.suggestedAction?.importanceReason?.trim() ?? '';
+  if (aiReason) {
+    const compact = truncateCompact(aiReason, 140);
+    if (normalizeSearchText(compact).startsWith(normalizedType)) {
+      return compact;
+    }
+    return `${typeLabel}: ${compact}`;
+  }
+
+  const escapedTicker = event.ticker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cleanedTitle = event.title
+    .replace(new RegExp(`\\s*[—–-]\\s*${escapedTicker}$`, 'i'), '')
+    .trim();
+
+  if (!cleanedTitle) return typeLabel;
+
+  const compactTitle = truncateCompact(cleanedTitle, 120);
+  if (normalizeSearchText(compactTitle).startsWith(normalizedType)) {
+    return compactTitle;
+  }
+  return `${typeLabel}: ${compactTitle}`;
+}
+
 export function buildCorporateEventNotificationText(
   payload: CorporateEventNotificationPayload,
 ): string {
@@ -109,51 +146,23 @@ export function buildCorporateEventNotificationText(
 
   const lines: string[] = [];
   if (payload.runStatus === 'FAILED') {
-    lines.push(`⚠️ Finance Manager — Monitor de Eventos Corporativos FALHOU (${checkedAt} Brasília)`);
+    lines.push(`⚠️ Eventos Corporativos — FALHA (${checkedAt})`);
   } else if (payload.runStatus === 'PARTIAL') {
-    lines.push(
-      `⚠️ Finance Manager — Eventos Corporativos (${checkedAt} Brasília — com limitações)`,
-    );
+    lines.push(`⚠️ Eventos Corporativos (${checkedAt} — com limitações)`);
   } else {
-    lines.push(`📢 Finance Manager — Eventos Corporativos (${checkedAt} Brasília)`);
+    lines.push(`📢 Eventos Corporativos (${checkedAt})`);
   }
 
   if (payload.pendingEvents.length > 0) {
-    const byTicker = new Map<string, NotifiableCorporateEvent[]>();
+    lines.push('');
     for (const event of payload.pendingEvents) {
-      const list = byTicker.get(event.ticker) ?? [];
-      list.push(event);
-      byTicker.set(event.ticker, list);
-    }
-
-    lines.push(
-      '',
-      `🔔 ${String(payload.pendingEvents.length)} evento(s) pendente(s) de revisão em ${String(byTicker.size)} ativo(s):`,
-    );
-
-    for (const [ticker, tickerEvents] of byTicker.entries()) {
-      lines.push('', `📌 ${ticker}`);
-      for (const event of tickerEvents) {
-        const typeLabel = EVENT_TYPE_LABELS_PT[event.type];
-        const dateLabel = formatDatePtBr(event.eventDate);
-        lines.push(`• [${typeLabel}]${dateLabel ? ` (${dateLabel})` : ''} ${event.title}`);
-        if (event.summary) {
-          lines.push(`  ${event.summary.slice(0, 260)}`);
-        }
-        const actionDesc = describeSuggestedAction(event.suggestedAction);
-        if (actionDesc) {
-          lines.push(`  Sugestão: ${actionDesc}`);
-        }
-        if (event.sourceUrl) {
-          lines.push(`  Fonte (${event.sourceName}): ${event.sourceUrl}`);
-        } else {
-          lines.push(`  Fonte: ${event.sourceName}`);
-        }
-      }
+      lines.push(`• ${event.ticker} — ${formatShortImportanceReason(event)}`);
     }
 
     if (domain) {
-      lines.push('', `👉 Revisar e aprovar no app: https://${domain}/`);
+      lines.push('', `👉 Ver detalhes no app: https://${domain}/`);
+    } else {
+      lines.push('', '👉 Acesse o app para ver mais detalhes.');
     }
   }
 
@@ -162,8 +171,8 @@ export function buildCorporateEventNotificationText(
   }
 
   if (payload.limitations.length > 0) {
-    lines.push('', '⚠️ Avisos / limitações:');
-    for (const limitation of payload.limitations.slice(0, 8)) {
+    lines.push('', '⚠️ Avisos:');
+    for (const limitation of payload.limitations.slice(0, 5)) {
       lines.push(`- ${limitation}`);
     }
   }
@@ -356,20 +365,14 @@ export function formatPendingCorporateEventsStdout(
 
   lines.push('', `🔔 Pendentes (${String(pendingEvents.length)}):`);
   for (const event of pendingEvents.slice(0, 15)) {
-    const typeLabel = EVENT_TYPE_LABELS_PT[event.type];
-    const dateLabel = formatDatePtBr(event.eventDate);
-    lines.push(
-      `• ${event.ticker} [${typeLabel}]${dateLabel ? ` (${dateLabel})` : ''}: ${event.title}`,
-    );
-    const suggestion = describeSuggestedAction(event.suggestedAction);
-    if (suggestion) {
-      lines.push(`  Sugestão: ${suggestion}`);
-    }
+    lines.push(`• ${event.ticker} — ${formatShortImportanceReason(event)}`);
   }
 
   if (pendingEvents.length > 15) {
-    lines.push(`... e mais ${String(pendingEvents.length - 15)} evento(s) no painel web.`);
+    lines.push(`... e mais ${String(pendingEvents.length - 15)} evento(s) no app.`);
   }
+
+  lines.push('', '👉 Acesse o app para ver detalhes e aprovar.');
 
   return chunkTelegramMessage(lines.join('\n'))[0] ?? lines.join('\n');
 }

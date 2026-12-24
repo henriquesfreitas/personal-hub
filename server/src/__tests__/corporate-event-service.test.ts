@@ -6,7 +6,9 @@ import {
   createCorporateEventService,
 } from '../services/corporate-events/corporate-event-service.js';
 import {
+  buildCorporateEventNotificationText,
   deliverCorporateEventNotifications,
+  formatPendingCorporateEventsStdout,
   type NotifiableCorporateEvent,
 } from '../services/corporate-events/corporate-event-notification-service.js';
 import { runCorporateEventCheck } from '../services/corporate-events/corporate-event-sync-service.js';
@@ -287,6 +289,64 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
     suggestedAction: null,
   };
 
+  it('formats Telegram notifications and /show output as a short list with only ticker and importance reason', () => {
+    const mergerEvent: NotifiableCorporateEvent = {
+      id: 'evt-merger',
+      ticker: 'ITUB3',
+      type: 'INCORPORATION',
+      title: 'AGE de fusão e incorporação — ITUB3',
+      summary: 'Resumo longo com detalhes completos da assembleia extraordinária e proposta.',
+      eventDate: new Date('2026-12-15T12:00:00.000Z'),
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: 'https://www.rad.cvm.gov.br/doc/merger',
+      suggestedAction: {
+        applyOrder: false,
+        orderType: null,
+        splitFactor: null,
+        bonusRatio: null,
+        bonusQuantity: null,
+        bonusUnitCost: null,
+        orderDate: '2026-12-15',
+        adjustTargets: false,
+        targetFactor: null,
+        renameTicker: false,
+        newTicker: null,
+        suggestedComment: 'AGE de fusão',
+        importanceReason: 'Votação de fusão e incorporação societária',
+        alreadyAppliedOrderId: null,
+        alreadyAppliedOrderSummary: null,
+      },
+    };
+    const splitEventWithoutReason: NotifiableCorporateEvent = {
+      ...sampleEvent,
+      title: 'Desdobramento 2:1 — WEGE3',
+      summary: 'Detalhes extensos do desdobramento 2:1.',
+      sourceUrl: 'https://finance.yahoo.com/quote/WEGE3.SA/',
+    };
+
+    const telegramText = buildCorporateEventNotificationText({
+      runStatus: 'SUCCESS',
+      pendingEvents: [mergerEvent, splitEventWithoutReason],
+      limitations: [],
+      errorMessage: null,
+      domain: 'finance.example.com',
+    });
+
+    expect(telegramText).toContain('• ITUB3 — Incorporação: Votação de fusão e incorporação societária');
+    expect(telegramText).toContain('• WEGE3 — Desdobramento 2:1');
+    expect(telegramText).toContain('https://finance.example.com/');
+    expect(telegramText).not.toContain('Resumo longo com detalhes completos');
+    expect(telegramText).not.toContain('Sugestão:');
+    expect(telegramText).not.toContain('https://www.rad.cvm.gov.br/doc/merger');
+    expect(telegramText).not.toContain('https://finance.yahoo.com/quote/WEGE3.SA/');
+
+    const stdoutText = formatPendingCorporateEventsStdout([mergerEvent, splitEventWithoutReason], null);
+    expect(stdoutText).toContain('• ITUB3 — Incorporação: Votação de fusão e incorporação societária');
+    expect(stdoutText).toContain('• WEGE3 — Desdobramento 2:1');
+    expect(stdoutText).toContain('Acesse o app para ver detalhes');
+    expect(stdoutText).not.toContain('Sugestão:');
+  });
+
   it('falls back to Resend email when Telegram fails, and sends nothing on clean empty runs', async () => {
     const clean = await deliverCorporateEventNotifications({
       runStatus: 'SUCCESS',
@@ -366,5 +426,201 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
 
     expect(summary.telegramNotified).toBe(false);
     expect(updateManyEvents).not.toHaveBeenCalled();
+  });
+
+  it('persists only AI-approved important events and auto-dismisses unnotified pending events downgraded to not important', async () => {
+    const createEvent = vi.fn().mockResolvedValue({ id: 'evt-new' });
+    const updateEvent = vi.fn().mockResolvedValue({});
+    const fakeDb = {
+      corporateEventCheckRun: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'run-2', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'inv-1',
+            ticker: 'ITUB3',
+            type: 'STOCK',
+            sector: 'Bancos',
+            cvmCode: '19348',
+            cnpj: '60872504000123',
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [
+              {
+                id: 'ord-1',
+                type: 'BUY',
+                quantity: dec(100),
+                price: dec(30),
+                orderDate: new Date('2026-01-10T12:00:00.000Z'),
+                createdAt: new Date('2026-01-10T12:00:00.000Z'),
+              },
+            ],
+          },
+        ]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'evt-stale-routine',
+            fingerprint: 'corp:inv-1:cvm_ipe:prot-routine',
+            status: 'PENDING',
+            notifiedAt: null,
+          },
+        ]),
+        create: createEvent,
+        update: updateEvent,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+
+    const summary = await runCorporateEventCheck(fakeDb, {
+      trigger: 'MANUAL_UI',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 2,
+          eventsMatched: 2,
+          durationMs: 50,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [
+            {
+              investmentId: 'inv-1',
+              ticker: 'ITUB3',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/routine',
+              typeHint: 'VOTING',
+              isStructured: false,
+              category: 'Assembleia',
+              title: 'Assembleia — AGO — Aprovação de contas',
+              rawDetails: 'AGO rotineira',
+              eventDate: '2026-12-15',
+              announcedAt: null,
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-routine',
+            },
+            {
+              investmentId: 'inv-1',
+              ticker: 'ITUB3',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/merger',
+              typeHint: 'INCORPORATION',
+              isStructured: false,
+              category: 'Assembleia',
+              title: 'Assembleia — AGE — Fusão e Incorporação',
+              rawDetails: 'AGE fusão societária',
+              eventDate: '2026-12-16',
+              announcedAt: null,
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-merger',
+            },
+          ],
+        },
+      ]),
+      analyzeEventsImpl: vi.fn().mockResolvedValue({
+        provider: 'gemini',
+        modelUsed: 'gemini-3.5-flash-lite',
+        aiStatus: 'OK',
+        aiErrorMessage: null,
+        limitations: [],
+        events: [
+          {
+            fingerprint: 'corp:inv-1:cvm_ipe:prot-routine',
+            investmentId: 'inv-1',
+            isImportant: false,
+            type: 'VOTING',
+            title: 'AGO rotineira',
+            summary: 'Aprovação de contas.',
+            eventDate: '2026-12-15',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/routine',
+            aiConfidence: 'HIGH',
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-15',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: '',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+          {
+            fingerprint: 'corp:inv-1:cvm_ipe:prot-merger',
+            investmentId: 'inv-1',
+            isImportant: true,
+            type: 'INCORPORATION',
+            title: 'AGE de Fusão e Incorporação',
+            summary: 'Votação de fusão societária.',
+            eventDate: '2026-12-16',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/merger',
+            aiConfidence: 'HIGH',
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-16',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: 'AGE de fusão',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(summary.newAlertsCount).toBe(1);
+    expect(createEvent).toHaveBeenCalledTimes(1);
+    expect(createEvent).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        fingerprint: 'corp:inv-1:cvm_ipe:prot-merger',
+        type: 'INCORPORATION',
+      }),
+    });
+    expect(updateEvent).toHaveBeenCalledWith({
+      where: { id: 'evt-stale-routine' },
+      data: expect.objectContaining({ status: 'DISMISSED' }),
+    });
   });
 });

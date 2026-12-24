@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   findAlreadyAppliedOrder,
+  isImportantUnstructuredEventByKeywords,
   isMonitoredInvestmentEligible,
+  isProceduralVotingDocument,
   isRoutineIncomeEvent,
   prefilterAndDeduplicateCandidates,
 } from '../services/corporate-events/event-prefilter.js';
@@ -95,8 +97,83 @@ describe('isRoutineIncomeEvent', () => {
     expect(isRoutineIncomeEvent('Fato Relevante — Desdobramento de Ações na proporção 2:1', 'Fato Relevante')).toBe(false);
     expect(isRoutineIncomeEvent('Aviso aos Acionistas — Bonificação de 10% em ações', 'Aviso aos Acionistas')).toBe(false);
     expect(isRoutineIncomeEvent('Edital de Convocação de AGE para aprovação de incorporação', 'Assembleia')).toBe(false);
+    expect(isRoutineIncomeEvent('Fato Relevante — Fusão e reorganização societária', 'Fato Relevante')).toBe(false);
     expect(isRoutineIncomeEvent('Aviso aos Cotistas — Amortização parcial de cotas', 'Aviso aos Cotistas')).toBe(false);
     expect(isRoutineIncomeEvent('Consulta Formal — Subscrição de novas cotas', 'Consulta Formal')).toBe(false);
+  });
+});
+
+describe('isProceduralVotingDocument & isImportantUnstructuredEventByKeywords', () => {
+  it('identifies purely procedural voting companion documents while keeping substantive assembly notices', () => {
+    expect(
+      isProceduralVotingDocument('Assembleia — AGO — Boletim de voto a distância', 'Assembleia'),
+    ).toBe(true);
+    expect(
+      isProceduralVotingDocument('Assembleia — AGE — Mapa de votação sintético escriturador', 'Assembleia'),
+    ).toBe(true);
+    expect(
+      isProceduralVotingDocument('Assembleia — AGO — Mapa final de votação detalhado', 'Assembleia'),
+    ).toBe(true);
+    expect(
+      isProceduralVotingDocument('Assembleia — AGO — Manual para participação', 'Assembleia'),
+    ).toBe(true);
+    expect(
+      isProceduralVotingDocument('Assembleia — AGE — Edital de Convocação — Incorporação', 'Assembleia'),
+    ).toBe(false);
+    expect(
+      isProceduralVotingDocument('Assembleia — AGO — Aprovação das contas do exercício', 'Assembleia'),
+    ).toBe(false);
+  });
+
+  it('in KEYWORD_ONLY fallback, keeps mergers/incorporations/structural changes and suppresses routine votings', () => {
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'VOTING',
+        'Assembleia — AGE — Aprovação de fusão e incorporação de ações',
+        'Assembleia',
+        'Assunto: Fusão com Empresa X',
+      ),
+    ).toBe(true);
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'VOTING',
+        'Consulta Formal — Troca de gestor e taxa de administração',
+        'Assembleia',
+        'FII consulta formal',
+      ),
+    ).toBe(true);
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'INCORPORATION',
+        'Fato Relevante — Incorporação',
+        'Fato Relevante',
+      ),
+    ).toBe(true);
+
+    // Routine or less important votings and minor market notices should NOT alert
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'VOTING',
+        'Assembleia — AGO — Aprovação das contas e eleição do conselho fiscal',
+        'Assembleia',
+        'Remuneração global dos administradores',
+      ),
+    ).toBe(false);
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'VOTING',
+        'Convocação de AGE',
+        'Assembleia',
+        'Assembleia Geral Extraordinária',
+      ),
+    ).toBe(false);
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'OTHER',
+        'Comunicado ao Mercado — Esclarecimentos sobre oscilação atípica',
+        'Comunicado ao Mercado',
+      ),
+    ).toBe(false);
   });
 });
 
@@ -167,6 +244,39 @@ describe('prefilterAndDeduplicateCandidates', () => {
     expect(deduped).toHaveLength(1);
     expect(deduped[0]?.mergedSources).toEqual(['Yahoo Finance Splits', 'B3 Listed Supplement']);
     expect(deduped[0]?.fingerprint).toBe('corp:inv-1:SPLIT:2026-12-10:2.0000');
+  });
+
+  it('drops procedural voting tally/ballot filings while preserving substantive assembly notices for AI analysis', () => {
+    const ballot: RawCorporateEventCandidate = {
+      investmentId: 'inv-1',
+      ticker: 'WEGE3',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: null,
+      typeHint: 'VOTING',
+      isStructured: false,
+      category: 'Assembleia',
+      title: 'Assembleia — AGO — Boletim de voto a distância',
+      rawDetails: 'Categoria: Assembleia | Tipo: AGO | Espécie: Boletim de voto a distância',
+      eventDate: '2026-12-12',
+      announcedAt: null,
+      splitFactorHint: null,
+      bonusRatioHint: null,
+      bonusUnitCostHint: null,
+      newTickerHint: null,
+      externalProtocolId: 'prot-bvd',
+    };
+
+    const substantiveVote: RawCorporateEventCandidate = {
+      ...ballot,
+      title: 'Assembleia — AGO — Aprovação das contas do exercício',
+      rawDetails: 'Categoria: Assembleia | Tipo: AGO | Espécie: Edital de Convocação | Assunto: Aprovação das contas',
+      externalProtocolId: 'prot-ago',
+    };
+
+    const deduped = prefilterAndDeduplicateCandidates([ballot, substantiveVote]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]?.externalProtocolId).toBe('prot-ago');
   });
 });
 
