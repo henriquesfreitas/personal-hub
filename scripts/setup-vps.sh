@@ -78,6 +78,9 @@ echo "→ Configuring fail2ban..."
 cat > /etc/fail2ban/jail.local <<'EOF'
 [DEFAULT]
 bantime = 3600
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 604800
 findtime = 600
 maxretry = 5
 
@@ -89,6 +92,7 @@ maxretry = 3
 bantime = 7200
 EOF
 
+fail2ban-client -t
 systemctl enable fail2ban
 systemctl restart fail2ban
 
@@ -99,10 +103,20 @@ install -d -m 0755 /etc/ssh/sshd_config.d
 if [[ -s "$AUTH_KEYS_FILE" ]]; then
   # Ubuntu cloud images may define SSH settings in an included cloud-init file;
   # an early drop-in reliably overrides those defaults on a fresh VPS.
-  cat > /etc/ssh/sshd_config.d/00-finance-manager.conf <<'EOF'
-PasswordAuthentication no
+  cat > /etc/ssh/sshd_config.d/00-finance-manager.conf <<EOF
 PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+X11Forwarding no
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+AllowUsers ${TARGET_USER}
 EOF
+  chmod 0644 /etc/ssh/sshd_config.d/00-finance-manager.conf
   sshd -t
   if systemctl list-unit-files ssh.service >/dev/null 2>&1 && systemctl is-active --quiet ssh; then
     systemctl reload ssh
@@ -111,7 +125,7 @@ EOF
   fi
 else
   echo "⚠ WARNING: $AUTH_KEYS_FILE is missing or empty."
-  echo "  Skipping PasswordAuthentication/PermitRootLogin hardening to avoid locking you out."
+  echo "  Skipping SSH hardening to avoid locking you out."
   echo "  Add your SSH public key to $AUTH_KEYS_FILE and re-apply SSH hardening manually."
 fi
 

@@ -173,6 +173,18 @@ else
   fail "Docker Compose plugin is missing or current user lacks Docker permissions"
 fi
 
+if [[ -f /etc/ssh/sshd_config.d/00-finance-manager.conf ]]; then
+  pass "SSH hardening drop-in present (/etc/ssh/sshd_config.d/00-finance-manager.conf)"
+else
+  warn "SSH hardening drop-in missing (/etc/ssh/sshd_config.d/00-finance-manager.conf)"
+fi
+
+if systemctl is-active --quiet fail2ban 2>/dev/null; then
+  pass "Fail2ban service is active"
+else
+  warn "Fail2ban service is not active"
+fi
+
 # ── 3. Backup storage (R2) ────────────────────────────────────────────────────
 echo ""
 echo "3. Backup Storage (rclone / R2)"
