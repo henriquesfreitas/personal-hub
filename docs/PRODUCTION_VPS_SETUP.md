@@ -41,11 +41,12 @@ For notifications and production commands, set `BACKUP_NOTIFY_EMAIL`, `BACKUP_FR
 
 ```bash
 rclone config
+chmod 700 ~/.config/rclone && chmod 600 ~/.config/rclone/rclone.conf
 rclone listremotes
 rclone lsd r2:general
 ```
 
-The rclone credentials live in `~/.config/rclone/rclone.conf`, outside the repository. Keep that file private and restore it from a secure source when replacing a VPS.
+The rclone credentials live in `~/.config/rclone/rclone.conf` (keep permissions `600`, directory `700`), outside the repository. Keep that file private and restore it from a secure source when replacing a VPS.
 
 ### 3. Deploy, restore, enable HTTPS, and configure host automation
 
@@ -172,7 +173,7 @@ Running two VPS instances simultaneously with the same `TELEGRAM_BOT_TOKEN` caus
 
 ### Production configuration inventory
 
-The current VPS uses a user crontab for backups, price alerts, and daily isolated tests; a systemd unit named `finance-manager-telegram-update-bot`; Docker Compose services for PostgreSQL, the API, frontend, and Nginx; rclone remote `r2`; and Let's Encrypt files under `certbot/conf`. The setup scripts recreate the cron entries, Telegram service, and HTTPS/Nginx configuration. Configure the `r2` remote from its external credentials; provision or restore the VPS firewall and provider-side network rules, environment secrets, certificates, and database contents separately.
+The current VPS uses a user crontab for backups, price alerts, scheduled module jobs, weekly Docker base image updates/pruning, and daily isolated tests; a root cron at `/etc/cron.d/finance-manager-os-updates` for daily security-only OS updates and conditional `02:00` São Paulo reboots; systemd units `finance-manager-telegram-update-bot` and `finance-manager-post-boot-check`; Docker Compose services for PostgreSQL, the API, frontend, and Nginx; rclone remote `r2`; and Let's Encrypt files under `certbot/conf`. The setup scripts recreate the cron entries, systemd units, and HTTPS/Nginx configuration. Configure the `r2` remote from its external credentials; provision or restore the VPS firewall and provider-side network rules, environment secrets, certificates, and database contents separately.
 
 ## Automated Backup (Production)
 
@@ -199,7 +200,7 @@ curl https://rclone.org/install.sh | sudo bash
 
 ### rclone R2 configuration
 
-Create `~/.config/rclone/rclone.conf` on the server:
+Create `~/.config/rclone/rclone.conf` on the server and restrict its permissions (`chmod 700 ~/.config/rclone && chmod 600 ~/.config/rclone/rclone.conf`):
 
 ```ini
 [r2]

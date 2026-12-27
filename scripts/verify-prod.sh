@@ -183,17 +183,32 @@ else
   R2_REMOTE_NAME="${R2_REMOTE%%:*}:"
   if ! command -v rclone >/dev/null 2>&1; then
     fail "rclone is not installed"
-  elif ! rclone listremotes 2>/dev/null | grep -qx "$R2_REMOTE_NAME"; then
-    fail "rclone remote '${R2_REMOTE_NAME%:}' is not configured"
-  elif ! rclone lsd "$R2_REMOTE" >/dev/null 2>&1; then
-    fail "rclone cannot access '$R2_REMOTE'"
   else
-    pass "rclone can access $R2_REMOTE"
-    latest_backup="$(rclone lsf --files-only "$R2_REMOTE" 2>/dev/null | grep -E '^finance_[0-9]{8}_[0-9]{6}\.sql\.gz$' | sort -r | head -n 1 || true)"
-    if [[ -n "$latest_backup" ]]; then
-      pass "Latest remote backup: $latest_backup"
+    rclone_cfg="$(rclone config file 2>/dev/null | tail -n 1 || true)"
+    if [[ -z "$rclone_cfg" || ! -f "$rclone_cfg" ]]; then
+      rclone_cfg="${HOME}/.config/rclone/rclone.conf"
+    fi
+    if [[ -f "$rclone_cfg" ]]; then
+      rclone_perms="$(stat -c '%a' "$rclone_cfg" 2>/dev/null || echo 'unknown')"
+      if [[ "$rclone_perms" == "600" ]]; then
+        pass "rclone.conf permissions are 600"
+      else
+        warn "rclone.conf permissions are $rclone_perms (recommended: chmod 600 $rclone_cfg)"
+      fi
+    fi
+
+    if ! rclone listremotes 2>/dev/null | grep -qx "$R2_REMOTE_NAME"; then
+      fail "rclone remote '${R2_REMOTE_NAME%:}' is not configured"
+    elif ! rclone lsd "$R2_REMOTE" >/dev/null 2>&1; then
+      fail "rclone cannot access '$R2_REMOTE'"
     else
-      warn "No finance_*.sql.gz backups found in $R2_REMOTE yet"
+      pass "rclone can access $R2_REMOTE"
+      latest_backup="$(rclone lsf --files-only "$R2_REMOTE" 2>/dev/null | grep -E '^finance_[0-9]{8}_[0-9]{6}\.sql\.gz(\.age)?$' | sort -r | head -n 1 || true)"
+      if [[ -n "$latest_backup" ]]; then
+        pass "Latest remote backup: $latest_backup"
+      else
+        warn "No finance_*.sql.gz backups found in $R2_REMOTE yet"
+      fi
     fi
   fi
 fi
