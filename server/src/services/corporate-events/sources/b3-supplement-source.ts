@@ -37,6 +37,7 @@ interface B3SupplementResponseItem {
   codeCVM?: string | number;
   cnpj?: string;
   issuingCompany?: string;
+  tradingName?: string;
   stockDividends?: B3StockDividendItem[];
 }
 
@@ -64,7 +65,39 @@ function normalizeCvmCode(raw: string | number | undefined | null): string | nul
   if (raw === undefined || raw === null) return null;
   const digits = String(raw).replace(/\D/g, '');
   if (!digits) return null;
-  return String(Number.parseInt(digits, 10));
+  const parsed = Number.parseInt(digits, 10);
+  // B3 returns "0" for FIIs, Fiagros, and ETFs that do not have a CVM cia aberta code.
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return String(parsed);
+}
+
+function normalizeTradingName(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const collapsed = raw.trim().replace(/\s+/g, ' ');
+  return collapsed.length > 0 ? collapsed : null;
+}
+
+/**
+ * Unwraps B3's GetListedSupplementCompany response payload, which B3 frequently returns
+ * as a double-encoded JSON string (e.g. `"[{\"codeCVM\":...}]"`) or empty string `""`.
+ */
+export function parseB3SupplementRecords(payload: unknown): B3SupplementResponseItem[] {
+  let resolved: unknown = payload;
+  if (typeof resolved === 'string') {
+    const trimmed = resolved.trim();
+    if (!trimmed) return [];
+    resolved = JSON.parse(trimmed) as unknown;
+  }
+
+  if (Array.isArray(resolved)) {
+    return resolved.filter(
+      (item): item is B3SupplementResponseItem => item !== null && typeof item === 'object',
+    );
+  }
+  if (resolved && typeof resolved === 'object') {
+    return [resolved];
+  }
+  return [];
 }
 
 function mapB3StockDividendLabel(label: string): CorporateEventType | null {
@@ -178,7 +211,8 @@ export async function fetchB3SupplementCandidates(
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'FinanceManager/1.0 (+corporate-events-monitor)',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         },
         signal: AbortSignal.timeout(B3_REQUEST_TIMEOUT_MS),
       });
@@ -195,35 +229,33 @@ export async function fetchB3SupplementCandidates(
       return;
     }
 
-    let payload: unknown;
+    let records: B3SupplementResponseItem[];
     try {
-      payload = await readBoundedJson(response, B3_MAX_RESPONSE_BYTES);
+      const payload = await readBoundedJson(response, B3_MAX_RESPONSE_BYTES);
+      records = parseB3SupplementRecords(payload);
     } catch (error: unknown) {
       state.failedRoots += 1;
       state.lastErrorMessage = error instanceof Error ? error.message : 'Invalid JSON response';
       return;
     }
 
-    const records: B3SupplementResponseItem[] = Array.isArray(payload)
-      ? (payload as B3SupplementResponseItem[])
-      : payload && typeof payload === 'object'
-        ? [payload]
-        : [];
-
     for (const record of records) {
       const cvmCode = normalizeCvmCode(record.codeCVM);
       const cnpj = normalizeCnpj(record.cnpj);
+      const tradingName = normalizeTradingName(record.tradingName);
 
-      if (cvmCode || cnpj) {
+      if (cvmCode || cnpj || tradingName) {
         for (const target of rootTargets) {
           if (
             (cvmCode && target.cvmCode !== cvmCode) ||
-            (cnpj && target.cnpj !== cnpj)
+            (cnpj && target.cnpj !== cnpj) ||
+            (tradingName && target.tradingName !== tradingName)
           ) {
             metadataUpdates.push({
               investmentId: target.id,
               ...(cvmCode ? { cvmCode } : {}),
               ...(cnpj ? { cnpj } : {}),
+              ...(tradingName ? { tradingName } : {}),
             });
           }
         }

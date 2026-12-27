@@ -161,6 +161,8 @@ export interface MonitoredInvestmentTarget {
   sector: string | null;
   cvmCode: string | null;
   cnpj: string | null;
+  /** B3 trading/pregão name (e.g. "FII KINEA", "ISHARE SP500") resolved in-memory from B3 Supplement for exact FNET fund lookup. */
+  tradingName?: string | null;
   monitorCorporateEvents: boolean;
   positionQuantity: number;
   positionAveragePrice: number;
@@ -203,6 +205,7 @@ export interface IssuerMetadataUpdate {
   investmentId: string;
   cvmCode?: string | null;
   cnpj?: string | null;
+  tradingName?: string | null;
 }
 
 export interface CorporateEventSourceFetchResult {

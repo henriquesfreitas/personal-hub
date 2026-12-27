@@ -4,12 +4,16 @@ import { fetchYahooSplitCandidates } from '../services/corporate-events/sources/
 import {
   encodeB3SupplementPayload,
   fetchB3SupplementCandidates,
+  parseB3SupplementRecords,
 } from '../services/corporate-events/sources/b3-supplement-source.js';
 import {
   extractCsvFromZipBuffer,
   fetchCvmIpeCandidates,
 } from '../services/corporate-events/sources/cvm-ipe-source.js';
-import { fetchB3FnetCandidates } from '../services/corporate-events/sources/b3-fnet-source.js';
+import {
+  fetchB3FnetCandidates,
+  matchFnetFundByTradingName,
+} from '../services/corporate-events/sources/b3-fnet-source.js';
 import type { MonitoredInvestmentTarget } from '../types/corporate-event.js';
 
 function makeTarget(overrides: Partial<MonitoredInvestmentTarget> = {}): MonitoredInvestmentTarget {
@@ -149,6 +153,45 @@ describe('B3 supplement source', () => {
     expect(result.candidates[0]?.bonusUnitCostHint).toBe(22.5);
     expect(result.candidates[0]?.eventDate).toBe('2026-12-15');
   });
+
+  it('unwraps double-encoded JSON strings, ignores codeCVM "0", and extracts tradingName', async () => {
+    expect(parseB3SupplementRecords('')).toEqual([]);
+    expect(parseB3SupplementRecords(JSON.stringify([{ codeCVM: '0', tradingName: 'FII KINEA  ' }]))).toEqual([
+      { codeCVM: '0', tradingName: 'FII KINEA  ' },
+    ]);
+
+    const fiiTarget = makeTarget({
+      id: 'inv-fii',
+      ticker: 'KNRI11',
+      sector: 'FIIs — Tijolo',
+      cvmCode: null,
+      cnpj: null,
+    });
+    const doubleEncodedBody = JSON.stringify(
+      JSON.stringify([
+        {
+          codeCVM: '0',
+          tradingName: 'FII KINEA   ',
+          stockDividends: [],
+        },
+      ]),
+    );
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(doubleEncodedBody, { status: 200 }));
+
+    const result = await fetchB3SupplementCandidates([fiiTarget], {
+      todayIso: '2026-12-18',
+      lookbackDays: 30,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(result.status).toBe('OK');
+    expect(result.metadataUpdates).toEqual([
+      { investmentId: 'inv-fii', tradingName: 'FII KINEA' },
+    ]);
+  });
 });
 
 describe('CVM IPE source', () => {
@@ -183,50 +226,112 @@ describe('CVM IPE source', () => {
 });
 
 describe('B3 Fundos.NET (FNET) source', () => {
-  it('fetches high-signal FII filings, caches CNPJ, and excludes routine monthly yield notices', async () => {
+  it('matches listarFundos strictly by exact nomePregao prefix to avoid fund collisions', () => {
+    const results = [
+      { id: 13536, text: 'FII KINEAFOF - FUNDO DE FUNDOS KINEA' },
+      { id: 21192, text: 'FII KINEA SC - KINEA SECURITIES FII' },
+      { id: 21189, text: 'FII KINEA - KINEA RENDA IMOBILIÁRIA FII' },
+    ];
+    expect(matchFnetFundByTradingName(results, 'FII KINEA')).toBe('21189');
+    expect(matchFnetFundByTradingName(results, 'FII KINEA SC')).toBe('21192');
+    expect(matchFnetFundByTradingName(results, 'FII UNKNOWN')).toBeNull();
+  });
+
+  it('resolves exact idFundo from B3 tradingName, fetches active newest filings, and excludes routine/cancelled rows', async () => {
     const fiiTarget = makeTarget({
       id: 'inv-fii',
       ticker: 'KNRI11',
       sector: 'FIIs — Tijolo',
       cvmCode: null,
       cnpj: null,
+      tradingName: 'FII KINEA',
     });
 
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          data: [
-            {
-              id: 55501,
-              descricaoFundo: 'KINEA RENDA IMOBILIARIA FII',
-              cnpjFundo: '12.005.956/0001-65',
-              categoriaDocumento: 'Assembleia',
-              tipoDocumento: 'Edital de Convocação',
-              assunto: 'Consulta Formal — 8ª Emissão / Subscrição de Cotas',
-              dataReferencia: '15/12/2026',
-              dataEntrega: '16/12/2026',
-            },
-            {
-              id: 55502,
-              descricaoFundo: 'KINEA RENDA IMOBILIARIA FII',
-              cnpjFundo: '12.005.956/0001-65',
-              categoriaDocumento: 'Aviso aos Cotistas',
-              tipoDocumento: 'Rendimentos e Amortizações',
-              assunto: 'Distribuição de rendimentos mensais',
-              dataReferencia: '15/12/2026',
-              dataEntrega: '16/12/2026',
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              { id: 13536, text: 'FII KINEAFOF - FUNDO DE FUNDOS KINEA' },
+              { id: 21189, text: 'FII KINEA - KINEA RENDA IMOBILIÁRIA FII' },
+            ],
+            more: false,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 55501,
+                descricaoFundo: 'KINEA RENDA IMOBILIARIA FII',
+                nomePregao: 'FII KINEA',
+                cnpjFundo: '12.005.956/0001-65',
+                categoriaDocumento: 'Assembleia',
+                tipoDocumento: 'Edital de Convocação',
+                assuntos: 'Consulta Formal — 8ª Emissão / Subscrição de Cotas',
+                dataReferencia: '15/12/2026',
+                dataEntrega: '16/12/2026',
+                situacaoDocumento: 'A',
+                status: 'AC',
+              },
+              {
+                id: 55502,
+                descricaoFundo: 'KINEA RENDA IMOBILIARIA FII',
+                nomePregao: 'FII KINEA',
+                cnpjFundo: '12.005.956/0001-65',
+                categoriaDocumento: 'Aviso aos Cotistas',
+                tipoDocumento: 'Rendimentos e Amortizações',
+                assunto: 'Distribuição de rendimentos mensais',
+                dataReferencia: '15/12/2026',
+                dataEntrega: '16/12/2026',
+                situacaoDocumento: 'A',
+                status: 'AC',
+              },
+              {
+                id: 55503,
+                descricaoFundo: 'KINEA RENDA IMOBILIARIA FII',
+                nomePregao: 'FII KINEA',
+                categoriaDocumento: 'Fato Relevante',
+                tipoDocumento: 'Fato Relevante',
+                dataReferencia: '15/12/2026',
+                dataEntrega: '16/12/2026',
+                situacaoDocumento: 'C',
+                status: 'CC',
+              },
+              {
+                id: 55504,
+                descricaoFundo: 'OUTRO FUNDO FII',
+                nomePregao: 'FII OUTRO',
+                categoriaDocumento: 'Fato Relevante',
+                tipoDocumento: 'Fato Relevante',
+                dataReferencia: '15/12/2026',
+                dataEntrega: '16/12/2026',
+                situacaoDocumento: 'A',
+                status: 'AC',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
 
     const result = await fetchB3FnetCandidates([fiiTarget], {
       todayIso: '2026-12-20',
       lookbackDays: 14,
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const searchUrl = String(fetchMock.mock.calls[1]?.[0] ?? '');
+    expect(searchUrl).toContain('idFundo=21189');
+    expect(searchUrl).toContain('o%5B0%5D%5BdataEntrega%5D=desc');
+    expect(searchUrl).toContain('situacao=A');
+    expect(searchUrl).not.toContain('descricaoFundo=');
+    expect(searchUrl).not.toContain('tipoFundo=');
 
     expect(result.status).toBe('OK');
     expect(result.metadataUpdates).toEqual([
@@ -235,5 +340,39 @@ describe('B3 Fundos.NET (FNET) source', () => {
     expect(result.candidates).toHaveLength(1);
     expect(result.candidates[0]?.typeHint).toBe('SUBSCRIPTION');
     expect(result.candidates[0]?.sourceUrl).toContain('visualizarDocumento?id=55501');
+  });
+
+  it('queries directly by cnpjFundo when cached and skips unresolved funds without unfiltered requests', async () => {
+    const resolvedByCnpj = makeTarget({
+      id: 'inv-etf',
+      ticker: 'IVVB11',
+      sector: 'ETFs',
+      cvmCode: null,
+      cnpj: '19909560000191',
+    });
+    const unresolvedFund = makeTarget({
+      id: 'inv-unknown',
+      ticker: 'GPCA11',
+      sector: 'Renda Fixa — ETF',
+      cvmCode: null,
+      cnpj: null,
+      tradingName: null,
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    );
+
+    const result = await fetchB3FnetCandidates([resolvedByCnpj, unresolvedFund], {
+      todayIso: '2026-12-20',
+      lookbackDays: 14,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const searchUrl = String(fetchMock.mock.calls[0]?.[0] ?? '');
+    expect(searchUrl).toContain('cnpjFundo=19909560000191');
+    expect(searchUrl).not.toContain('descricaoFundo=');
+    expect(result.status).toBe('OK');
   });
 });

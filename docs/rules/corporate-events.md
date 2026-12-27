@@ -20,9 +20,9 @@ Module rules for automated and on-demand detection and approval of stock/FII/ETF
 
 - Combines four sources:
   1. Yahoo Finance splits
-  2. B3 `GetListedSupplementCompany` (also caches issuer `cvmCode` and `cnpj`)
-  3. CVM Dados Abertos IPE filings (for stocks)
-  4. B3 Fundos.NET / FNET filings (for FIIs and ETFs)
+  2. B3 `GetListedSupplementCompany` (unwraps B3's double-encoded JSON responses, caches positive issuer `cvmCode` and `cnpj`, and resolves B3 `tradingName` in-memory for FNET fund lookup)
+  3. CVM Dados Abertos IPE filings (for stocks with a cached `cvmCode` or `cnpj`)
+  4. B3 Fundos.NET / FNET filings (for FIIs, Fiagros, and ETFs; strictly queries by cached `cnpjFundo` or an exact `idFundo` resolved via `listarFundos` from the B3 `tradingName`, sorted newest-first for active filings only, and skips unresolved funds instead of issuing unfiltered queries)
 - Pipeline: deterministic pre-filtering → cross-source deduplication → Gemini analysis (follows the shared Gemini quota/fallback policy in [`general.md`](general.md)).
 - When `GEMINI_API_KEY` is unset or Gemini fails, structured Yahoo/B3 splits, reverse splits, and bonuses still produce exact `DETERMINISTIC` suggestions while unstructured CVM/FNET filings fall back to `KEYWORD_ONLY` classification (requiring explicit high-impact structural keywords for `VOTING`/`MATERIAL_FACT`/`OTHER` to set `isImportant = true`) and record run limitations.
 - **Duplicate-order guard**: before proposing a `SPLIT` or `BONUS` order, the analyzer checks existing orders on the investment within **±5 calendar days** of `eventDate` (within 1% factor tolerance for `SPLIT`, or any `BONUS` order in the window). When a match exists, the suggestion includes `alreadyAppliedOrderId` and warns the user to avoid accidental duplicate application.

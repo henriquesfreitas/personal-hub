@@ -180,12 +180,66 @@ async function fetchAllSources(
   targets: MonitoredInvestmentTarget[],
   options: { lookbackDays: number; todayIso: string; fetchImpl?: typeof fetch },
 ): Promise<CorporateEventSourceFetchResult[]> {
-  // Run Yahoo splits, B3 Supplement, and B3 FNET first so newly discovered cvmCode/cnpj
-  // metadata from B3 Supplement can be persisted and passed directly into CVM IPE.
-  const [yahooResult, b3Result, fnetResult] = await Promise.all([
+  // Run Yahoo splits and B3 Supplement first so newly discovered cvmCode, cnpj,
+  // and B3 tradingName metadata can be propagated before CVM IPE and B3 FNET run.
+  const [yahooResult, b3Result] = await Promise.all([
     fetchYahooSplitCandidates(targets, { lookbackDays: Math.max(options.lookbackDays, 30) }),
     fetchB3SupplementCandidates(targets, {
       lookbackDays: Math.max(options.lookbackDays, 30),
+      todayIso: options.todayIso,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    }),
+  ]);
+
+  const targetById = new Map(targets.map((t) => [t.id, t]));
+  const applyMetadataUpdates = async (
+    updates: readonly {
+      investmentId: string;
+      cvmCode?: string | null;
+      cnpj?: string | null;
+      tradingName?: string | null;
+    }[],
+  ): Promise<void> => {
+    const metadataByInvestment = new Map<
+      string,
+      { cvmCode?: string; cnpj?: string; tradingName?: string }
+    >();
+    for (const update of updates) {
+      const current = metadataByInvestment.get(update.investmentId) ?? {};
+      if (update.cvmCode) current.cvmCode = update.cvmCode;
+      if (update.cnpj) current.cnpj = update.cnpj;
+      if (update.tradingName) current.tradingName = update.tradingName;
+      metadataByInvestment.set(update.investmentId, current);
+    }
+
+    for (const [investmentId, meta] of metadataByInvestment.entries()) {
+      const target = targetById.get(investmentId);
+      if (target) {
+        if (meta.cvmCode) target.cvmCode = meta.cvmCode;
+        if (meta.cnpj) target.cnpj = meta.cnpj;
+        if (meta.tradingName) target.tradingName = meta.tradingName;
+      }
+      if (meta.cvmCode || meta.cnpj) {
+        await db.investment
+          .update({
+            where: { id: investmentId },
+            data: {
+              ...(meta.cvmCode ? { cvmCode: meta.cvmCode } : {}),
+              ...(meta.cnpj ? { cnpj: meta.cnpj } : {}),
+            },
+          })
+          .catch(() => {
+            // Metadata cache update is best-effort; never abort the check run.
+          });
+      }
+    }
+  };
+
+  await applyMetadataUpdates(b3Result.metadataUpdates);
+
+  const [cvmResult, fnetResult] = await Promise.all([
+    fetchCvmIpeCandidates(targets, {
+      lookbackDays: options.lookbackDays,
       todayIso: options.todayIso,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     }),
@@ -196,40 +250,7 @@ async function fetchAllSources(
     }),
   ]);
 
-  // Apply metadata updates (cvmCode / cnpj) to DB and in-memory targets before CVM IPE runs.
-  const targetById = new Map(targets.map((t) => [t.id, t]));
-  const metadataByInvestment = new Map<string, { cvmCode?: string; cnpj?: string }>();
-  for (const update of [...b3Result.metadataUpdates, ...fnetResult.metadataUpdates]) {
-    const current = metadataByInvestment.get(update.investmentId) ?? {};
-    if (update.cvmCode) current.cvmCode = update.cvmCode;
-    if (update.cnpj) current.cnpj = update.cnpj;
-    metadataByInvestment.set(update.investmentId, current);
-  }
-
-  for (const [investmentId, meta] of metadataByInvestment.entries()) {
-    const target = targetById.get(investmentId);
-    if (target) {
-      if (meta.cvmCode) target.cvmCode = meta.cvmCode;
-      if (meta.cnpj) target.cnpj = meta.cnpj;
-    }
-    await db.investment
-      .update({
-        where: { id: investmentId },
-        data: {
-          ...(meta.cvmCode ? { cvmCode: meta.cvmCode } : {}),
-          ...(meta.cnpj ? { cnpj: meta.cnpj } : {}),
-        },
-      })
-      .catch(() => {
-        // Metadata cache update is best-effort; never abort the check run.
-      });
-  }
-
-  const cvmResult = await fetchCvmIpeCandidates(targets, {
-    lookbackDays: options.lookbackDays,
-    todayIso: options.todayIso,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  });
+  await applyMetadataUpdates(fnetResult.metadataUpdates);
 
   return [yahooResult, b3Result, cvmResult, fnetResult];
 }
