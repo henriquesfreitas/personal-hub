@@ -23,7 +23,7 @@ from typing import Any
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SERVICE_NAME = "finance-manager-telegram-update-bot"
 REQUIRED_ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USER_ID")
-OPTIONAL_ENV_KEYS = ("AUTO_DEPLOY_ENABLED", "AUTO_DEPLOY_POLL_SECONDS")
+OPTIONAL_ENV_KEYS = ("AUTO_DEPLOY_ENABLED", "AUTO_DEPLOY_POLL_SECONDS", "AUTO_DEPLOY_RUN_TESTS")
 ENV_KEYS = REQUIRED_ENV_KEYS + OPTIONAL_ENV_KEYS
 DEFAULT_AUTO_DEPLOY_POLL_SECONDS = 60
 MIN_AUTO_DEPLOY_POLL_SECONDS = 10
@@ -135,6 +135,7 @@ class BotConfig:
     offset_path: Path
     auto_deploy_enabled: bool = True
     auto_deploy_poll_seconds: int = DEFAULT_AUTO_DEPLOY_POLL_SECONDS
+    auto_deploy_run_tests: bool = False
 
     @property
     def deploy_state_path(self) -> Path:
@@ -157,6 +158,11 @@ class BotConfig:
             values["AUTO_DEPLOY_ENABLED"],
             default=True,
             key_name="AUTO_DEPLOY_ENABLED",
+        )
+        auto_deploy_run_tests = _parse_bool(
+            values["AUTO_DEPLOY_RUN_TESTS"],
+            default=False,
+            key_name="AUTO_DEPLOY_RUN_TESTS",
         )
         raw_poll_seconds = values["AUTO_DEPLOY_POLL_SECONDS"]
         if not raw_poll_seconds:
@@ -183,6 +189,7 @@ class BotConfig:
             offset_path=state_directory / "update-offset",
             auto_deploy_enabled=auto_deploy_enabled,
             auto_deploy_poll_seconds=auto_deploy_poll_seconds,
+            auto_deploy_run_tests=auto_deploy_run_tests,
         )
 
 
@@ -997,6 +1004,7 @@ class TelegramUpdateBot:
         try:
             child_environment = os.environ.copy()
             child_environment["GIT_TERMINAL_PROMPT"] = "0"
+            child_environment["AUTO_DEPLOY_RUN_TESTS"] = "true" if self.config.auto_deploy_run_tests else "false"
             if base_sha:
                 child_environment["AUTO_DEPLOY_FROM_SHA"] = base_sha
             process = subprocess.Popen(
@@ -1066,6 +1074,8 @@ class TelegramUpdateBot:
                 newer_sha = self.git_monitor.fetch_remote_master()
                 has_newer_push = bool(newer_sha and newer_sha != final_sha)
 
+            should_run_tests = needs_tests and self.config.auto_deploy_run_tests
+
             if plan == "none":
                 if manual:
                     self.notify(
@@ -1075,11 +1085,11 @@ class TelegramUpdateBot:
                     self.notify(
                         f"✅ Auto-deploy: Pulled {short_sha or 'latest'} — no container rebuild, migration, or tests needed."
                     )
-            elif needs_tests and not has_newer_push:
+            elif should_run_tests and not has_newer_push:
                 self.notify(
                     f"✅ Auto-deploy finished successfully{label_suffix}. Running post-deploy tests next."
                 )
-            elif needs_tests and has_newer_push:
+            elif should_run_tests and has_newer_push:
                 self.notify(
                     f"✅ Auto-deploy finished successfully{label_suffix}. "
                     "Newer commit(s) arrived during deploy — deploying latest changes before running tests."
@@ -1092,7 +1102,7 @@ class TelegramUpdateBot:
             else:
                 self.notify(f"✅ Auto-deploy finished successfully{label_suffix}.")
 
-            if needs_tests and not has_newer_push:
+            if should_run_tests and not has_newer_push:
                 self._run_post_deploy_tests(short_sha)
 
             if needs_bot_restart:

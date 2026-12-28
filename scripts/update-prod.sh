@@ -295,7 +295,7 @@ case "$MODE" in
     if [[ "$needs_cron" -eq 1 ]]; then
       plan_items+=("update cron schedules")
     fi
-    if [[ "$needs_tests" -eq 1 ]]; then
+    if [[ "$needs_tests" -eq 1 && "${AUTO_DEPLOY_RUN_TESTS:-false}" == "true" ]]; then
       plan_items+=("run tests after deploy")
     fi
     if [[ "$needs_bot_restart" -eq 1 ]]; then

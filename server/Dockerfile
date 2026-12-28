@@ -48,11 +48,12 @@ COPY prisma.config.ts ./
 COPY src/lib/create-prisma-client.ts ./src/lib/create-prisma-client.ts
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
 
-# Copy built output from builder
+# Copy built output from builder.
+# Leave /app owned by root:root (world-readable 0755/0644) instead of running
+# `chown -R` in a final layer, which duplicates node_modules in overlayfs (~700 MB)
+# and slows image export/unpack. The container runs read-only as non-root appuser.
 COPY --from=builder /app/dist ./dist/
 
-# Own files by non-root user
-RUN chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 3000

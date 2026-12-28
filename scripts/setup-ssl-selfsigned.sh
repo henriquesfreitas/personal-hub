@@ -114,7 +114,7 @@ server {
     }
 
     location /api/ {
-        limit_req zone=api burst=50 nodelay;
+        limit_req zone=api burst=80 delay=30;
         set $backend_server server:3000;
         proxy_pass http://$backend_server;
         proxy_set_header Host $host;

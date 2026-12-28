@@ -182,20 +182,9 @@ else
   echo "→ Swap already configured."
 fi
 
-install -d -m 0755 /etc/sysctl.d
-cat > /etc/sysctl.d/99-finance-manager.conf <<'EOF'
-vm.swappiness=10
-EOF
-sysctl --system >/dev/null
-
-# ── Log caps (journald; logrotate is configured by install-os-security-updates.sh) ──
-echo "→ Configuring journald size limits..."
-install -d -m 0755 /etc/systemd/journald.conf.d
-cat > /etc/systemd/journald.conf.d/finance-manager.conf <<'EOF'
-[Journal]
-SystemMaxUse=500M
-EOF
-systemctl restart systemd-journald || true
+# ── Performance & reliability tuning (Docker GC, BBR, journald cap, zram) ────
+echo "→ Applying VPS performance & reliability tuning..."
+bash "$SCRIPT_DIR/tune-vps-performance.sh"
 
 systemctl enable --now cron
 

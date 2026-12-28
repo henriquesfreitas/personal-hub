@@ -38,12 +38,41 @@ export interface HistoricalPricePoint {
 
 export type PriceHistoryRange = '1D' | '5D' | '1M' | '6M' | 'YTD' | '1Y' | '5Y' | 'Max';
 
+const MAX_CONCURRENT_PRICE_HISTORY_REQUESTS = 6;
+let activePriceHistoryRequests = 0;
+const priceHistoryQueue: Array<() => void> = [];
+
+function enqueuePriceHistoryRequest<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      activePriceHistoryRequests += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activePriceHistoryRequests -= 1;
+          const next = priceHistoryQueue.shift();
+          if (next) {
+            next();
+          }
+        });
+    };
+
+    if (activePriceHistoryRequests < MAX_CONCURRENT_PRICE_HISTORY_REQUESTS) {
+      run();
+    } else {
+      priceHistoryQueue.push(run);
+    }
+  });
+}
+
 export function fetchInvestmentPriceHistory(
   investmentId: string,
   range: PriceHistoryRange,
 ): Promise<HistoricalPricePoint[]> {
-  return request<HistoricalPricePoint[]>(
-    `/api/investments/${encodeURIComponent(investmentId)}/price-history?range=${encodeURIComponent(range)}`,
+  return enqueuePriceHistoryRequest(() =>
+    request<HistoricalPricePoint[]>(
+      `/api/investments/${encodeURIComponent(investmentId)}/price-history?range=${encodeURIComponent(range)}`,
+    ),
   );
 }
 

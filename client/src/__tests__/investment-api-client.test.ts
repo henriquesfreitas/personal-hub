@@ -11,6 +11,7 @@ import {
   fetchActiveInvestmentRecords,
   fetchActiveInvestmentQuotes,
   fetchArchivedInvestments,
+  fetchInvestmentPriceHistory,
   createInvestment,
 } from '../services/investment-api-client';
 
@@ -92,5 +93,49 @@ describe('investment-api-client — credentials', () => {
     expect(init.method).toBe('POST');
     // Content-Type must still be injected
     expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+});
+
+describe('fetchInvestmentPriceHistory concurrency limiter', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('caps simultaneous in-flight price-history requests to avoid API rate-limit bursts', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers: Array<() => void> = [];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve(makeFetchResponse([{ date: '2026-01-01', price: 10 }]));
+          });
+        }),
+    );
+
+    const pending = Array.from({ length: 15 }, (_, index) =>
+      fetchInvestmentPriceHistory(`inv-${String(index)}`, '1Y'),
+    );
+
+    // First batch of 6 should be dispatched immediately; the remaining 9 wait in queue.
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
+    expect(maxInFlight).toBe(6);
+
+    while (resolvers.length > 0) {
+      const resolveNext = resolvers.shift();
+      resolveNext?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    const results = await Promise.all(pending);
+    expect(results).toHaveLength(15);
+    expect(fetchSpy).toHaveBeenCalledTimes(15);
+    expect(maxInFlight).toBe(6);
   });
 });

@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    # Daily 06:15 UTC (03:15 America/Sao_Paulo) — replaces heavy on-VPS test-runner cron
+    - cron: '15 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server (lint, build, test)
+    runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      # Prisma requires a URL during client generation; unit tests do not connect to a database.
+      DATABASE_URL: postgresql://test:test@localhost:5432/test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci --prefix server --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npm run db:generate --prefix server
+
+      - name: Lint server
+        run: npm run lint --prefix server
+
+      - name: Build server
+        run: npm run build --prefix server
+
+      - name: Run server unit tests
+        run: npm test --prefix server
+
+  client:
+    name: Client (lint, build, test)
+    runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        run: npm ci --prefix client --legacy-peer-deps --no-audit --no-fund
+
+      - name: Lint client
+        run: npm run lint --prefix client
+
+      - name: Build client
+        run: npm run build --prefix client
+
+      - name: Run client unit tests
+        run: npm test --prefix client
+
+  ops-scripts:
+    name: Ops scripts (Python tests & Bash syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate shell script syntax
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Run Telegram bot unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+
+  notify-failure:
+    name: Notify Telegram on failure
+    if: failure() && (github.ref == 'refs/heads/master' || github.event_name == 'schedule')
+    needs: [server, client, ops-scripts]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram failure alert (if secrets configured)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          SHORT_SHA: ${{ github.sha }}
+          SERVER_RESULT: ${{ needs.server.result }}
+          CLIENT_RESULT: ${{ needs.client.result }}
+          OPS_RESULT: ${{ needs.ops-scripts.result }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets not configured; skipping notification."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          msg = (
+              f"❌ Finance Manager CI failed ({os.environ['EVENT_NAME']})\n"
+              f"Commit: {os.environ['SHORT_SHA'][:7]}\n"
+              f"server: {os.environ['SERVER_RESULT']} | client: {os.environ['CLIENT_RESULT']} | ops: {os.environ['OPS_RESULT']}\n"
+              f"Logs: {os.environ['RUN_URL']}"
+          )
+          req = urllib.request.Request(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              data=json.dumps({"chat_id": chat_id, "text": msg}).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
+          if not data.get("ok"):
+              raise SystemExit("Telegram rejected CI failure alert")
+          PY

@@ -35,6 +35,12 @@ fi
 # Strip trailing blank lines so re-running does not accumulate empty lines.
 UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
 
+ENABLE_VPS_TEST_CRON="${ENABLE_VPS_TEST_CRON:-}"
+if [[ -z "$ENABLE_VPS_TEST_CRON" && -f "$PROJECT_DIR/.env" ]]; then
+  ENABLE_VPS_TEST_CRON="$(grep -E '^[[:space:]]*ENABLE_VPS_TEST_CRON=' "$PROJECT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '[:space:]' || true)"
+fi
+ENABLE_VPS_TEST_CRON="$(printf '%s' "${ENABLE_VPS_TEST_CRON:-false}" | tr '[:upper:]' '[:lower:]')"
+
 {
   if [[ -n "$UPDATED_CRONTAB" ]]; then
     printf '%s\n\n' "$UPDATED_CRONTAB"
@@ -58,15 +64,17 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   # America/Sao_Paulo is UTC-3: 09:45 daily becomes 12:45 UTC daily (staggered after corporate events).
   printf "45 12 * * * cd '%s' && /bin/bash '%s/check-streaming.sh' >> '%s/finance-streaming.log' 2>&1 # finance-manager-streaming\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
-  # America/Sao_Paulo 03:15 becomes 06:15 UTC (staggered 15 minutes after the 06:00 UTC database backup).
-  printf "15 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
-    "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
+  if [[ "$ENABLE_VPS_TEST_CRON" == "true" || "$ENABLE_VPS_TEST_CRON" == "1" ]]; then
+    # America/Sao_Paulo 03:15 becomes 06:15 UTC (staggered 15 minutes after the 06:00 UTC database backup).
+    printf "15 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
+      "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
+  fi
   # Weekly safe refresh of base Docker images (postgres:16-alpine, nginx:alpine, certbot/certbot)
   # Sundays 04:00 UTC (01:00 America/Sao_Paulo), before Docker prune (04:30 UTC) and OS reboot window (05:00 UTC).
   printf "0 4 * * 0 cd '%s' && /bin/bash '%s/update-docker-images.sh' >> '%s/docker-updates.log' 2>&1 # finance-manager-docker-updates\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   # Weekly cleanup of dangling images and old build cache (Sundays 04:30 UTC / 01:30 America/Sao_Paulo).
-  printf "30 4 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --filter 'until=168h' >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
+  printf "30 4 * * 0 docker image prune -f >> '%s/docker-prune.log' 2>&1 && docker builder prune -f --keep-storage=3GB >> '%s/docker-prune.log' 2>&1 # finance-manager-docker-prune\n" \
     "$PROJECT_DIR" "$PROJECT_DIR"
   if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
     # America/Sao_Paulo 04:00 becomes 07:00 UTC.
@@ -75,7 +83,11 @@ UPDATED_CRONTAB="$(printf '%s\n' "$UPDATED_CRONTAB" | sed -e :a -e '/^\n*$/{$d;N
   fi
 } | crontab -
 
-echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:15 UTC / 03:15 America/Sao_Paulo daily), weekly base Docker image refresh (04:00 Sun UTC / 01:00 America/Sao_Paulo), and weekly Docker cleanup (04:30 Sun UTC / 01:30 America/Sao_Paulo)."
+if [[ "$ENABLE_VPS_TEST_CRON" == "true" || "$ENABLE_VPS_TEST_CRON" == "1" ]]; then
+  echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), production tests (06:15 UTC / 03:15 America/Sao_Paulo daily), weekly base Docker image refresh (04:00 Sun UTC / 01:00 America/Sao_Paulo), and weekly Docker cleanup (04:30 Sun UTC / 01:30 America/Sao_Paulo)."
+else
+  echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), corporate events monitor (12:30 UTC / 09:30 America/Sao_Paulo daily), streaming catalog sync (12:45 UTC / 09:45 America/Sao_Paulo daily), weekly base Docker image refresh (04:00 Sun UTC / 01:00 America/Sao_Paulo), and weekly Docker cleanup (04:30 Sun UTC / 01:30 America/Sao_Paulo). Daily VPS test cron skipped (tests run in GitHub Actions CI; set ENABLE_VPS_TEST_CRON=true in .env to re-enable)."
+fi
 if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "Installed daily Let's Encrypt renewal check at 07:00 UTC / 04:00 America/Sao_Paulo."
 fi

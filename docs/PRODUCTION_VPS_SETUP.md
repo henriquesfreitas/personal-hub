@@ -20,7 +20,7 @@ cd ~/finance-manager
 sudo bash scripts/setup-vps.sh
 ```
 
-`setup-vps.sh` sets the host timezone to UTC, installs Docker, Docker Compose, `rclone`, `cron`, `python3`, UFW (and disables unused `rpcbind` if installed), Fail2ban (`systemd` backend with incremental bans), security-only `unattended-upgrades` with a daily `05:00 UTC` (`02:00` São Paulo time) conditional reboot and post-boot Docker health verification (`scripts/install-os-security-updates.sh`), 2 GB of swap, journald size limits (`500M`), and weekly `logrotate` for project cron and OS update logs. When the target user already has an `authorized_keys` file, it also writes `/etc/ssh/sshd_config.d/00-finance-manager.conf` to disable root, password, keyboard-interactive, and X11 logins, tighten auth retries (`MaxAuthTries 3`) and grace time (`LoginGraceTime 30`), set keepalive timeouts, and restrict `AllowUsers` to the target account. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so your account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment. On an existing VPS, run `sudo bash scripts/install-os-security-updates.sh` to install or refresh the OS security update schedule and post-boot Docker check independently.
+`setup-vps.sh` sets the host timezone to UTC, installs Docker, Docker Compose, `rclone`, `cron`, `python3`, UFW (and disables unused `rpcbind` if installed), Fail2ban (`systemd` backend with incremental bans), security-only `unattended-upgrades` with a daily `05:00 UTC` (`02:00` São Paulo time) conditional reboot and post-boot Docker health verification (`scripts/install-os-security-updates.sh`), 2 GB of swap, and host performance/reliability tuning (`scripts/tune-vps-performance.sh`: Docker BuildKit GC & default log rotation in `/etc/docker/daemon.json`, TCP BBR + `fq` + `vm.swappiness=10`, `200M` journald cap, `zram` compressed RAM swap via `systemd-zram-generator`, and disabling unneeded background daemons like `ModemManager`, `fwupd`, `udisks2`, `rsyslog`, and idle `iscsid`/`multipathd`). When the target user already has an `authorized_keys` file, it also writes `/etc/ssh/sshd_config.d/00-finance-manager.conf` to disable root, password, keyboard-interactive, and X11 logins, tighten auth retries (`MaxAuthTries 3`) and grace time (`LoginGraceTime 30`), set keepalive timeouts, and restrict `AllowUsers` to the target account. Keep the current SSH session open while you reconnect and verify key-based access. Log out and back in so your account receives Docker group access. This is a first-boot script; do not rerun it as routine deployment. On an existing VPS, run `sudo bash scripts/install-os-security-updates.sh` and `sudo bash scripts/tune-vps-performance.sh --prune` independently to apply or refresh those host configurations.
 
 ### 2. Configure secrets and external services
 
@@ -117,9 +117,9 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
 | Corporate events monitor | 12:30 UTC daily (09:30 São Paulo time) |
 | Streaming catalog & IMDb watchlist sync | 12:45 UTC daily (09:45 São Paulo time) |
-| Isolated production tests | 06:15 UTC daily (03:15 São Paulo time) |
+| Isolated production tests *(opt-in via `ENABLE_VPS_TEST_CRON=true`; offloaded to GitHub Actions CI by default)* | 06:15 UTC daily (03:15 São Paulo time) |
 | Safe Docker base image refresh (`postgres:16-alpine`, `nginx:alpine`, `certbot`) | 04:00 UTC Sunday (01:00 São Paulo time) |
-| Weekly Docker image & build-cache cleanup | 04:30 UTC Sunday (01:30 São Paulo time) |
+| Weekly Docker image & build-cache cleanup (`--keep-storage=3GB`) | 04:30 UTC Sunday (01:30 São Paulo time) |
 | OS security updates & conditional reboot (root `/etc/cron.d/finance-manager-os-updates`) | 05:00 UTC daily (02:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -237,6 +237,8 @@ TELEGRAM_CHAT_ID=                         # optional; both Telegram values are r
 TELEGRAM_ALLOWED_USER_ID=                 # numeric Telegram account ID allowed to run production updates
 AUTO_DEPLOY_ENABLED=true                  # optional; polls origin/master in the Telegram bot service (default: true)
 AUTO_DEPLOY_POLL_SECONDS=60               # optional; seconds between git fetches, minimum 10 (default: 60)
+AUTO_DEPLOY_RUN_TESTS=false               # optional; run test-runner on the VPS after pushes (default: false — runs in GitHub Actions CI)
+ENABLE_VPS_TEST_CRON=false                # optional; install the daily 06:15 UTC VPS test cron (default: false — runs in GitHub Actions CI)
 GEMINI_API_KEY=                           # optional; enables Gemini AI verification (concursos, coupons, corporate events)
 GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model
 GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite # fallback model used only when daily quota (PerDay) is reached
@@ -282,9 +284,21 @@ The script `scripts/check-concursos.sh` runs `dist/jobs/concursos-search.js` ins
 
 The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your Google account. Safe to store in `.env`.
 
-### Production test runs
+### CI & Production test runs (GitHub Actions + optional VPS runner)
 
-`scripts/deploy.sh` installs the managed schedules, including an idempotent daily production-test schedule for 03:15 America/Sao_Paulo (staggered 15 minutes after the 06:00 UTC database backup). It runs the client and server unit test suites in an isolated Docker container; the production database is not connected. The test container gets a placeholder `DATABASE_URL` because Prisma requires one during client generation. Test failures include the last output from the run in Telegram, whether the run was scheduled or started manually. Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the production `.env`.
+By default, unit tests, lint, and builds run in **GitHub Actions CI** (`.github/workflows/ci.yml`) on every push/PR to `master` and on a daily `06:15 UTC` (`03:15` São Paulo time) schedule—avoiding heavy `test-runner` Docker builds and swap thrashing on 1 GB RAM VPS tiers. To receive Telegram failure alerts directly from GitHub Actions, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` under **Settings → Secrets and variables → Actions** in the GitHub repository.
+
+The isolated Docker test runner (`scripts/test-prod.sh` / `/update test`) remains available on demand on the VPS at any time. To re-enable automatic on-VPS post-deploy tests or the daily VPS test cron (for example on a larger ARM instance), set `AUTO_DEPLOY_RUN_TESTS=true` and/or `ENABLE_VPS_TEST_CRON=true` in `.env`, restart `finance-manager-telegram-update-bot`, and re-run `bash scripts/install-prod-test-schedule.sh`.
+
+### Host performance & container tuning
+
+`scripts/tune-vps-performance.sh` (called automatically by `scripts/setup-vps.sh`, or runnable standalone as `sudo bash scripts/tune-vps-performance.sh --prune`) applies repeatable host-level performance and reliability settings:
+
+- **Docker BuildKit GC & default logging** (`/etc/docker/daemon.json`): caps BuildKit cache at `3GB` keep / `5GB` max and sets `json-file` (`10m` × 3) defaults.
+- **TCP BBR & memory** (`/etc/sysctl.d/99-finance-manager.conf`): enables `net.core.default_qdisc=fq`, `net.ipv4.tcp_congestion_control=bbr`, and `vm.swappiness=10`.
+- **zram compressed RAM swap** (`/etc/systemd/zram-generator.conf`): activates a `zstd` zram device (`min(ram/2, 512)` MB, priority `100`) ahead of `/swapfile` so short spikes stay in compressed RAM instead of thrashing disk swap.
+- **Journald cap & daemon trim**: caps `/var/log/journal` to `200M` and safely disables unused daemons (`ModemManager`, `fwupd`, `udisks2`, `rsyslog` when Fail2ban uses `systemd`, and `iscsid`/`multipathd` only when no active iSCSI sessions or multipath devices are present).
+- **Container & Nginx tuning**: `docker-compose.prod.yml` configures PostgreSQL for a 512 MB SSD container (`shared_buffers=128MB`, `effective_cache_size=256MB`, `max_connections=40`, `random_page_cost=1.1`, `jit=off`, `log_min_duration_statement=500`) and caps Node V8 heap (`NODE_OPTIONS=--max-old-space-size=256`); `nginx/nginx.conf` sets `limit_req_status 429`, in-memory `proxy_buffers 16 16k`, and `gzip_proxied any`.
 
 ### Routine production updates
 
@@ -351,7 +365,7 @@ By default (`AUTO_DEPLOY_ENABLED=true`), the Telegram bot service also polls `or
 
 - It starts `scripts/update-prod.sh auto` using the last successfully deployed commit SHA stored in `auto-deploy-state.json` under the service state directory (initialized to current `HEAD` on first boot so existing code is not rebuilt unexpectedly).
 - It streams the detected commits, deployment plan, build/migration/start steps, and final status to the private Telegram chat.
-- After deployment finishes, if application or test files changed, it runs the isolated production test suite (`scripts/test-prod.sh`) and reports pass/fail to Telegram without delaying the live rollout.
+- After deployment finishes, if `AUTO_DEPLOY_RUN_TESTS=true` is enabled in `.env` and application or test files changed, it runs the isolated production test suite (`scripts/test-prod.sh`) and reports pass/fail to Telegram without delaying the live rollout. By default (`AUTO_DEPLOY_RUN_TESTS=false`), tests run in GitHub Actions CI instead so low-RAM VPS tiers stay responsive.
 - If you push again while a build or post-deploy test is running, the bot finishes the active run and immediately triggers another smart deploy for the new commits (skipping tests for an already-superseded commit so tests run on the latest code).
 - If a deploy fails, the failed commit SHA is recorded as attempted so the poller will not loop on the same broken commit; pushing a new fix commit automatically retries using the diff from the last successfully deployed commit, or you can retry manually with `/update auto`.
 - Set `AUTO_DEPLOY_ENABLED=false` in `.env` and restart the bot service to pause automatic polling while keeping `/update auto` available manually.

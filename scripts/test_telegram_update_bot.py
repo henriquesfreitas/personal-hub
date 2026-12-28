@@ -227,6 +227,7 @@ class TelegramUpdateBotTests(unittest.TestCase):
             project_dir=self.root,
             update_script=self.root / "scripts" / "update-prod.sh",
             offset_path=self.offset_path,
+            auto_deploy_run_tests=True,
         )
         self.bot = self.make_bot()
 
@@ -570,15 +571,17 @@ class TelegramUpdateBotTests(unittest.TestCase):
         loaded = BotConfig.load(env_dir)
         self.assertTrue(loaded.auto_deploy_enabled)
         self.assertEqual(loaded.auto_deploy_poll_seconds, 60)
+        self.assertFalse(loaded.auto_deploy_run_tests)
 
         env_file.write_text(
             "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
-            "AUTO_DEPLOY_ENABLED=false\nAUTO_DEPLOY_POLL_SECONDS=30\n",
+            "AUTO_DEPLOY_ENABLED=false\nAUTO_DEPLOY_POLL_SECONDS=30\nAUTO_DEPLOY_RUN_TESTS=true\n",
             encoding="utf-8",
         )
         loaded = BotConfig.load(env_dir)
         self.assertFalse(loaded.auto_deploy_enabled)
         self.assertEqual(loaded.auto_deploy_poll_seconds, 30)
+        self.assertTrue(loaded.auto_deploy_run_tests)
 
         env_file.write_text(
             "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
@@ -613,6 +616,28 @@ class TelegramUpdateBotTests(unittest.TestCase):
 
         # Polling again with the same remote commit does not redeploy.
         self.assertFalse(self.bot.poll_git_once())
+
+    def test_auto_deploy_skips_vps_tests_when_offloaded_to_ci(self) -> None:
+        self.config = BotConfig(
+            token="test-token-secret",
+            chat_id=123456,
+            allowed_user_id=123456,
+            project_dir=self.root,
+            update_script=self.root / "scripts" / "update-prod.sh",
+            offset_path=self.offset_path,
+            auto_deploy_run_tests=False,
+        )
+        self.bot = self.make_bot()
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Auto-deploy finished successfully" in m for m in messages))
+        self.assertFalse(any("Post-deploy tests" in m for m in messages))
 
     def test_auto_deploy_skips_rebuild_and_tests_for_noop_plan(self) -> None:
         os.environ["TEST_AUTO_SCENARIO"] = "none"

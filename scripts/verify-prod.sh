@@ -185,6 +185,30 @@ else
   warn "Fail2ban service is not active"
 fi
 
+if [[ -f /etc/docker/daemon.json ]]; then
+  pass "Docker daemon config present (/etc/docker/daemon.json)"
+else
+  warn "Docker daemon config missing (/etc/docker/daemon.json — run sudo bash scripts/tune-vps-performance.sh)"
+fi
+
+if [[ -f /etc/systemd/journald.conf.d/finance-manager.conf ]]; then
+  pass "Journald size cap configured (/etc/systemd/journald.conf.d/finance-manager.conf)"
+else
+  warn "Journald size cap missing (run sudo bash scripts/tune-vps-performance.sh)"
+fi
+
+if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || true)" == "bbr" ]]; then
+  pass "TCP congestion control is BBR"
+else
+  warn "TCP congestion control is not BBR (run sudo bash scripts/tune-vps-performance.sh)"
+fi
+
+if [[ -f /proc/swaps ]] && grep -q '/dev/zram' /proc/swaps 2>/dev/null; then
+  pass "zram compressed RAM swap is active"
+else
+  warn "zram swap is not active (run sudo bash scripts/tune-vps-performance.sh)"
+fi
+
 # ── 3. Backup storage (R2) ────────────────────────────────────────────────────
 echo ""
 echo "3. Backup Storage (rclone / R2)"
@@ -318,7 +342,6 @@ else
     finance-manager-promotions \
     finance-manager-corporate-events \
     finance-manager-streaming \
-    finance-manager-prod-tests \
     finance-manager-docker-updates \
     finance-manager-docker-prune; do
     if grep -qF "# $marker" <<<"$current_crontab"; then
@@ -327,6 +350,17 @@ else
       warn "Cron job missing: $marker (run bash scripts/install-prod-test-schedule.sh)"
     fi
   done
+
+  vps_test_cron_flag="$(printf '%s' "${ENABLE_VPS_TEST_CRON:-false}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$vps_test_cron_flag" == "true" || "$vps_test_cron_flag" == "1" ]]; then
+    if grep -qF "# finance-manager-prod-tests" <<<"$current_crontab"; then
+      pass "Cron job installed: finance-manager-prod-tests"
+    else
+      warn "Cron job missing: finance-manager-prod-tests (run bash scripts/install-prod-test-schedule.sh)"
+    fi
+  else
+    pass "Daily unit tests offloaded to GitHub Actions CI (ENABLE_VPS_TEST_CRON=false)"
+  fi
 
   if [[ -f /etc/cron.d/finance-manager-os-updates ]]; then
     pass "Root cron installed: /etc/cron.d/finance-manager-os-updates"
