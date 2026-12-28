@@ -225,6 +225,8 @@ export interface RawCorporateEventCandidate {
   category: string | null;
   title: string;
   rawDetails: string;
+  /** Optional bounded text excerpt extracted from the official CVM/B3 filing document (`sourceUrl`). */
+  documentExcerpt?: string | null;
   eventDate: string | null;
   announcedAt: string | null;
   splitFactorHint: number | null;

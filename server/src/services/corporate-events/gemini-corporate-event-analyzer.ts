@@ -381,9 +381,14 @@ export function buildFallbackAnalyzedEvent(
     };
   }
 
+  const excerptSnippet = candidate.documentExcerpt
+    ? `\nTrecho do documento: ${candidate.documentExcerpt.slice(0, 700)}`
+    : '';
   const summary =
     'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo). ' +
-    candidate.rawDetails.slice(0, 500);
+    candidate.rawDetails.slice(0, 500) +
+    excerptSnippet +
+    '\nVerifique no link da fonte o que pode mudar (quantidade/ticker, diluição, valores, datas e direitos do investidor).';
 
   const suggestedAction = finalizeSuggestedAction(
     type,
@@ -467,8 +472,13 @@ export function buildCorporateEventSystemInstruction(todayIso: string): string {
     '   - BONUS: preencha orderType="BONUS", bonusRatio (ex: 0.10 para 10%), bonusQuantity = heldQuantity * bonusRatio (se heldQuantity > 0), bonusUnitCost (custo atribuído IRPF em R$, ou null se não informado no documento — NUNCA invente), targetFactor = 1 + bonusRatio.',
     '   - INCORPORATION / TICKER_CHANGE: se houver novo ticker conhecido, preencha renameTicker=true e newTicker em maiúsculas; se houver relação de troca diferente de 1, preencha splitFactor.',
     '   - VOTING / MATERIAL_FACT / SUBSCRIPTION / SPIN_OFF / OPA_DELISTING / AMORTIZATION / OTHER: applyOrder=false, orderType=null, adjustTargets=false, renameTicker=false.',
-    '4. Escreva "title" e "summary" em português do Brasil de forma objetiva, explicando o que aconteceu e o que o acionista/cotista deve verificar ou fazer.',
-    '5. Escreva "suggestedComment" em português do Brasil pronto para ser salvo no histórico de comentários do ativo (com data, resumo do evento e fonte).',
+    '4. Escreva "title" e "summary" em português do Brasil com detalhes concretos e úteis para decisão do investidor (use até ~1.600 caracteres quando houver informação no documento; evite respostas vagas de 1 frase que apenas parafraseiam o título):',
+    '   - Sempre use as informações concretas de "documentExcerpt" (quando disponível) e "rawDetails" — NUNCA invente números, nomes, datas ou condições que não constem nos dados fornecidos.',
+    '   - Estruture "summary" de forma clara e escaneável em 2 a 3 linhas/tópicos curtos (separados por quebra de linha):',
+    '     • O que aconteceu / detalhes: empresas, subsidiárias, SPEs ou ativos envolvidos, o que está sendo proposto ou aprovado, números relevantes (valores em R$, percentuais, relação de troca, preço de emissão/subscrição, fator) e datas-chave (data-com, data-ex, data da assembleia, prazo de adesão/recesso).',
+    '     • O que pode mudar e impactos: explique objetivamente se e como isso afeta o acionista/cotista — alteração na quantidade de ações/cotas, preço médio, ticker/classe, diluição societária, direito de preferência, direito de recesso ou impacto patrimonial/estratégico. Se o documento confirmar que é reorganização interna de subsidiária integral/SPE sem emissão de novas ações, sem diluição e sem troca de ticker, deixe isso explícito.',
+    '     • O que verificar / fazer: indique se exige ação (votar, subscrever, ajustar ordem/preço-alvo na carteira) ou apenas acompanhamento. Se "documentExcerpt" estiver ausente ou não trouxer os termos completos, NÃO se limite a repetir o título: diga explicitamente quais detalhes não estão no resumo disponível e o que especificamente conferir no documento da fonte (ex.: qual entidade será incorporada, se há emissão de ações/diluição, relação de troca e eventual direito de recesso).',
+    '5. Escreva "suggestedComment" em português do Brasil pronto para ser salvo no histórico de comentários do ativo, contendo data, fatos principais, o que muda / impactos para o investidor e a fonte.',
     '',
     'Responda ESTRITAMENTE com JSON válido no formato:',
     '{"events":[{"fingerprint":"...","importanceReason":"...","isImportant":true,"type":"SPLIT|REVERSE_SPLIT|BONUS|INCORPORATION|TICKER_CHANGE|VOTING|MATERIAL_FACT|SUBSCRIPTION|SPIN_OFF|OPA_DELISTING|AMORTIZATION|OTHER","confidence":"HIGH|MEDIUM|LOW","title":"...","summary":"...","eventDate":"YYYY-MM-DD ou null","themeKey":"slug-do-tema ou null","mergeIntoEventId":"eventId existente ou null","updateSummary":"apenas o que mudou neste documento","hasNewUpdate":true,"suggestedAction":{"applyOrder":true,"orderType":"SPLIT|BONUS|null","splitFactor":null,"bonusRatio":null,"bonusQuantity":null,"bonusUnitCost":null,"orderDate":null,"adjustTargets":false,"targetFactor":null,"renameTicker":false,"newTicker":null,"suggestedComment":"..."}}]}',
@@ -594,6 +604,7 @@ function buildAnalysisUserContent(
       bonusRatioHint: candidate.bonusRatioHint,
       bonusUnitCostHint: candidate.bonusUnitCostHint,
       rawDetails: candidate.rawDetails.slice(0, 1600),
+      documentExcerpt: candidate.documentExcerpt ? candidate.documentExcerpt.slice(0, 5000) : null,
       sourceUrl: candidate.sourceUrl,
     };
   });
@@ -819,7 +830,7 @@ function buildPendingGroupingSystemInstruction(todayIso: string): string {
     '- Atribua a CADA evento um "themeKey" curto em kebab-case ASCII (ex: "oferta-publica-acoes", "incorporacao-empresa-x", "desdobramento-2026").',
     '- Eventos sobre o MESMO tema do mesmo ativo DEVEM receber EXATAMENTE o mesmo "themeKey". Eventos sobre temas distintos DEVEM receber "themeKey" diferentes.',
     '- Para cada evento, escreva "updateSummary" em português do Brasil (máx. ~200 chars) descrevendo APENAS o que aconteceu/mudou naquela etapa específica. Se o evento for apenas uma duplicata/aviso complementar sem novidade relevante em relação a outro do mesmo tema, marque "hasNewUpdate": false e deixe "updateSummary": "".',
-    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo objetivo focado no estado mais recente e no que foi atualizado) e "importanceReason" (frase curta <= 120 chars para Telegram).',
+    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo claro preservando fatos concretos, valores/datas, o que pode mudar e os impactos para o acionista/cotista, focado no estado mais recente) e "importanceReason" (frase curta <= 120 chars para Telegram).',
     'Responda ESTRITAMENTE com JSON válido no formato:',
     '{"events":[{"eventId":"...","themeKey":"slug-do-tema","updateSummary":"apenas o que mudou nesta etapa","hasNewUpdate":true,"consolidatedTitle":"...","consolidatedSummary":"...","importanceReason":"..."}]}',
   ].join('\n');

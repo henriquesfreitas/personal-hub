@@ -49,6 +49,10 @@ import {
   type CorporateEventAnalysisResult,
 } from './gemini-corporate-event-analyzer.js';
 import {
+  enrichCandidatesWithDocumentExcerpts,
+  type EnrichCandidatesDocumentOptions,
+} from './filing-document-fetcher.js';
+import {
   deliverCorporateEventNotifications,
   type DeliverCorporateEventNotificationsOptions,
   type NotifiableCorporateEvent,
@@ -78,6 +82,10 @@ export interface RunCorporateEventCheckOptions {
   fetchSourcesImpl?: (
     targets: readonly MonitoredInvestmentTarget[],
   ) => Promise<CorporateEventSourceFetchResult[]>;
+  enrichDocumentsImpl?: (
+    candidates: readonly ReturnType<typeof prefilterAndDeduplicateCandidates>[number][],
+    options?: EnrichCandidatesDocumentOptions,
+  ) => Promise<ReturnType<typeof prefilterAndDeduplicateCandidates>[number][]>;
   analyzeEventsImpl?: typeof analyzeCorporateEventsWithGemini;
   consolidatePendingEventsImpl?: typeof consolidatePendingEventsWithGemini;
   analyzeOptions?: AnalyzeCorporateEventsOptions;
@@ -482,7 +490,20 @@ export async function runCorporateEventCheck(
 
     let analysis: CorporateEventAnalysisResult;
     if (candidatesToAnalyze.length > 0) {
-      analysis = await analyzeFn(candidatesToAnalyze, targetsById, {
+      // Best-effort download & text extraction of official CVM/FNET filings so Gemini can
+      // explain what actually changes and the concrete impacts instead of only restating CSV titles.
+      const shouldEnrichDocuments =
+        options.enrichDocumentsImpl !== undefined ||
+        options.fetchSourcesImpl === undefined ||
+        options.fetchImpl !== undefined;
+      const enrichFn = options.enrichDocumentsImpl ?? enrichCandidatesWithDocumentExcerpts;
+      const enrichedCandidates = shouldEnrichDocuments
+        ? await enrichFn(candidatesToAnalyze, {
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          })
+        : candidatesToAnalyze;
+
+      analysis = await analyzeFn(enrichedCandidates, targetsById, {
         todayIso,
         existingPendingEventsByInvestment: pendingByInvestment,
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),

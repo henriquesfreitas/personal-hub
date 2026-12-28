@@ -566,4 +566,83 @@ describe('analyzeCorporateEventsWithGemini', () => {
     expect(grouped.decisions[0]?.themeKey).toBe('oferta-publica-acoes');
     expect(grouped.decisions[1]?.themeKey).toBe('oferta-publica-acoes');
   });
+
+  it('forwards documentExcerpt to Gemini and instructs detailed impact-oriented summaries', async () => {
+    const instruction = buildCorporateEventSystemInstruction('2026-12-28');
+    expect(instruction).toContain('documentExcerpt');
+    expect(instruction).toContain('O que pode mudar e impactos');
+    expect(instruction).toContain('subsidiária integral');
+
+    const target = makeTarget({ id: 'inv-eztc', ticker: 'EZTC3' });
+    const candidate = makeCandidate({
+      fingerprint: 'corp:inv-eztc:cvm_ipe:age-1',
+      investmentId: 'inv-eztc',
+      ticker: 'EZTC3',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: 'https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?numSequencia=555',
+      typeHint: 'INCORPORATION',
+      isStructured: false,
+      category: 'Assembleia',
+      title: 'Assembleia — AGE — Reorganização Societária',
+      rawDetails: 'Companhia: EZTEC | Assunto: Aprovação de Laudo de Avaliação',
+      documentExcerpt:
+        'Ata da AGE: incorporação da subsidiária integral SPE Projeto Alfa (patrimônio líquido de R$ 42,5 milhões), sem emissão de novas ações, sem diluição e sem direito de recesso.',
+      splitFactorHint: null,
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          fingerprint: candidate.fingerprint,
+          importanceReason: 'Incorporação de subsidiária integral SPE Projeto Alfa (sem diluição)',
+          isImportant: true,
+          type: 'INCORPORATION',
+          confidence: 'HIGH',
+          title: 'Incorporação da subsidiária integral SPE Projeto Alfa',
+          summary:
+            'O que aconteceu: A AGE aprovou o laudo de avaliação (R$ 42,5 milhões) e a incorporação da subsidiária integral SPE Projeto Alfa.\nO que pode mudar e impactos: Como se trata de subsidiária integral, não há emissão de novas ações, diluição, troca de ticker ou direito de recesso.\nO que fazer: Apenas acompanhamento; nenhum ajuste na carteira é necessário.',
+          eventDate: '2026-12-14',
+          themeKey: 'incorporacao-spe-projeto-alfa',
+          suggestedAction: {
+            applyOrder: false,
+            orderType: null,
+            adjustTargets: false,
+            renameTicker: false,
+            suggestedComment:
+              '[2026-12-14] Incorporação da subsidiária integral SPE Projeto Alfa (R$ 42,5 milhões) sem emissão de novas ações ou diluição para EZTC3.',
+          },
+        },
+      ]),
+    );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [candidate],
+      new Map([['inv-eztc', target]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    const requestBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+      contents: Array<{ parts: Array<{ text: string }> }>;
+    };
+    const userPayload = JSON.parse(requestBody.contents[0]?.parts[0]?.text ?? '{}') as {
+      events: Array<{ documentExcerpt?: string | null }>;
+    };
+    expect(userPayload.events[0]?.documentExcerpt).toContain('SPE Projeto Alfa');
+    expect(result.events[0]?.summary).toContain('não há emissão de novas ações');
+
+    // Also verify fallback includes documentExcerpt snippet when Gemini is unavailable
+    const fallbackResult = await analyzeCorporateEventsWithGemini(
+      [candidate],
+      new Map([['inv-eztc', target]]),
+      { apiKey: '' },
+    );
+    expect(fallbackResult.events[0]?.summary).toContain('SPE Projeto Alfa');
+    expect(fallbackResult.events[0]?.summary).toContain('Verifique no link da fonte');
+  });
 });

@@ -237,7 +237,9 @@ export function CorporateEventCard({
         </div>
       </div>
 
-      <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{event.summary}</p>
+      <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
+        {event.summary}
+      </p>
 
       {hasMultipleUpdates && (
         <div className="mt-3 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs">
@@ -482,9 +484,9 @@ export function CorporateEventCard({
                     onChange={(e) => {
                       setCommentContent(e.target.value);
                     }}
-                    rows={3}
+                    rows={5}
                     maxLength={10000}
-                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs"
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs leading-relaxed"
                   />
                 </div>
               )}
