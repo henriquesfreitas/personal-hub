@@ -1,6 +1,6 @@
-# Finance Manager
+# Personal Hub
 
-A personal finance and productivity web application built with React, Express, TypeScript, and PostgreSQL.
+A Personal Hub web application built with React, Express, TypeScript, and PostgreSQL.
 
 ## Modules
 
@@ -9,7 +9,7 @@ A personal finance and productivity web application built with React, Express, T
 - **Bills Control** — Shared monthly expense tracking and settlement calculation.
 - **Budgets** — User-owned budgets with signed monetary items and admin cross-user views.
 - **News Feed** — Filtered, rebranded RSS proxy for InfoMoney, Tecnoblog, and TudoCelular.
-- **IT Concursos** — Automated discovery, Gemini eligibility verification, and Telegram alerts for Brazilian IT public exams.
+- **IT Public Exams** — Automated discovery, Gemini eligibility verification, and Telegram alerts for Brazilian IT public exams.
 - **Promotions** — Product price tracking, smart cooldown alerts, and Gemini-evaluated coupon matching.
 - **Streaming Catalog & IMDb Watchlist** — Subscription catalog tracking for HBO Max and Globoplay (BR) with IMDb Watchlist matching and CSV import.
 
