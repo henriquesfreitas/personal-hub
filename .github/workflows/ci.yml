@@ -91,19 +91,29 @@ jobs:
       - name: Run Telegram bot unit tests
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
 
-  notify-failure:
-    name: Notify Telegram on failure
-    if: failure() && (github.ref == 'refs/heads/master' || github.event_name == 'schedule')
+  notify-telegram:
+    name: Notify Telegram
+    if: >-
+      always() && !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'schedule' && (
+          needs.server.result == 'failure' ||
+          needs.client.result == 'failure' ||
+          needs.ops-scripts.result == 'failure'
+        ))
+      )
     needs: [server, client, ops-scripts]
     runs-on: ubuntu-latest
     steps:
-      - name: Send Telegram failure alert (if secrets configured)
+      - name: Send Telegram CI status (if secrets configured)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
           SHORT_SHA: ${{ github.sha }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
           SERVER_RESULT: ${{ needs.server.result }}
           CLIENT_RESULT: ${{ needs.client.result }}
           OPS_RESULT: ${{ needs.ops-scripts.result }}
@@ -119,20 +129,39 @@ jobs:
 
           token = os.environ["TELEGRAM_BOT_TOKEN"]
           chat_id = os.environ["TELEGRAM_CHAT_ID"]
-          msg = (
-              f"❌ Finance Manager CI failed ({os.environ['EVENT_NAME']})\n"
-              f"Commit: {os.environ['SHORT_SHA'][:7]}\n"
-              f"server: {os.environ['SERVER_RESULT']} | client: {os.environ['CLIENT_RESULT']} | ops: {os.environ['OPS_RESULT']}\n"
-              f"Logs: {os.environ['RUN_URL']}"
-          )
+          results = {
+              "server": os.environ["SERVER_RESULT"],
+              "client": os.environ["CLIENT_RESULT"],
+              "ops": os.environ["OPS_RESULT"],
+          }
+          all_passed = all(v == "success" for v in results.values())
+          short_sha = os.environ["SHORT_SHA"][:7]
+          subject = (os.environ.get("COMMIT_MSG") or "").splitlines()[0].strip()[:120] if (os.environ.get("COMMIT_MSG") or "").strip() else ""
+
+          if all_passed:
+              header = f"✅ Finance Manager CI passed ({short_sha})"
+          else:
+              header = f"❌ Finance Manager CI failed ({os.environ['EVENT_NAME']}, {short_sha})"
+
+          lines = [header]
+          if subject:
+              lines.append(f"Commit: {subject}")
+          if all_passed:
+              lines.append("Checks: server, client, ops-scripts all passed.")
+          else:
+              lines.append(
+                  f"server: {results['server']} | client: {results['client']} | ops: {results['ops']}"
+              )
+          lines.append(f"Run: {os.environ['RUN_URL']}")
+
           req = urllib.request.Request(
               f"https://api.telegram.org/bot{token}/sendMessage",
-              data=json.dumps({"chat_id": chat_id, "text": msg}).encode("utf-8"),
+              data=json.dumps({"chat_id": chat_id, "text": "\n".join(lines)}).encode("utf-8"),
               headers={"Content-Type": "application/json"},
               method="POST",
           )
           with urllib.request.urlopen(req, timeout=15) as resp:
               data = json.loads(resp.read().decode("utf-8"))
           if not data.get("ok"):
-              raise SystemExit("Telegram rejected CI failure alert")
+              raise SystemExit("Telegram rejected CI status notification")
           PY

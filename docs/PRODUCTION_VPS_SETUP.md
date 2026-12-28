@@ -286,7 +286,7 @@ The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your
 
 ### CI & Production test runs (GitHub Actions + optional VPS runner)
 
-By default, unit tests, lint, and builds run in **GitHub Actions CI** (`.github/workflows/ci.yml`) on every push/PR to `master` and on a daily `06:15 UTC` (`03:15` São Paulo time) schedule—avoiding heavy `test-runner` Docker builds and swap thrashing on 1 GB RAM VPS tiers. To receive Telegram failure alerts directly from GitHub Actions, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` under **Settings → Secrets and variables → Actions** in the GitHub repository.
+By default, unit tests, lint, and builds run in **GitHub Actions CI** (`.github/workflows/ci.yml`) on every push/PR to `master` and on a daily `06:15 UTC` (`03:15` São Paulo time) schedule—avoiding heavy `test-runner` Docker builds and swap thrashing on 1 GB RAM VPS tiers. To receive Telegram notifications directly from GitHub Actions, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` under **Settings → Secrets and variables → Actions** in the GitHub repository: pushes to `master` and manual runs notify on both pass and fail, while daily scheduled runs stay silent on clean passes and alert only on failures.
 
 The isolated Docker test runner (`scripts/test-prod.sh` / `/update test`) remains available on demand on the VPS at any time. To re-enable automatic on-VPS post-deploy tests or the daily VPS test cron (for example on a larger ARM instance), set `AUTO_DEPLOY_RUN_TESTS=true` and/or `ENABLE_VPS_TEST_CRON=true` in `.env`, restart `finance-manager-telegram-update-bot`, and re-run `bash scripts/install-prod-test-schedule.sh`.
 
