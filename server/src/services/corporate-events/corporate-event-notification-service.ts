@@ -2,7 +2,10 @@ import type {
   CorporateEventRunStatus,
   CorporateEventType,
 } from '../../generated/prisma/client.js';
-import type { CorporateEventSuggestedAction } from '../../types/corporate-event.js';
+import type {
+  CorporateEventSuggestedAction,
+  CorporateEventUpdateEntry,
+} from '../../types/corporate-event.js';
 import { formatBrasiliaTimestamp, formatDatePtBr } from '../../lib/date.js';
 import {
   chunkTelegramMessage,
@@ -22,6 +25,7 @@ export interface NotifiableCorporateEvent {
   eventDate: Date | null;
   sourceName: string;
   sourceUrl: string | null;
+  updates?: readonly CorporateEventUpdateEntry[];
   suggestedAction: CorporateEventSuggestedAction | null;
 }
 
@@ -124,6 +128,15 @@ export function formatShortImportanceReason(event: NotifiableCorporateEvent): st
     return `${typeLabel}: ${compact}`;
   }
 
+  const firstUpdate = event.updates && event.updates.length > 1 ? event.updates[0] : undefined;
+  const latestUpdateText = firstUpdate
+    ? (firstUpdate.summary.trim() ? firstUpdate.summary : firstUpdate.title).trim()
+    : '';
+  if (latestUpdateText) {
+    const compactUpdate = truncateCompact(latestUpdateText, 120);
+    return `${typeLabel} (Atualização): ${compactUpdate}`;
+  }
+
   const escapedTicker = event.ticker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const cleanedTitle = event.title
     .replace(new RegExp(`\\s*[—–-]\\s*${escapedTicker}$`, 'i'), '')
@@ -195,6 +208,16 @@ export function buildCorporateEventFallbackHtml(
       const sourceCell = event.sourceUrl
         ? `<a href="${escapeHtml(event.sourceUrl)}">${escapeHtml(event.sourceName)}</a>`
         : escapeHtml(event.sourceName);
+      const updatesHtml =
+        event.updates && event.updates.length > 1
+          ? `<ul style="margin:6px 0 0 16px;padding:0;font-size:12px;color:#374151">${event.updates
+              .slice(0, 4)
+              .map((u) => {
+                const d = u.date ? `<strong>${escapeHtml(u.date)}</strong>: ` : '';
+                return `<li>${d}${escapeHtml(truncateCompact(u.summary || u.title, 180))}</li>`;
+              })
+              .join('')}</ul>`
+          : '';
       return `<tr>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:bold">${escapeHtml(event.ticker)}</td>
         <td style="padding:8px;border-bottom:1px solid #e5e7eb">${escapeHtml(typeLabel)}</td>
@@ -202,6 +225,7 @@ export function buildCorporateEventFallbackHtml(
         <td style="padding:8px;border-bottom:1px solid #e5e7eb">
           <div><strong>${escapeHtml(event.title)}</strong></div>
           <div style="font-size:13px;color:#4b5563">${escapeHtml(event.summary.slice(0, 300))}</div>
+          ${updatesHtml}
           <div style="font-size:12px;color:#1d4ed8;margin-top:4px">${escapeHtml(actionDesc)}</div>
           <div style="font-size:12px;color:#6b7280">${sourceCell}</div>
         </td>

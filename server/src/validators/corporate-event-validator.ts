@@ -5,6 +5,7 @@ import type {
   ApproveCorporateEventInput,
   CorporateEventStatus,
   CorporateEventSuggestedAction,
+  CorporateEventUpdateEntry,
 } from '../types/corporate-event.js';
 
 export const CORPORATE_EVENT_TYPES = [
@@ -50,6 +51,28 @@ export function parseCorporateEventSuggestedAction(
   if (raw === null || raw === undefined) return null;
   const parsed = corporateEventSuggestedActionSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+export const corporateEventUpdateEntrySchema = z.object({
+  fingerprint: z.string().trim().min(1).max(255),
+  date: isoDateString.nullable().default(null),
+  title: z.string().trim().min(1).max(300),
+  summary: z.string().trim().max(600).default(''),
+  sourceName: z.string().trim().min(1).max(100),
+  sourceUrl: z.string().trim().max(1000).nullable().default(null),
+  recordedAt: z.string().trim().min(1).max(60),
+});
+
+export function parseCorporateEventUpdates(raw: unknown): CorporateEventUpdateEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: CorporateEventUpdateEntry[] = [];
+  for (const item of raw) {
+    const result = corporateEventUpdateEntrySchema.safeParse(item);
+    if (result.success) {
+      parsed.push(result.data);
+    }
+  }
+  return parsed;
 }
 
 export const approveCorporateEventSchema = z

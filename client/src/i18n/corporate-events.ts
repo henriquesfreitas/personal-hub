@@ -29,6 +29,11 @@ export interface CorporateEventsCopy {
   sourceLabel: string;
   confidenceLabel: string;
   openSource: string;
+  updatesCountBadge: (count: number) => string;
+  updatesSectionTitle: string;
+  latestUpdateBadge: string;
+  showEarlierUpdates: (count: number) => string;
+  hideEarlierUpdates: string;
   duplicateOrderWarning: (summary: string) => string;
   missingBonusCostNotice: string;
   archivedNotice: string;
@@ -157,6 +162,12 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     sourceLabel: 'Source',
     confidenceLabel: 'Confidence',
     openSource: 'Open source',
+    updatesCountBadge: (count) => `${String(count)} updates`,
+    updatesSectionTitle: 'Event updates',
+    latestUpdateBadge: 'Latest',
+    showEarlierUpdates: (count) =>
+      count === 1 ? 'Show 1 earlier update' : `Show ${String(count)} earlier updates`,
+    hideEarlierUpdates: 'Show fewer updates',
     duplicateOrderWarning: (summary) =>
       `A matching order already exists within ±5 days (${summary}). Order creation was unchecked by default to avoid duplicates.`,
     missingBonusCostNotice:
@@ -290,6 +301,12 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     sourceLabel: 'Fonte',
     confidenceLabel: 'Confiança',
     openSource: 'Abrir fonte',
+    updatesCountBadge: (count) => `${String(count)} atualizações`,
+    updatesSectionTitle: 'Atualizações do evento',
+    latestUpdateBadge: 'Mais recente',
+    showEarlierUpdates: (count) =>
+      count === 1 ? 'Ver 1 atualização anterior' : `Ver ${String(count)} atualizações anteriores`,
+    hideEarlierUpdates: 'Mostrar menos',
     duplicateOrderWarning: (summary) =>
       `Já existe uma ordem semelhante em ±5 dias (${summary}). A criação da ordem foi desmarcada por padrão para evitar duplicidade.`,
     missingBonusCostNotice:

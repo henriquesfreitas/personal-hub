@@ -10,6 +10,7 @@ import type { OrderType } from '../../types/order.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js';
 import {
   parseCorporateEventSuggestedAction,
+  parseCorporateEventUpdates,
 } from '../../validators/corporate-event-validator.js';
 import {
   createWeightedAverageCalculator,
@@ -82,6 +83,8 @@ function toEventRecord(row: EventRowWithInvestment): CorporateEventRecord {
     id: row.id,
     investmentId: row.investmentId,
     fingerprint: row.fingerprint,
+    themeKey: row.themeKey ?? null,
+    sourceFingerprints: Array.isArray(row.sourceFingerprints) ? row.sourceFingerprints : [],
     type: row.type,
     status: row.status,
     title: row.title,
@@ -91,6 +94,7 @@ function toEventRecord(row: EventRowWithInvestment): CorporateEventRecord {
     sourceName: row.sourceName,
     sourceUrl: row.sourceUrl,
     aiConfidence: row.aiConfidence,
+    updates: parseCorporateEventUpdates(row.updates),
     suggestedAction: parseCorporateEventSuggestedAction(row.suggestedAction),
     appliedAction: (row.appliedAction as CorporateEventAppliedAction | null) ?? null,
     appliedOrderId: row.appliedOrderId,
@@ -189,7 +193,7 @@ export function createCorporateEventService(db: PrismaClient): CorporateEventSer
         db.corporateEvent.findMany({
           where,
           include: includeInvestmentWithOrders,
-          orderBy: [{ createdAt: 'desc' }],
+          orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
           take: filters.limit ?? 100,
         }),
         db.corporateEvent.findMany({

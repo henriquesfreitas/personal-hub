@@ -84,10 +84,22 @@ export interface CorporateEventInvestmentSummary {
   targetSellQuantity: string | null;
 }
 
+export interface CorporateEventUpdateEntry {
+  fingerprint: string;
+  date: string | null;
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl: string | null;
+  recordedAt: string;
+}
+
 export interface CorporateEventRecord {
   id: string;
   investmentId: string;
   fingerprint: string;
+  themeKey: string | null;
+  sourceFingerprints: string[];
   type: CorporateEventType;
   status: CorporateEventStatus;
   title: string;
@@ -97,6 +109,7 @@ export interface CorporateEventRecord {
   sourceName: string;
   sourceUrl: string | null;
   aiConfidence: string | null;
+  updates: CorporateEventUpdateEntry[];
   suggestedAction: CorporateEventSuggestedAction | null;
   appliedAction: CorporateEventAppliedAction | null;
   appliedOrderId: string | null;
@@ -106,6 +119,26 @@ export interface CorporateEventRecord {
   createdAt: string;
   updatedAt: string;
   investment: CorporateEventInvestmentSummary;
+}
+
+export interface ExistingPendingCorporateEventContext {
+  id: string;
+  investmentId: string;
+  ticker: string;
+  fingerprint: string;
+  themeKey: string | null;
+  sourceFingerprints: string[];
+  type: CorporateEventType;
+  title: string;
+  summary: string;
+  eventDate: string | null;
+  announcedAt: string | null;
+  sourceName: string;
+  sourceUrl: string | null;
+  aiConfidence: string | null;
+  updates: CorporateEventUpdateEntry[];
+  suggestedAction: CorporateEventSuggestedAction | null;
+  notifiedAt: string | null;
 }
 
 export interface CorporateEventCheckSourceLogRecord {

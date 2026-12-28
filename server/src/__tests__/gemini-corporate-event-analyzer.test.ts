@@ -2,11 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   analyzeCorporateEventsWithGemini,
   buildCorporateEventSystemInstruction,
+  buildTickerAwareBatches,
+  consolidatePendingEventsWithGemini,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
 } from '../services/corporate-events/gemini-corporate-event-analyzer.js';
 import type { DeduplicatedCandidate } from '../services/corporate-events/event-prefilter.js';
-import type { MonitoredInvestmentTarget } from '../types/corporate-event.js';
+import type {
+  ExistingPendingCorporateEventContext,
+  MonitoredInvestmentTarget,
+} from '../types/corporate-event.js';
 
 function makeTarget(overrides: Partial<MonitoredInvestmentTarget> = {}): MonitoredInvestmentTarget {
   return {
@@ -391,5 +396,174 @@ describe('analyzeCorporateEventsWithGemini', () => {
     expect(result.aiStatus).toBe('SKIPPED');
     expect(result.events.find((e) => e.fingerprint === routineAgo.fingerprint)?.isImportant).toBe(false);
     expect(result.events.find((e) => e.fingerprint === mergerAge.fingerprint)?.isImportant).toBe(true);
+  });
+
+  it('keeps same-ticker candidates together in batches and validates mergeIntoEventId per ticker', async () => {
+    const sanbTarget = makeTarget({ id: 'inv-sanb', ticker: 'SANB11' });
+    const otherTarget = makeTarget({ id: 'inv-other', ticker: 'PETR4' });
+
+    const candidates = [
+      makeCandidate({
+        fingerprint: 'fp-sanb-1',
+        investmentId: 'inv-sanb',
+        ticker: 'SANB11',
+        isStructured: false,
+        typeHint: 'MATERIAL_FACT',
+        title: 'Fato Relevante — Lançamento da Oferta Pública',
+      }),
+      makeCandidate({
+        fingerprint: 'fp-other-1',
+        investmentId: 'inv-other',
+        ticker: 'PETR4',
+        isStructured: false,
+        typeHint: 'MATERIAL_FACT',
+        title: 'Fato Relevante — Outro',
+      }),
+      makeCandidate({
+        fingerprint: 'fp-sanb-2',
+        investmentId: 'inv-sanb',
+        ticker: 'SANB11',
+        isStructured: false,
+        typeHint: 'MATERIAL_FACT',
+        title: 'Fato Relevante — Precificação da Oferta Pública',
+      }),
+    ];
+
+    const batches = buildTickerAwareBatches(candidates, 2);
+    expect(batches).toHaveLength(2);
+    expect(batches[0]?.map((c) => c.fingerprint)).toEqual(['fp-sanb-1', 'fp-sanb-2']);
+    expect(batches[1]?.map((c) => c.fingerprint)).toEqual(['fp-other-1']);
+
+    const existingPending: ExistingPendingCorporateEventContext = {
+      id: 'evt-sanb-existing',
+      investmentId: 'inv-sanb',
+      ticker: 'SANB11',
+      fingerprint: 'fp-sanb-0',
+      themeKey: 'oferta-publica-acoes',
+      sourceFingerprints: ['fp-sanb-0'],
+      type: 'MATERIAL_FACT',
+      title: 'Fato Relevante — Oferta Pública de Ações',
+      summary: 'Lançamento inicial.',
+      eventDate: '2026-12-23',
+      announcedAt: null,
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: null,
+      aiConfidence: 'HIGH',
+      updates: [],
+      suggestedAction: null,
+      notifiedAt: '2026-12-23T12:30:00.000Z',
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        makeGeminiOkResponse([
+          {
+            fingerprint: 'fp-sanb-1',
+            importanceReason: 'Atualização da oferta pública: alteração de cronograma',
+            isImportant: true,
+            type: 'MATERIAL_FACT',
+            confidence: 'HIGH',
+            title: 'Oferta Pública de Ações',
+            summary: 'Cronograma atualizado.',
+            eventDate: '2026-12-24',
+            themeKey: 'Oferta Pública de Ações',
+            mergeIntoEventId: 'evt-sanb-existing',
+            updateSummary: 'Cronograma da oferta pública alterado.',
+            hasNewUpdate: true,
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        makeGeminiOkResponse([
+          {
+            fingerprint: 'fp-other-1',
+            importanceReason: 'Evento de PETR4',
+            isImportant: true,
+            type: 'MATERIAL_FACT',
+            confidence: 'HIGH',
+            title: 'Fato Relevante PETR4',
+            summary: 'Resumo PETR4',
+            eventDate: '2026-12-24',
+            themeKey: 'outro-evento-petr4',
+            // Cross-ticker ID hallucination must be stripped!
+            mergeIntoEventId: 'evt-sanb-existing',
+            updateSummary: 'Atualização PETR4',
+            hasNewUpdate: true,
+          },
+        ]),
+      );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [candidates[0]!, candidates[1]!],
+      new Map([
+        ['inv-sanb', sanbTarget],
+        ['inv-other', otherTarget],
+      ]),
+      {
+        apiKey: 'secret-key-123',
+        batchSize: 1,
+        interBatchDelayMs: 0,
+        existingPendingEventsByInvestment: new Map([['inv-sanb', [existingPending]]]),
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    const sanbAnalyzed = result.events.find((e) => e.fingerprint === 'fp-sanb-1');
+    expect(sanbAnalyzed?.mergeIntoEventId).toBe('evt-sanb-existing');
+    expect(sanbAnalyzed?.themeKey).toBe('oferta-publica-acoes');
+    expect(sanbAnalyzed?.updateSummary).toBe('Cronograma da oferta pública alterado.');
+
+    const otherAnalyzed = result.events.find((e) => e.fingerprint === 'fp-other-1');
+    expect(otherAnalyzed?.mergeIntoEventId).toBeNull();
+  });
+
+  it('consolidates legacy pending events via deterministic fallback when API key is missing', async () => {
+    const legacyGroup: ExistingPendingCorporateEventContext[] = [
+      {
+        id: 'evt-1',
+        investmentId: 'inv-sanb',
+        ticker: 'SANB11',
+        fingerprint: 'fp-1',
+        themeKey: null,
+        sourceFingerprints: ['fp-1'],
+        type: 'MATERIAL_FACT',
+        title: 'Fato Relevante — Lançamento da Oferta Pública de Ações',
+        summary: 'Lançamento da oferta.',
+        eventDate: '2026-12-23',
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://example.com/1',
+        aiConfidence: 'HIGH',
+        updates: [],
+        suggestedAction: null,
+        notifiedAt: '2026-12-23T12:30:00.000Z',
+      },
+      {
+        id: 'evt-2',
+        investmentId: 'inv-sanb',
+        ticker: 'SANB11',
+        fingerprint: 'fp-2',
+        themeKey: null,
+        sourceFingerprints: ['fp-2'],
+        type: 'MATERIAL_FACT',
+        title: 'Fato Relevante — Precificação da Oferta Pública de Ações',
+        summary: 'Precificação definida.',
+        eventDate: '2026-12-26',
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://example.com/2',
+        aiConfidence: 'HIGH',
+        updates: [],
+        suggestedAction: null,
+        notifiedAt: '2026-12-26T12:30:00.000Z',
+      },
+    ];
+
+    const grouped = await consolidatePendingEventsWithGemini([legacyGroup], { apiKey: '' });
+    expect(grouped.decisions).toHaveLength(2);
+    expect(grouped.decisions[0]?.themeKey).toBe('oferta-publica-acoes');
+    expect(grouped.decisions[1]?.themeKey).toBe('oferta-publica-acoes');
   });
 });

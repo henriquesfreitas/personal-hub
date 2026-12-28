@@ -85,10 +85,22 @@ export interface CorporateEventInvestmentSummary {
   targetSellQuantity: string | null;
 }
 
+export interface CorporateEventUpdateEntry {
+  fingerprint: string;
+  date: string | null;
+  title: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl: string | null;
+  recordedAt: string;
+}
+
 export interface CorporateEventItem {
   id: string;
   investmentId: string;
   fingerprint: string;
+  themeKey?: string | null;
+  sourceFingerprints?: string[];
   type: CorporateEventType;
   status: CorporateEventStatus;
   title: string;
@@ -98,6 +110,7 @@ export interface CorporateEventItem {
   sourceName: string;
   sourceUrl: string | null;
   aiConfidence: string | null;
+  updates?: CorporateEventUpdateEntry[];
   suggestedAction: CorporateEventSuggestedAction | null;
   appliedAction: CorporateEventAppliedAction | null;
   appliedOrderId: string | null;

@@ -39,6 +39,11 @@ export function CorporateEventCard({
   const suggestion = event.suggestedAction;
   const safeSourceUrl = safeHttpUrl(event.sourceUrl);
   const isArchived = event.investment.archivedAt !== null;
+  const updates = event.updates ?? [];
+  const hasMultipleUpdates = updates.length > 1;
+  const [showAllUpdates, setShowAllUpdates] = useState<boolean>(false);
+  const visibleUpdates = showAllUpdates ? updates : updates.slice(0, 3);
+  const hiddenUpdatesCount = Math.max(0, updates.length - visibleUpdates.length);
 
   const defaultOrderType: 'SPLIT' | 'BONUS' =
     suggestion?.orderType ?? (event.type === 'BONUS' ? 'BONUS' : 'SPLIT');
@@ -205,6 +210,11 @@ export function CorporateEventCard({
                 {copy.confidenceLabel}: {event.aiConfidence}
               </span>
             )}
+            {hasMultipleUpdates && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                {copy.updatesCountBadge(updates.length)}
+              </span>
+            )}
           </div>
           <h3 className="mt-1.5 text-sm font-semibold">{event.title}</h3>
         </div>
@@ -228,6 +238,61 @@ export function CorporateEventCard({
       </div>
 
       <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{event.summary}</p>
+
+      {hasMultipleUpdates && (
+        <div className="mt-3 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs">
+          <p className="font-semibold text-foreground">{copy.updatesSectionTitle}</p>
+          <ul className="mt-2 space-y-1.5">
+            {visibleUpdates.map((update, index) => {
+              const safeUpdateUrl = safeHttpUrl(update.sourceUrl);
+              return (
+                <li
+                  key={update.fingerprint}
+                  className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-l-2 border-primary/30 pl-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    {update.date && (
+                      <span className="mr-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {update.date}
+                      </span>
+                    )}
+                    {index === 0 && (
+                      <span className="mr-1.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                        {copy.latestUpdateBadge}
+                      </span>
+                    )}
+                    <span className="text-foreground/90">{update.summary || update.title}</span>
+                  </div>
+                  {safeUpdateUrl && (
+                    <a
+                      href={safeUpdateUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      {copy.openSource}
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {(hiddenUpdatesCount > 0 || showAllUpdates) && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllUpdates((prev) => !prev);
+              }}
+              className="mt-2 text-[11px] font-medium text-primary hover:underline"
+            >
+              {showAllUpdates
+                ? copy.hideEarlierUpdates
+                : copy.showEarlierUpdates(hiddenUpdatesCount)}
+            </button>
+          )}
+        </div>
+      )}
 
       {event.status === 'PENDING' && (
         <div className="mt-4 grid gap-4 border-t pt-4">

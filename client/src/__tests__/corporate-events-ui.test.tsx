@@ -394,6 +394,88 @@ describe('CorporateEventReviewDialog', () => {
     await user.type(screen.getByLabelText('Attributed unit cost (R$)'), '18.5');
     expect(approveBtn).toBeEnabled();
   });
+
+  it('renders grouped event updates with Latest badge and expandable earlier updates', async () => {
+    const user = userEvent.setup();
+    mockEventsItems = [
+      makeEvent({
+        id: 'evt-sanb-grouped',
+        type: 'MATERIAL_FACT',
+        title: 'Oferta Pública de Ações — Encerramento',
+        summary: 'Oferta pública de ações encerrada.',
+        eventDate: '2026-12-28',
+        themeKey: 'oferta-publica-acoes',
+        investment: {
+          ...makeEvent().investment,
+          id: 'inv-sanb',
+          ticker: 'SANB11',
+        },
+        updates: [
+          {
+            fingerprint: 'fp-4',
+            date: '2026-12-28',
+            title: 'Encerramento',
+            summary: 'Encerramento da oferta pública anunciado.',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/4',
+            recordedAt: '2026-12-28T12:00:00.000Z',
+          },
+          {
+            fingerprint: 'fp-3',
+            date: '2026-12-26',
+            title: 'Precificação',
+            summary: 'Precificação definida em R$ 28,50 por unit.',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+            recordedAt: '2026-12-26T12:00:00.000Z',
+          },
+          {
+            fingerprint: 'fp-2',
+            date: '2026-12-24',
+            title: 'Cronograma',
+            summary: 'Alteração no cronograma da oferta.',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/2',
+            recordedAt: '2026-12-24T12:00:00.000Z',
+          },
+          {
+            fingerprint: 'fp-1',
+            date: '2026-12-23',
+            title: 'Lançamento',
+            summary: 'Lançamento inicial da oferta pública de ações.',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/1',
+            recordedAt: '2026-12-23T12:00:00.000Z',
+          },
+        ],
+      }),
+    ];
+
+    render(
+      <CorporateEventReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        language="en"
+        filterInvestmentId={null}
+        onClearFilter={vi.fn()}
+        isChecking={false}
+        onCheckNow={vi.fn()}
+        onOpenRunHistory={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('4 updates')).toBeInTheDocument();
+    expect(screen.getByText('Event updates')).toBeInTheDocument();
+    expect(screen.getByText('Latest')).toBeInTheDocument();
+    expect(screen.getByText('Encerramento da oferta pública anunciado.')).toBeInTheDocument();
+    expect(screen.queryByText('Lançamento inicial da oferta pública de ações.')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show 1 earlier update' }));
+    expect(screen.getByText('Lançamento inicial da oferta pública de ações.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Show fewer updates' }));
+    expect(screen.queryByText('Lançamento inicial da oferta pública de ações.')).not.toBeInTheDocument();
+  });
 });
 
 describe('CorporateEventRunLogsDialog', () => {

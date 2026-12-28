@@ -623,4 +623,625 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
       data: expect.objectContaining({ status: 'DISMISSED' }),
     });
   });
+
+  it('groups multiple same-run SANB11 filings into one alert and merges follow-up updates into an existing PENDING event', async () => {
+    const createEvent = vi.fn().mockResolvedValue({ id: 'evt-sanb-grouped' });
+    const updateEvent = vi.fn().mockResolvedValue({});
+    const sanbInvestment = {
+      id: 'inv-sanb',
+      ticker: 'SANB11',
+      type: 'STOCK',
+      sector: 'Bancos',
+      cvmCode: '20532',
+      cnpj: '90400888000142',
+      archivedAt: null,
+      monitorCorporateEvents: true,
+      targetBuyPrice: null,
+      targetSellPrice: null,
+      targetBuyQuantity: null,
+      targetSellQuantity: null,
+      orders: [
+        {
+          id: 'ord-1',
+          type: 'BUY',
+          quantity: dec(100),
+          price: dec(28),
+          orderDate: new Date('2026-01-10T12:00:00.000Z'),
+          createdAt: new Date('2026-01-10T12:00:00.000Z'),
+        },
+      ],
+    };
+
+    const fakeDbSameRun = {
+      corporateEventCheckRun: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'run-group-1', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([sanbInvestment]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue([]),
+        create: createEvent,
+        update: updateEvent,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+
+    const sameRunSummary = await runCorporateEventCheck(fakeDbSameRun, {
+      trigger: 'MANUAL_UI',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 3,
+          eventsMatched: 3,
+          durationMs: 40,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [
+            {
+              investmentId: 'inv-sanb',
+              ticker: 'SANB11',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/1',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Fato Relevante',
+              title: 'Fato Relevante — Lançamento da Oferta Pública de Ações',
+              rawDetails: 'Lançamento oferta pública',
+              eventDate: '2026-12-23',
+              announcedAt: '2026-12-23T12:00:00.000Z',
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-1',
+            },
+            {
+              investmentId: 'inv-sanb',
+              ticker: 'SANB11',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/2',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Comunicado ao Mercado',
+              title: 'Aviso ao Mercado — Oferta Pública de Ações',
+              rawDetails: 'Aviso complementar sem novidades',
+              eventDate: '2026-12-23',
+              announcedAt: '2026-12-23T13:00:00.000Z',
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-2',
+            },
+            {
+              investmentId: 'inv-sanb',
+              ticker: 'SANB11',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Fato Relevante',
+              title: 'Fato Relevante — Precificação da Oferta Pública de Ações',
+              rawDetails: 'Precificação em R$ 28,50',
+              eventDate: '2026-12-26',
+              announcedAt: '2026-12-26T12:00:00.000Z',
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-3',
+            },
+          ],
+        },
+      ]),
+      analyzeEventsImpl: vi.fn().mockResolvedValue({
+        provider: 'gemini',
+        modelUsed: 'gemini-3.5-flash-lite',
+        aiStatus: 'OK',
+        aiErrorMessage: null,
+        limitations: [],
+        events: [
+          {
+            fingerprint: 'corp:inv-sanb:cvm_ipe:prot-1',
+            investmentId: 'inv-sanb',
+            isImportant: true,
+            type: 'MATERIAL_FACT',
+            title: 'Fato Relevante — Lançamento da Oferta Pública de Ações',
+            summary: 'Lançamento da oferta pública.',
+            eventDate: '2026-12-23',
+            announcedAt: '2026-12-23T12:00:00.000Z',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/1',
+            aiConfidence: 'HIGH',
+            themeKey: 'oferta-publica-acoes',
+            updateSummary: 'Lançamento da oferta pública de ações.',
+            hasNewUpdate: true,
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-23',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: 'Lançamento',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+          {
+            fingerprint: 'corp:inv-sanb:cvm_ipe:prot-2',
+            investmentId: 'inv-sanb',
+            isImportant: true,
+            type: 'MATERIAL_FACT',
+            title: 'Aviso ao Mercado — Oferta Pública de Ações',
+            summary: 'Aviso complementar.',
+            eventDate: '2026-12-23',
+            announcedAt: '2026-12-23T13:00:00.000Z',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/2',
+            aiConfidence: 'HIGH',
+            themeKey: 'oferta-publica-acoes',
+            updateSummary: '',
+            hasNewUpdate: false,
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-23',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: '',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+          {
+            fingerprint: 'corp:inv-sanb:cvm_ipe:prot-3',
+            investmentId: 'inv-sanb',
+            isImportant: true,
+            type: 'MATERIAL_FACT',
+            title: 'Oferta Pública de Ações — Precificação',
+            summary: 'Oferta precificada em R$ 28,50 por unit.',
+            eventDate: '2026-12-26',
+            announcedAt: '2026-12-26T12:00:00.000Z',
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+            aiConfidence: 'HIGH',
+            themeKey: 'oferta-publica-acoes',
+            updateSummary: 'Precificação definida em R$ 28,50 por unit.',
+            hasNewUpdate: true,
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-26',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: 'Precificação',
+              importanceReason: 'Atualização da oferta pública: precificação em R$ 28,50',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(sameRunSummary.newAlertsCount).toBe(1);
+    expect(createEvent).toHaveBeenCalledTimes(1);
+    expect(createEvent).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        themeKey: 'oferta-publica-acoes',
+        sourceFingerprints: [
+          'corp:inv-sanb:cvm_ipe:prot-1',
+          'corp:inv-sanb:cvm_ipe:prot-2',
+          'corp:inv-sanb:cvm_ipe:prot-3',
+        ],
+        title: 'Oferta Pública de Ações — Precificação',
+      }),
+    });
+
+    // Follow-up run: prot-1 is already absorbed (skipped), prot-4 brings a material update
+    // -> merges into existing PENDING event and resets notifiedAt so Telegram alerts the update.
+    const updateExisting = vi.fn().mockResolvedValue({});
+    const createFollowup = vi.fn();
+    const analyzeFollowup = vi.fn().mockResolvedValue({
+      provider: 'gemini',
+      modelUsed: 'gemini-3.5-flash-lite',
+      aiStatus: 'OK',
+      aiErrorMessage: null,
+      limitations: [],
+      events: [
+        {
+          fingerprint: 'corp:inv-sanb:cvm_ipe:prot-4',
+          investmentId: 'inv-sanb',
+          isImportant: true,
+          type: 'MATERIAL_FACT',
+          title: 'Oferta Pública de Ações — Encerramento',
+          summary: 'Oferta pública encerrada com captação total.',
+          eventDate: '2026-12-28',
+          announcedAt: '2026-12-28T12:00:00.000Z',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          sourceUrl: 'https://www.rad.cvm.gov.br/doc/4',
+          aiConfidence: 'HIGH',
+          themeKey: 'oferta-publica-acoes',
+          mergeIntoEventId: 'evt-sanb-grouped',
+          updateSummary: 'Encerramento da oferta pública anunciado.',
+          hasNewUpdate: true,
+          suggestedAction: {
+            applyOrder: false,
+            orderType: null,
+            splitFactor: null,
+            bonusRatio: null,
+            bonusQuantity: null,
+            bonusUnitCost: null,
+            orderDate: '2026-12-28',
+            adjustTargets: false,
+            targetFactor: null,
+            renameTicker: false,
+            newTicker: null,
+            suggestedComment: 'Encerramento',
+            importanceReason: 'Atualização: encerramento da oferta pública',
+            alreadyAppliedOrderId: null,
+            alreadyAppliedOrderSummary: null,
+          },
+        },
+      ],
+    });
+
+    const fakeDbFollowup = {
+      corporateEventCheckRun: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'run-group-2', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([sanbInvestment]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'evt-sanb-grouped',
+            investmentId: 'inv-sanb',
+            fingerprint: 'corp:inv-sanb:cvm_ipe:prot-1',
+            themeKey: 'oferta-publica-acoes',
+            sourceFingerprints: [
+              'corp:inv-sanb:cvm_ipe:prot-1',
+              'corp:inv-sanb:cvm_ipe:prot-2',
+              'corp:inv-sanb:cvm_ipe:prot-3',
+            ],
+            type: 'MATERIAL_FACT',
+            status: 'PENDING',
+            title: 'Oferta Pública de Ações — Precificação',
+            summary: 'Oferta precificada em R$ 28,50.',
+            eventDate: new Date('2026-12-26T12:00:00.000Z'),
+            announcedAt: new Date('2026-12-26T12:00:00.000Z'),
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+            aiConfidence: 'HIGH',
+            updates: [
+              {
+                fingerprint: 'corp:inv-sanb:cvm_ipe:prot-3',
+                date: '2026-12-26',
+                title: 'Precificação',
+                summary: 'Precificação definida em R$ 28,50 por unit.',
+                sourceName: 'CVM Dados Abertos (IPE)',
+                sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+                recordedAt: '2026-12-26T12:00:00.000Z',
+              },
+            ],
+            suggestedAction: null,
+            notifiedAt: new Date('2026-12-26T12:30:00.000Z'),
+            createdAt: new Date('2026-12-23T12:00:00.000Z'),
+          },
+        ]),
+        create: createFollowup,
+        update: updateExisting,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+
+    const followupSummary = await runCorporateEventCheck(fakeDbFollowup, {
+      trigger: 'SCHEDULED',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 2,
+          eventsMatched: 2,
+          durationMs: 30,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [
+            {
+              investmentId: 'inv-sanb',
+              ticker: 'SANB11',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/2',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Comunicado ao Mercado',
+              title: 'Aviso ao Mercado — Oferta Pública de Ações',
+              rawDetails: 'Already absorbed',
+              eventDate: '2026-12-23',
+              announcedAt: '2026-12-23T13:00:00.000Z',
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-2',
+            },
+            {
+              investmentId: 'inv-sanb',
+              ticker: 'SANB11',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/4',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Fato Relevante',
+              title: 'Fato Relevante — Encerramento da Oferta Pública de Ações',
+              rawDetails: 'Encerramento',
+              eventDate: '2026-12-28',
+              announcedAt: '2026-12-28T12:00:00.000Z',
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-4',
+            },
+          ],
+        },
+      ]),
+      analyzeEventsImpl: analyzeFollowup,
+    });
+
+    // prot-2 was already absorbed in sourceFingerprints -> only prot-4 was sent to Gemini!
+    expect(analyzeFollowup).toHaveBeenCalledTimes(1);
+    expect(analyzeFollowup.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(analyzeFollowup.mock.calls[0]?.[0]?.[0]?.fingerprint).toBe('corp:inv-sanb:cvm_ipe:prot-4');
+
+    expect(createFollowup).not.toHaveBeenCalled();
+    expect(followupSummary.newAlertsCount).toBe(1);
+    expect(updateExisting).toHaveBeenCalledWith({
+      where: { id: 'evt-sanb-grouped' },
+      data: expect.objectContaining({
+        title: 'Oferta Pública de Ações — Encerramento',
+        notifiedAt: null,
+        sourceFingerprints: [
+          'corp:inv-sanb:cvm_ipe:prot-1',
+          'corp:inv-sanb:cvm_ipe:prot-2',
+          'corp:inv-sanb:cvm_ipe:prot-3',
+          'corp:inv-sanb:cvm_ipe:prot-4',
+        ],
+      }),
+    });
+  });
+
+  it('consolidates legacy ungrouped PENDING events for the same ticker and preserves notifiedAt when already notified', async () => {
+    const txUpdate = vi.fn().mockResolvedValue({});
+    const txDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    const fakeDb = {
+      $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) =>
+        fn({
+          corporateEvent: {
+            update: txUpdate,
+            deleteMany: txDeleteMany,
+          },
+        }),
+      ),
+      corporateEventCheckRun: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'run-legacy', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'inv-sanb',
+            ticker: 'SANB11',
+            type: 'STOCK',
+            sector: 'Bancos',
+            cvmCode: '20532',
+            cnpj: '90400888000142',
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [
+              {
+                id: 'ord-1',
+                type: 'BUY',
+                quantity: dec(50),
+                price: dec(28),
+                orderDate: new Date('2026-01-10T12:00:00.000Z'),
+                createdAt: new Date('2026-01-10T12:00:00.000Z'),
+              },
+            ],
+          },
+        ]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'evt-legacy-1',
+            investmentId: 'inv-sanb',
+            fingerprint: 'corp:inv-sanb:cvm_ipe:old-1',
+            themeKey: null,
+            sourceFingerprints: ['corp:inv-sanb:cvm_ipe:old-1'],
+            type: 'MATERIAL_FACT',
+            status: 'PENDING',
+            title: 'Fato Relevante — Lançamento da Oferta Pública de Ações',
+            summary: 'Lançamento da oferta pública.',
+            eventDate: new Date('2026-12-23T12:00:00.000Z'),
+            announcedAt: new Date('2026-12-23T12:00:00.000Z'),
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/old-1',
+            aiConfidence: 'HIGH',
+            updates: null,
+            suggestedAction: null,
+            notifiedAt: new Date('2026-12-23T12:30:00.000Z'),
+            createdAt: new Date('2026-12-23T12:00:00.000Z'),
+          },
+          {
+            id: 'evt-legacy-2',
+            investmentId: 'inv-sanb',
+            fingerprint: 'corp:inv-sanb:cvm_ipe:old-2',
+            themeKey: null,
+            sourceFingerprints: ['corp:inv-sanb:cvm_ipe:old-2'],
+            type: 'MATERIAL_FACT',
+            status: 'PENDING',
+            title: 'Fato Relevante — Precificação da Oferta Pública de Ações',
+            summary: 'Precificação definida em R$ 28,50.',
+            eventDate: new Date('2026-12-26T12:00:00.000Z'),
+            announcedAt: new Date('2026-12-26T12:00:00.000Z'),
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/old-2',
+            aiConfidence: 'HIGH',
+            updates: null,
+            suggestedAction: null,
+            notifiedAt: new Date('2026-12-26T12:30:00.000Z'),
+            createdAt: new Date('2026-12-26T12:00:00.000Z'),
+          },
+        ]),
+        update: vi.fn().mockResolvedValue({}),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+
+    await runCorporateEventCheck(fakeDb, {
+      trigger: 'MANUAL_UI',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([]),
+      consolidatePendingEventsImpl: vi.fn().mockResolvedValue({
+        limitations: [],
+        decisions: [
+          {
+            eventId: 'evt-legacy-1',
+            themeKey: 'oferta-publica-acoes',
+            updateSummary: 'Lançamento da oferta pública de ações.',
+            hasNewUpdate: true,
+            consolidatedTitle: 'Oferta Pública de Ações',
+            consolidatedSummary: 'Lançamento da oferta.',
+            importanceReason: '',
+          },
+          {
+            eventId: 'evt-legacy-2',
+            themeKey: 'oferta-publica-acoes',
+            updateSummary: 'Precificação definida em R$ 28,50.',
+            hasNewUpdate: true,
+            consolidatedTitle: 'Oferta Pública de Ações — Precificação',
+            consolidatedSummary: 'Precificação da oferta definida em R$ 28,50.',
+            importanceReason: 'Atualização da oferta pública: precificação em R$ 28,50',
+          },
+        ],
+      }),
+    });
+
+    expect(txUpdate).toHaveBeenCalledWith({
+      where: { id: 'evt-legacy-1' },
+      data: expect.objectContaining({
+        themeKey: 'oferta-publica-acoes',
+        title: 'Oferta Pública de Ações — Precificação',
+        sourceFingerprints: [
+          'corp:inv-sanb:cvm_ipe:old-1',
+          'corp:inv-sanb:cvm_ipe:old-2',
+        ],
+        notifiedAt: new Date('2026-12-26T12:30:00.000Z'),
+      }),
+    });
+    expect(txDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['evt-legacy-2'] }, status: 'PENDING' },
+    });
+  });
+
+  it('uses latest update summary in Telegram text when importanceReason is absent on a grouped event', () => {
+    const groupedEvent: NotifiableCorporateEvent = {
+      id: 'evt-sanb',
+      ticker: 'SANB11',
+      type: 'MATERIAL_FACT',
+      title: 'Oferta Pública de Ações',
+      summary: 'Resumo completo',
+      eventDate: new Date('2026-12-26T12:00:00.000Z'),
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+      updates: [
+        {
+          fingerprint: 'fp-2',
+          date: '2026-12-26',
+          title: 'Precificação',
+          summary: 'Precificação definida em R$ 28,50 por unit',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          sourceUrl: 'https://www.rad.cvm.gov.br/doc/3',
+          recordedAt: '2026-12-26T12:00:00.000Z',
+        },
+        {
+          fingerprint: 'fp-1',
+          date: '2026-12-23',
+          title: 'Lançamento',
+          summary: 'Lançamento da oferta pública de ações',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          sourceUrl: 'https://www.rad.cvm.gov.br/doc/1',
+          recordedAt: '2026-12-23T12:00:00.000Z',
+        },
+      ],
+      suggestedAction: null,
+    };
+
+    const text = buildCorporateEventNotificationText({
+      runStatus: 'SUCCESS',
+      pendingEvents: [groupedEvent],
+      limitations: [],
+      errorMessage: null,
+    });
+    expect(text).toContain(
+      '• SANB11 — Fato Relevante (Atualização): Precificação definida em R$ 28,50 por unit',
+    );
+  });
 });

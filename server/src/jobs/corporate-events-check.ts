@@ -5,7 +5,10 @@ import {
   formatPendingCorporateEventsStdout,
   type NotifiableCorporateEvent,
 } from '../services/corporate-events/corporate-event-notification-service.js';
-import { parseCorporateEventSuggestedAction } from '../validators/corporate-event-validator.js';
+import {
+  parseCorporateEventSuggestedAction,
+  parseCorporateEventUpdates,
+} from '../validators/corporate-event-validator.js';
 
 if (isDirectExecution(__filename)) {
   void runCronJob({
@@ -42,6 +45,7 @@ if (isDirectExecution(__filename)) {
           eventDate: row.eventDate,
           sourceName: row.sourceName,
           sourceUrl: row.sourceUrl,
+          updates: parseCorporateEventUpdates(row.updates),
           suggestedAction: parseCorporateEventSuggestedAction(row.suggestedAction),
         }));
 

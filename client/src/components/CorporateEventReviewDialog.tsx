@@ -167,7 +167,11 @@ export function CorporateEventReviewDialog({
             </p>
           ) : (
             items.map((event) => (
-              <CorporateEventCard key={event.id} event={event} language={language} />
+              <CorporateEventCard
+                key={`${event.id}:${event.updatedAt}`}
+                event={event}
+                language={language}
+              />
             ))
           )}
         </div>
