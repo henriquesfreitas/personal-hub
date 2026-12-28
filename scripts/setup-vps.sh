@@ -72,6 +72,12 @@ ufw allow 443/tcp   # HTTPS
 ufw --force enable
 ufw status verbose
 
+# ── Disable unnecessary network listeners (rpcbind) ───────────────────────────
+if systemctl list-unit-files rpcbind.socket >/dev/null 2>&1 || systemctl list-unit-files rpcbind.service >/dev/null 2>&1; then
+  echo "→ Disabling unused rpcbind service..."
+  systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
+fi
+
 # ── Fail2ban ──────────────────────────────────────────────────────────────────
 echo "→ Configuring fail2ban..."
 # Ubuntu 24.04 logs SSH via systemd journald (rsyslog may be absent on minimal images).

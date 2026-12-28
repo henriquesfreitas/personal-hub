@@ -95,7 +95,7 @@ This repository is **public**. Never commit sensitive or personally identifying 
 
 - **Zero-error lint, typecheck & tests:** Keep `npm --prefix server run lint`, `npm --prefix client run lint`, `npm --prefix server run build`, `npm --prefix client run build`, and `npm test` passing cleanly with 0 errors.
 - **Reproducible, type-checked images:** Use `npm ci` in Dockerfiles, run `npm run build` (`tsc -b && vite build`) in `client/Dockerfile`, keep `@types/*` out of production `dependencies`, pin base tags where practical, and keep `.dockerignore` updated against local secret files.
-- **Container & backup resilience:** Maintain log rotation, `mem_limit`, healthchecks, and `condition: service_healthy` in `docker-compose.prod.yml`. Run `prisma migrate deploy` before cutting over `server`.
+- **Container & backup resilience:** Maintain log rotation, `mem_limit`, `pids_limit`, `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]` (with minimal `cap_add` only where required), `read_only: true` + bounded `tmpfs` where compatible (`server`, `client`, `nginx`), healthchecks, and `condition: service_healthy` in `docker-compose.prod.yml`. Run `prisma migrate deploy` before cutting over `server`.
 - **Safe shell & Python scripts:**
   - Never pass secrets (`RESEND_API_KEY`, `TELEGRAM_BOT_TOKEN`, etc.) on CLI arguments (`ps aux`)—use `curl -K` temp config or env vars in Python.
   - Use `mktemp` + `trap` cleanup, `umask 077` / `chmod 600 .env` / `chmod 700 backups/`, `html_escape` for email bodies, `flock` overlap locking, and `timeout` / `curl --connect-timeout --max-time` in scheduled scripts.

@@ -4,8 +4,8 @@ import type { CookieOptions } from 'express';
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Sessions never last less than 90 days, even if the env var asks for less. */
-const MIN_SESSION_EXPIRY_DAYS = 90;
+/** Default session lifetime in days when `SESSION_EXPIRY_DAYS` is unset or invalid. */
+const DEFAULT_SESSION_EXPIRY_DAYS = 90;
 
 const DEFAULT_SESSION_COOKIE_NAME = 'finance_session';
 
@@ -17,16 +17,22 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
  * Resolves the session lifetime in days from `SESSION_EXPIRY_DAYS`.
- * Falls back to 90 days when unset or invalid and never drops below 90 days.
+ * Honours any positive integer value and falls back to 90 days when unset or invalid.
  */
 export function getSessionExpiryDays(): number {
-  const configured = Number.parseInt(process.env['SESSION_EXPIRY_DAYS'] ?? '', 10);
+  const raw = process.env['SESSION_EXPIRY_DAYS']?.trim() ?? '';
 
-  if (!Number.isFinite(configured)) {
-    return MIN_SESSION_EXPIRY_DAYS;
+  if (!/^\d+$/.test(raw)) {
+    return DEFAULT_SESSION_EXPIRY_DAYS;
   }
 
-  return Math.max(MIN_SESSION_EXPIRY_DAYS, configured);
+  const configured = Number.parseInt(raw, 10);
+
+  if (!Number.isSafeInteger(configured) || configured < 1) {
+    return DEFAULT_SESSION_EXPIRY_DAYS;
+  }
+
+  return configured;
 }
 
 /**

@@ -10,6 +10,17 @@ services:
     container_name: finance-db
     restart: unless-stopped
     mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -32,6 +43,15 @@ services:
     container_name: finance-server
     restart: unless-stopped
     mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,nosuid,nodev
+      - /home/appuser:size=32m,nosuid,nodev
     logging: *default-logging
     depends_on:
       postgres:
@@ -40,6 +60,7 @@ services:
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
       PORT: "3000"
       NODE_ENV: production
+      NPM_CONFIG_CACHE: /tmp/.npm
       CORS_ORIGIN: "https://${DOMAIN}"
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
@@ -63,6 +84,8 @@ services:
   test-runner:
     profiles: ["test"]
     mem_limit: 1536m
+    security_opt:
+      - no-new-privileges:true
     build:
       context: .
       dockerfile: Dockerfile.test
@@ -80,6 +103,21 @@ services:
     container_name: finance-client
     restart: unless-stopped
     mem_limit: 128m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=32m,nosuid,nodev
+      - /var/run:size=8m,nosuid,nodev
+      - /tmp:size=16m,nosuid,nodev
     logging: *default-logging
     depends_on:
       server:
@@ -92,6 +130,22 @@ services:
     container_name: finance-nginx
     restart: unless-stopped
     mem_limit: 128m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=64m,nosuid,nodev
+      - /var/run:size=8m,nosuid,nodev
+      - /tmp:size=16m,nosuid,nodev
     logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 && kill -0 $(cat /var/run/nginx.pid)"]
