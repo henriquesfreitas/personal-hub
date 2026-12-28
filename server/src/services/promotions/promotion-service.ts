@@ -174,6 +174,7 @@ export interface PromotionService {
   updateWatch(id: string, input: UpdatePromotionInput): Promise<PromotionWatchDto>;
   checkWatch(id: string): Promise<PromotionCheckResult>;
   checkAllActiveWatches(): Promise<PromotionCheckResult[]>;
+  getLatestAlertedAt(): Promise<Date | null>;
   recordAlertsDelivered(
     delivered: Array<{ watchId: string; price: number }>,
     deliveredAt?: Date,
@@ -403,6 +404,15 @@ export function createPromotionService(deps: PromotionServiceDeps): PromotionSer
       } finally {
         batchCheckRunning = false;
       }
+    },
+
+    async getLatestAlertedAt(): Promise<Date | null> {
+      const latest = await db.promotionWatch.findFirst({
+        where: { lastAlertedAt: { not: null } },
+        orderBy: { lastAlertedAt: 'desc' },
+        select: { lastAlertedAt: true },
+      });
+      return latest?.lastAlertedAt ?? null;
     },
 
     async recordAlertsDelivered(
