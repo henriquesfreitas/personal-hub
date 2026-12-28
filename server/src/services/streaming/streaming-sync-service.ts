@@ -27,6 +27,7 @@ import {
 } from './imdb-watchlist-service.js';
 import {
   deliverStreamingNotifications,
+  isTelegramConfigured,
   type DeliverStreamingNotificationsOptions,
   type NotifiableWatchlistTitle,
 } from './streaming-notification-service.js';
@@ -192,11 +193,14 @@ function mergePlatforms(
   return Array.from(new Set([...existing, ...incoming]));
 }
 
+export type StreamingTelegramNotificationMode = 'NONE' | 'WATCHLIST_ONLY' | 'ALL';
+
 export interface RunStreamingSyncOptions {
   trigger: StreamingSyncTrigger;
   scope?: StreamingSyncScope;
   existingRunId?: string;
   notifyTelegram?: boolean;
+  notifyTelegramMode?: StreamingTelegramNotificationMode;
   allowEmailFallback?: boolean;
   now?: Date;
   fetchImpl?: typeof fetch;
@@ -505,12 +509,22 @@ export async function runStreamingSync(
         }
 
         if (changed) {
+          const leftAllPlatforms = nextPlatforms.length === 0;
           const updated = await db.streamingTitle.update({
             where: { id: row.id },
             data: {
               platforms: nextPlatforms,
               hboMaxUrl: nextHboUrl,
               globoplayUrl: nextGloboUrl,
+              // Reset availability notification markers when a title cleanly leaves all tracked platforms
+              // so a future return to HBO Max or Globoplay triggers a fresh Telegram + in-app alert.
+              ...(leftAllPlatforms
+                ? {
+                    watchlistAvailableAt: null,
+                    watchlistAvailableNotifiedAt: null,
+                    watchlistAvailableSeenAt: null,
+                  }
+                : {}),
             },
           });
           byId.set(updated.id, updated);
@@ -672,7 +686,29 @@ export async function runStreamingSync(
       finalStatus = 'SUCCESS';
     }
 
-    // Identify newly available unviewed watchlist titles that haven't been notified yet.
+    // Stamp in-app availability detection timestamp for newly available unviewed watchlist titles
+    // independently of Telegram delivery so the Streaming module always surfaces them.
+    const newlyDetectedRows = await db.streamingTitle.findMany({
+      where: {
+        inWatchlist: true,
+        isViewed: false,
+        watchlistAvailableAt: null,
+        platforms: { isEmpty: false },
+      },
+      select: { id: true },
+    });
+
+    if (newlyDetectedRows.length > 0) {
+      await db.streamingTitle.updateMany({
+        where: { id: { in: newlyDetectedRows.map((row) => row.id) } },
+        data: {
+          watchlistAvailableAt: now,
+          watchlistAvailableSeenAt: null,
+        },
+      });
+    }
+
+    // Identify newly available unviewed watchlist titles that haven't been Telegram-notified yet.
     const newlyAvailableRows = await db.streamingTitle.findMany({
       where: {
         inWatchlist: true,
@@ -694,10 +730,13 @@ export async function runStreamingSync(
       imdbUrl: row.imdbUrl,
     }));
 
+    const telegramMode: StreamingTelegramNotificationMode =
+      options.notifyTelegramMode ?? (options.notifyTelegram ? 'ALL' : 'NONE');
+
     let telegramNotified = false;
     let telegramError: string | null = null;
 
-    if (options.notifyTelegram) {
+    if (telegramMode === 'ALL') {
       const delivery = await deliverStreamingNotifications(
         {
           runStatus: finalStatus,
@@ -724,6 +763,33 @@ export async function runStreamingSync(
         });
       } else if (delivery.error) {
         limitations.push(`Telegram notification failed: ${delivery.error}`);
+      }
+    } else if (
+      telegramMode === 'WATCHLIST_ONLY' &&
+      newlyAvailableWatchlist.length > 0 &&
+      isTelegramConfigured(options.notificationOptions)
+    ) {
+      const delivery = await deliverStreamingNotifications(
+        {
+          runStatus: 'SUCCESS',
+          newlyAvailableWatchlist,
+          limitations: [],
+          errorMessage: null,
+          checkedAt: now,
+        },
+        {
+          ...options.notificationOptions,
+          allowEmailFallback: false,
+        },
+      );
+      telegramNotified = delivery.notified;
+      telegramError = delivery.error;
+
+      if (delivery.notified) {
+        await db.streamingTitle.updateMany({
+          where: { id: { in: newlyAvailableWatchlist.map((item) => item.id) } },
+          data: { watchlistAvailableNotifiedAt: now },
+        });
       }
     }
 
@@ -764,7 +830,9 @@ export async function runStreamingSync(
     let telegramNotified = false;
     let telegramError: string | null = null;
 
-    if (options.notifyTelegram) {
+    const telegramMode: StreamingTelegramNotificationMode =
+      options.notifyTelegramMode ?? (options.notifyTelegram ? 'ALL' : 'NONE');
+    if (telegramMode === 'ALL') {
       const delivery = await deliverStreamingNotifications(
         {
           runStatus: 'FAILED',
@@ -807,6 +875,8 @@ export async function runStreamingSync(
 export interface ImportImdbWatchlistCsvOptions {
   now?: Date;
   lookupAvailability?: boolean;
+  notifyTelegram?: boolean;
+  notificationOptions?: DeliverStreamingNotificationsOptions;
   fetchImpl?: typeof fetch;
   resolvePackagesImpl?: (fetchImpl?: typeof fetch) => Promise<JustWatchPackageMap>;
   lookupAvailabilityImpl?: (
@@ -996,6 +1066,63 @@ export async function importImdbWatchlistCsv(
   const hboMaxMatches = matchedRows.filter((row) => row.platforms.includes('HBO_MAX')).length;
   const globoplayMatches = matchedRows.filter((row) => row.platforms.includes('GLOBOPLAY')).length;
 
+  // Stamp in-app availability timestamp for newly available unviewed watchlist titles.
+  const newlyDetectedRows = matchedRows.filter(
+    (row) => !row.isViewed && row.watchlistAvailableAt === null,
+  );
+  if (newlyDetectedRows.length > 0) {
+    await db.streamingTitle.updateMany({
+      where: { id: { in: newlyDetectedRows.map((row) => row.id) } },
+      data: {
+        watchlistAvailableAt: now,
+        watchlistAvailableSeenAt: null,
+      },
+    });
+  }
+
+  // Notify Telegram for unnotified newly available unviewed watchlist titles when configured.
+  const unnotifiedRows = matchedRows.filter(
+    (row) => !row.isViewed && row.watchlistAvailableNotifiedAt === null,
+  );
+  let telegramNotified = false;
+  if (
+    options.notifyTelegram !== false &&
+    unnotifiedRows.length > 0 &&
+    isTelegramConfigured(options.notificationOptions)
+  ) {
+    const notifiable: NotifiableWatchlistTitle[] = unnotifiedRows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      mediaType: row.mediaType,
+      imdbRating: toNumberOrNull(row.imdbRating),
+      platforms: row.platforms,
+      hboMaxUrl: row.hboMaxUrl,
+      globoplayUrl: row.globoplayUrl,
+      imdbUrl: row.imdbUrl,
+    }));
+
+    const delivery = await deliverStreamingNotifications(
+      {
+        runStatus: 'SUCCESS',
+        newlyAvailableWatchlist: notifiable,
+        limitations: [],
+        errorMessage: null,
+        checkedAt: now,
+      },
+      {
+        ...options.notificationOptions,
+        allowEmailFallback: false,
+      },
+    );
+    telegramNotified = delivery.notified;
+    if (delivery.notified) {
+      await db.streamingTitle.updateMany({
+        where: { id: { in: notifiable.map((item) => item.id) } },
+        data: { watchlistAvailableNotifiedAt: now },
+      });
+    }
+  }
+
   return {
     importedCount: parsedItems.length,
     removedFromWatchlistCount: idsToUnflag.length,
@@ -1004,5 +1131,7 @@ export async function importImdbWatchlistCsv(
     globoplayMatches,
     availabilityCheckedCount,
     availabilityLookupError,
+    newlyAvailableCount: newlyDetectedRows.length,
+    telegramNotified,
   };
 }

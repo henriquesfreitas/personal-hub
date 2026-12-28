@@ -28,7 +28,9 @@ interface FakeTitleRow {
   inWatchlist: boolean;
   watchlistPosition: number | null;
   watchlistAddedAt: Date | null;
+  watchlistAvailableAt: Date | null;
   watchlistAvailableNotifiedAt: Date | null;
+  watchlistAvailableSeenAt: Date | null;
   isViewed: boolean;
   viewedAt: Date | null;
   notes: string | null;
@@ -90,7 +92,9 @@ function createFakeDb(initialTitles: FakeTitleRow[] = [], autoSyncEnabled = true
         return rows.filter((r) => {
           if (where['inWatchlist'] !== undefined && r.inWatchlist !== where['inWatchlist']) return false;
           if (where['isViewed'] !== undefined && r.isViewed !== where['isViewed']) return false;
+          if (where['watchlistAvailableAt'] === null && r.watchlistAvailableAt !== null) return false;
           if (where['watchlistAvailableNotifiedAt'] === null && r.watchlistAvailableNotifiedAt !== null) return false;
+          if (where['watchlistAvailableSeenAt'] === null && r.watchlistAvailableSeenAt !== null) return false;
           const plat = where['platforms'] as { isEmpty?: boolean } | undefined;
           if (plat?.isEmpty === false && r.platforms.length === 0) return false;
           return true;
@@ -120,7 +124,9 @@ function createFakeDb(initialTitles: FakeTitleRow[] = [], autoSyncEnabled = true
           inWatchlist: data.inWatchlist ?? false,
           watchlistPosition: data.watchlistPosition ?? null,
           watchlistAddedAt: data.watchlistAddedAt ?? null,
+          watchlistAvailableAt: data.watchlistAvailableAt ?? null,
           watchlistAvailableNotifiedAt: data.watchlistAvailableNotifiedAt ?? null,
+          watchlistAvailableSeenAt: data.watchlistAvailableSeenAt ?? null,
           isViewed: data.isViewed ?? false,
           viewedAt: data.viewedAt ?? null,
           notes: data.notes ?? null,
@@ -218,7 +224,9 @@ describe('streaming-sync-service', () => {
         inWatchlist: true,
         watchlistPosition: 1,
         watchlistAddedAt: viewedAt,
+        watchlistAvailableAt: null,
         watchlistAvailableNotifiedAt: null,
+        watchlistAvailableSeenAt: null,
         isViewed: true,
         viewedAt,
         notes: 'Loved this!',
@@ -249,7 +257,9 @@ describe('streaming-sync-service', () => {
         inWatchlist: true,
         watchlistPosition: 2,
         watchlistAddedAt: viewedAt,
+        watchlistAvailableAt: null,
         watchlistAvailableNotifiedAt: null,
+        watchlistAvailableSeenAt: null,
         isViewed: false,
         viewedAt: null,
         notes: null,
@@ -374,7 +384,9 @@ describe('streaming-sync-service', () => {
         inWatchlist: true,
         watchlistPosition: 1,
         watchlistAddedAt: viewedAt,
-        watchlistAvailableNotifiedAt: null,
+        watchlistAvailableAt: viewedAt,
+        watchlistAvailableNotifiedAt: viewedAt,
+        watchlistAvailableSeenAt: viewedAt,
         isViewed: true,
         viewedAt,
         notes: 'Classic!',
@@ -405,7 +417,9 @@ describe('streaming-sync-service', () => {
         inWatchlist: true,
         watchlistPosition: 2,
         watchlistAddedAt: viewedAt,
+        watchlistAvailableAt: null,
         watchlistAvailableNotifiedAt: null,
+        watchlistAvailableSeenAt: null,
         isViewed: false,
         viewedAt: null,
         notes: null,
@@ -464,7 +478,209 @@ describe('streaming-sync-service', () => {
     const removed = fake.rows.find((r) => r.id === 'removed-from-wl')!;
     expect(removed.inWatchlist).toBe(false);
 
+    const newGloboFilm = fake.rows.find((r) => r.imdbId === 'tt0555555')!;
+    expect(newGloboFilm.watchlistAvailableAt).toBeInstanceOf(Date);
+    expect(newGloboFilm.watchlistAvailableSeenAt).toBeNull();
+    expect(result.newlyAvailableCount).toBe(1);
+
     expect(fake.getConfig().lastWatchlistSyncSource).toBe('CSV_IMPORT');
     expect(fake.getConfig().lastWatchlistSyncStatus).toBe('OK');
+  });
+
+  it('stamps in-app availability, notifies Telegram on WATCHLIST_ONLY sync, and resets markers after clean platform exit', async () => {
+    const initialDate = new Date('2026-10-01T12:00:00Z');
+    const firstAppearDate = new Date('2026-12-20T12:45:00Z');
+    const exitDate = new Date('2026-12-21T12:45:00Z');
+    const returnDate = new Date('2026-12-25T12:45:00Z');
+
+    const fake = createFakeDb([
+      {
+        id: 'wl-movie',
+        imdbId: 'tt1234567',
+        justwatchId: null,
+        title: 'Dune',
+        originalTitle: 'Dune',
+        mediaType: 'MOVIE',
+        releaseYear: 2021,
+        imdbRating: 8.0,
+        imdbVotes: 900000,
+        runtimeMinutes: 155,
+        genres: ['Sci-Fi'],
+        synopsis: null,
+        posterUrl: null,
+        imdbUrl: 'https://www.imdb.com/title/tt1234567/',
+        justwatchUrl: null,
+        platforms: [],
+        hboMaxUrl: null,
+        globoplayUrl: null,
+        inWatchlist: true,
+        watchlistPosition: 1,
+        watchlistAddedAt: initialDate,
+        watchlistAvailableAt: null,
+        watchlistAvailableNotifiedAt: null,
+        watchlistAvailableSeenAt: null,
+        isViewed: false,
+        viewedAt: null,
+        notes: null,
+        catalogFirstSeenAt: null,
+        catalogLastSeenAt: null,
+        createdAt: initialDate,
+        updatedAt: initialDate,
+      },
+    ], false);
+
+    const telegramFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok', { status: 200 }));
+
+    // 1. Movie appears on HBO Max during a manual UI sync (WATCHLIST_ONLY mode)
+    const appearSummary = await runStreamingSync(fake.db, {
+      trigger: 'MANUAL_UI',
+      scope: 'CATALOG',
+      now: firstAppearDate,
+      notifyTelegramMode: 'WATCHLIST_ONLY',
+      notificationOptions: { botToken: 'tok', chatId: '123', fetchImpl: telegramFetch },
+      resolvePackagesImpl: async () => ({ HBO_MAX: ['mxx'], GLOBOPLAY: ['glb'], warningMessage: null }),
+      fetchCatalogSliceImpl: async (platform, mediaType) => {
+        if (platform === 'HBO_MAX' && mediaType === 'MOVIE') {
+          return makeSlice('HBO_MAX', 'MOVIE', 'OK', [
+            {
+              imdbId: 'tt1234567',
+              justwatchId: 'tm123',
+              title: 'Dune',
+              originalTitle: 'Dune',
+              mediaType: 'MOVIE',
+              releaseYear: 2021,
+              imdbRating: 8.0,
+              imdbVotes: 900000,
+              runtimeMinutes: 155,
+              genres: ['Sci-Fi'],
+              synopsis: null,
+              posterUrl: null,
+              imdbUrl: 'https://www.imdb.com/title/tt1234567/',
+              justwatchUrl: 'https://www.justwatch.com/br/filme/dune',
+              platform: 'HBO_MAX',
+              platformUrl: 'https://play.max.com/dune',
+            },
+          ]);
+        }
+        return makeSlice(platform, mediaType, 'OK', []);
+      },
+      lookupAvailabilityImpl: async () => ({ matches: [], checkedCount: 0, errorMessage: null }),
+    });
+
+    expect(appearSummary.telegramNotified).toBe(true);
+    expect(telegramFetch).toHaveBeenCalledTimes(1);
+    const duneAfterAppear = fake.rows.find((r) => r.id === 'wl-movie')!;
+    expect(duneAfterAppear.watchlistAvailableAt).toEqual(firstAppearDate);
+    expect(duneAfterAppear.watchlistAvailableNotifiedAt).toEqual(firstAppearDate);
+    expect(duneAfterAppear.watchlistAvailableSeenAt).toBeNull();
+
+    // User dismisses the in-app notification
+    duneAfterAppear.watchlistAvailableSeenAt = firstAppearDate;
+
+    // 2. Movie cleanly leaves HBO Max (both slices OK) -> resets availability notification markers
+    await runStreamingSync(fake.db, {
+      trigger: 'SCHEDULED',
+      scope: 'CATALOG',
+      now: exitDate,
+      notifyTelegram: true,
+      notificationOptions: { botToken: 'tok', chatId: '123', fetchImpl: telegramFetch },
+      resolvePackagesImpl: async () => ({ HBO_MAX: ['mxx'], GLOBOPLAY: ['glb'], warningMessage: null }),
+      fetchCatalogSliceImpl: async (platform, mediaType) => makeSlice(platform, mediaType, 'OK', []),
+      lookupAvailabilityImpl: async () => ({ matches: [], checkedCount: 0, errorMessage: null }),
+    });
+
+    const duneAfterExit = fake.rows.find((r) => r.id === 'wl-movie')!;
+    expect(duneAfterExit.platforms).toEqual([]);
+    expect(duneAfterExit.watchlistAvailableAt).toBeNull();
+    expect(duneAfterExit.watchlistAvailableNotifiedAt).toBeNull();
+    expect(duneAfterExit.watchlistAvailableSeenAt).toBeNull();
+    expect(telegramFetch).toHaveBeenCalledTimes(1);
+
+    // 3. Movie later returns on Globoplay -> triggers fresh Telegram + in-app notification
+    const returnSummary = await runStreamingSync(fake.db, {
+      trigger: 'SCHEDULED',
+      scope: 'CATALOG',
+      now: returnDate,
+      notifyTelegram: true,
+      notificationOptions: { botToken: 'tok', chatId: '123', fetchImpl: telegramFetch },
+      resolvePackagesImpl: async () => ({ HBO_MAX: ['mxx'], GLOBOPLAY: ['glb'], warningMessage: null }),
+      fetchCatalogSliceImpl: async (platform, mediaType) => {
+        if (platform === 'GLOBOPLAY' && mediaType === 'MOVIE') {
+          return makeSlice('GLOBOPLAY', 'MOVIE', 'OK', [
+            {
+              imdbId: 'tt1234567',
+              justwatchId: 'tm123',
+              title: 'Dune',
+              originalTitle: 'Dune',
+              mediaType: 'MOVIE',
+              releaseYear: 2021,
+              imdbRating: 8.0,
+              imdbVotes: 900000,
+              runtimeMinutes: 155,
+              genres: ['Sci-Fi'],
+              synopsis: null,
+              posterUrl: null,
+              imdbUrl: 'https://www.imdb.com/title/tt1234567/',
+              justwatchUrl: 'https://www.justwatch.com/br/filme/dune',
+              platform: 'GLOBOPLAY',
+              platformUrl: 'https://globoplay.globo.com/dune',
+            },
+          ]);
+        }
+        return makeSlice(platform, mediaType, 'OK', []);
+      },
+      lookupAvailabilityImpl: async () => ({ matches: [], checkedCount: 0, errorMessage: null }),
+    });
+
+    expect(returnSummary.telegramNotified).toBe(true);
+    expect(telegramFetch).toHaveBeenCalledTimes(2);
+    const duneAfterReturn = fake.rows.find((r) => r.id === 'wl-movie')!;
+    expect(duneAfterReturn.watchlistAvailableAt).toEqual(returnDate);
+    expect(duneAfterReturn.watchlistAvailableNotifiedAt).toEqual(returnDate);
+    expect(duneAfterReturn.watchlistAvailableSeenAt).toBeNull();
+  });
+
+  it('notifies Telegram on CSV import when newly available watchlist titles match and Telegram is configured', async () => {
+    const now = new Date('2026-12-28T15:00:00Z');
+    const fake = createFakeDb([]);
+    const telegramFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok', { status: 200 }));
+
+    const csv = [
+      'Position,Const,Created,Title,Original Title,URL,Title Type,IMDb Rating,Runtime (mins),Year,Genres,Num Votes',
+      '1,tt14961016,2026-12-01,Ainda Estou Aqui,Ainda Estou Aqui,https://www.imdb.com/title/tt14961016/,movie,8.5,137,2024,Drama,150000',
+    ].join('\n');
+
+    const result = await importImdbWatchlistCsv(fake.db, csv, {
+      now,
+      notificationOptions: { botToken: 'tok', chatId: '123', fetchImpl: telegramFetch },
+      resolvePackagesImpl: async () => ({ HBO_MAX: ['mxx'], GLOBOPLAY: ['glb'], warningMessage: null }),
+      lookupAvailabilityImpl: async () => ({
+        checkedCount: 1,
+        errorMessage: null,
+        matches: [
+          {
+            imdbId: 'tt14961016',
+            justwatchId: 'tm149',
+            justwatchUrl: 'https://www.justwatch.com/br/filme/ainda-estou-aqui',
+            posterUrl: null,
+            synopsis: null,
+            imdbRating: 8.5,
+            imdbVotes: 150000,
+            platforms: ['GLOBOPLAY'],
+            hboMaxUrl: null,
+            globoplayUrl: 'https://globoplay.globo.com/ainda-estou-aqui',
+          },
+        ],
+      }),
+    });
+
+    expect(result.newlyAvailableCount).toBe(1);
+    expect(result.telegramNotified).toBe(true);
+    expect(telegramFetch).toHaveBeenCalledTimes(1);
+
+    const row = fake.rows.find((r) => r.imdbId === 'tt14961016')!;
+    expect(row.watchlistAvailableAt).toEqual(now);
+    expect(row.watchlistAvailableNotifiedAt).toEqual(now);
+    expect(row.watchlistAvailableSeenAt).toBeNull();
   });
 });

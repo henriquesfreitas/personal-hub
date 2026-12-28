@@ -16,6 +16,20 @@ const apiMocks = vi.hoisted(() => ({
   triggerStreamingSync: vi.fn(),
   fetchStreamingRuns: vi.fn(),
   importWatchlistCsv: vi.fn(),
+  dismissWatchlistNotifications: vi.fn(),
+  toastInfo: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock('sonner', () => ({
+  toast: {
+    info: apiMocks.toastInfo,
+    success: apiMocks.toastSuccess,
+    warning: apiMocks.toastWarning,
+    error: apiMocks.toastError,
+  },
 }));
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -33,6 +47,7 @@ vi.mock('@/services/streaming-api-client', () => ({
   triggerStreamingSync: apiMocks.triggerStreamingSync,
   fetchStreamingRuns: apiMocks.fetchStreamingRuns,
   importWatchlistCsv: apiMocks.importWatchlistCsv,
+  dismissWatchlistNotifications: apiMocks.dismissWatchlistNotifications,
 }));
 
 const sampleResponse: StreamingTitlesResponse = {
@@ -59,7 +74,9 @@ const sampleResponse: StreamingTitlesResponse = {
       inWatchlist: true,
       watchlistPosition: 1,
       watchlistAddedAt: '2026-01-01T00:00:00.000Z',
+      watchlistAvailableAt: null,
       watchlistAvailableNotifiedAt: null,
+      watchlistAvailableSeenAt: null,
       isViewed: false,
       viewedAt: null,
       notes: null,
@@ -81,6 +98,7 @@ const sampleResponse: StreamingTitlesResponse = {
     watchlistUnviewed: 8,
   },
   availableGenres: ['Crime', 'Drama'],
+  unreadWatchlistNotifications: [],
   config: {
     id: 'default',
     imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
@@ -130,6 +148,7 @@ beforeEach(() => {
     availabilityCheckedCount: 1,
     availabilityLookupError: null,
   });
+  apiMocks.dismissWatchlistNotifications.mockResolvedValue({ dismissedCount: 1 });
 });
 
 afterEach(() => cleanup());
@@ -273,5 +292,75 @@ describe('StreamingPage', () => {
     expect(await screen.findByText('Catálogo de Streaming e Watchlist IMDb')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sincronizar agora' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Marcar como visto' })).toBeInTheDocument();
+  });
+
+  it('shows an in-module notification banner and toast when new watchlist titles appear on HBO Max or Globoplay', async () => {
+    const user = userEvent.setup();
+    const newNotificationItem = {
+      ...sampleResponse.items[0]!,
+      id: 'title-new-1',
+      title: 'Ainda Estou Aqui',
+      originalTitle: 'Ainda Estou Aqui',
+      platforms: ['GLOBOPLAY' as const],
+      hboMaxUrl: null,
+      globoplayUrl: 'https://globoplay.globo.com/ainda-estou-aqui',
+      watchlistAvailableAt: '2026-12-28T12:45:00.000Z',
+      watchlistAvailableNotifiedAt: '2026-12-28T12:45:00.000Z',
+      watchlistAvailableSeenAt: null,
+    };
+
+    apiMocks.fetchStreamingTitles.mockResolvedValue({
+      ...sampleResponse,
+      items: [newNotificationItem],
+      unreadWatchlistNotifications: [newNotificationItem],
+    });
+
+    renderPage();
+
+    const banner = await screen.findByRole('status', {
+      name: 'New watchlist titles available on streaming',
+    });
+    expect(within(banner).getByText(/1 new watchlist title is now available/i)).toBeInTheDocument();
+    expect(within(banner).getByText('Ainda Estou Aqui')).toBeInTheDocument();
+    expect(within(banner).getByRole('link', { name: /Globoplay/i })).toHaveAttribute(
+      'href',
+      'https://globoplay.globo.com/ainda-estou-aqui',
+    );
+
+    // Toast notification fires once on module open
+    await waitFor(() => {
+      expect(apiMocks.toastInfo).toHaveBeenCalledWith(
+        'New watchlist title on streaming!',
+        expect.objectContaining({
+          description: 'Ainda Estou Aqui (Globoplay)',
+        }),
+      );
+    });
+
+    // Card shows "New" badge
+    const card = screen.getByRole('article');
+    expect(within(card).getByText('New')).toBeInTheDocument();
+
+    // Dismiss individual notification
+    await user.click(
+      within(banner).getByRole('button', { name: 'Dismiss notification: Ainda Estou Aqui' }),
+    );
+    await waitFor(() => {
+      expect(apiMocks.dismissWatchlistNotifications).toHaveBeenCalledWith(['title-new-1']);
+    });
+
+    // Dismiss all notifications
+    await user.click(within(banner).getByRole('button', { name: 'Mark all as read' }));
+    await waitFor(() => {
+      expect(apiMocks.dismissWatchlistNotifications).toHaveBeenCalledWith(undefined);
+    });
+
+    // View in Watchlist switches tab and enables availableOnly
+    await user.click(within(banner).getByRole('button', { name: 'View in Watchlist' }));
+    await waitFor(() => {
+      expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
+        expect.objectContaining({ view: 'WATCHLIST', availableOnly: true, viewed: 'UNVIEWED' }),
+      );
+    });
   });
 });

@@ -88,6 +88,12 @@ export function StreamingTitleCard({
   const { primaryTitle, portugueseTitle, fullTitle } = getTitleParts(item);
   const hasHboMax = item.platforms.includes('HBO_MAX');
   const hasGloboplay = item.platforms.includes('GLOBOPLAY');
+  const isNewWatchlistNotification =
+    item.inWatchlist &&
+    !item.isViewed &&
+    item.platforms.length > 0 &&
+    item.watchlistAvailableAt !== null &&
+    item.watchlistAvailableSeenAt === null;
   const safePosterUrl = safeHttpUrl(item.posterUrl);
   const safeHboMaxUrl = safeHttpUrl(item.hboMaxUrl);
   const safeGloboplayUrl = safeHttpUrl(item.globoplayUrl);
@@ -174,9 +180,16 @@ export function StreamingTitleCard({
 
         {/* Bottom-left: Watchlist badge */}
         {item.inWatchlist && (
-          <div className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-slate-950 shadow-sm">
-            <Bookmark aria-hidden="true" className="h-2.5 w-2.5 fill-slate-950" />
-            <span>{copy.inWatchlist}</span>
+          <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1">
+            <div className="inline-flex items-center gap-1 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-slate-950 shadow-sm">
+              <Bookmark aria-hidden="true" className="h-2.5 w-2.5 fill-slate-950" />
+              <span>{copy.inWatchlist}</span>
+            </div>
+            {isNewWatchlistNotification && (
+              <span className="rounded bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow-sm">
+                {streamingCopy[language].notifications.newBadge}
+              </span>
+            )}
           </div>
         )}
       </div>

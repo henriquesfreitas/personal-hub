@@ -3,6 +3,7 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { prisma as defaultPrisma } from '../lib/prisma-client.js';
 import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
 import {
+  dismissWatchlistNotificationsSchema,
   importWatchlistCsvSchema,
   listStreamingTitlesQuerySchema,
   triggerStreamingSyncSchema,
@@ -71,7 +72,7 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
       trigger: 'MANUAL_UI',
       scope: body.scope,
       existingRunId: reserved.id,
-      notifyTelegram: false,
+      notifyTelegramMode: 'WATCHLIST_ONLY',
       allowEmailFallback: false,
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -86,6 +87,15 @@ export function createStreamingRouter(deps: StreamingRouterDeps = {}): Router {
         startedAt: reserved.startedAt,
       },
     });
+  });
+
+  router.post('/notifications/dismiss', async (req: Request, res: Response) => {
+    const body = parseOrThrow(
+      dismissWatchlistNotificationsSchema,
+      req.body,
+      'Invalid notification dismiss payload',
+    );
+    res.json(await service.dismissWatchlistNotifications(body.titleIds));
   });
 
   router.get('/runs', async (_req: Request, res: Response) => {

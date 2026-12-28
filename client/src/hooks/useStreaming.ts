@@ -9,6 +9,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import {
+  dismissWatchlistNotifications,
   fetchStreamingConfig,
   fetchStreamingRuns,
   fetchStreamingTitles,
@@ -18,6 +19,7 @@ import {
   updateStreamingTitle,
 } from '../services/streaming-api-client';
 import type {
+  DismissWatchlistNotificationsResponse,
   ListStreamingTitlesFilters,
   StreamingConfig,
   StreamingRunsResponse,
@@ -148,6 +150,21 @@ export function useImportWatchlistCsv(): UseMutationResult<
   >({
     mutationFn: ({ csvText, lookupAvailability }) =>
       importWatchlistCsv(csvText, lookupAvailability ?? true),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
+    },
+  });
+}
+
+export function useDismissWatchlistNotifications(): UseMutationResult<
+  DismissWatchlistNotificationsResponse,
+  Error,
+  string[] | undefined
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation<DismissWatchlistNotificationsResponse, Error, string[] | undefined>({
+    mutationFn: (titleIds) => dismissWatchlistNotifications(titleIds),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
     },

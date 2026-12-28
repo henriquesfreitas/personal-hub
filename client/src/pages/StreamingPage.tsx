@@ -18,7 +18,9 @@ import { Input } from '@/components/ui/input';
 import { StreamingTitleCard } from '@/components/StreamingTitleCard';
 import { StreamingWatchlistDialog } from '@/components/StreamingWatchlistDialog';
 import { StreamingSyncLogsDialog } from '@/components/StreamingSyncLogsDialog';
+import { StreamingWatchlistNotificationsBanner } from '@/components/StreamingWatchlistNotificationsBanner';
 import {
+  useDismissWatchlistNotifications,
   useImportWatchlistCsv,
   useInfiniteStreamingTitles,
   useStreamingRuns,
@@ -57,6 +59,7 @@ export function StreamingPage(): React.JSX.Element {
   const [watchlistDialogOpen, setWatchlistDialogOpen] = useState(false);
   const [logsDialogOpen, setLogsDialogOpen] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const toastedNotificationIdsRef = useRef<Set<string>>(new Set());
 
   const copy = streamingCopy[language];
 
@@ -100,6 +103,7 @@ export function StreamingPage(): React.JSX.Element {
   const updateConfigMutation = useUpdateStreamingConfig();
   const triggerSyncMutation = useTriggerStreamingSync();
   const importCsvMutation = useImportWatchlistCsv();
+  const dismissNotificationsMutation = useDismissWatchlistNotifications();
 
   const firstPage = data?.pages[0];
   const runs = runsData?.runs ?? [];
@@ -135,6 +139,46 @@ export function StreamingPage(): React.JSX.Element {
   }, [data?.pages]);
   const availableGenres = firstPage?.availableGenres ?? [];
   const config = firstPage?.config ?? null;
+  const unreadWatchlistNotifications = useMemo(
+    () => firstPage?.unreadWatchlistNotifications ?? [],
+    [firstPage?.unreadWatchlistNotifications],
+  );
+
+  // Fire a toast notification when the module opens (or sync discovers new titles)
+  // for any unread watchlist title newly available on HBO Max / Globoplay.
+  useEffect(() => {
+    const unseenForToast = unreadWatchlistNotifications.filter(
+      (item) => !toastedNotificationIdsRef.current.has(item.id),
+    );
+    if (unseenForToast.length === 0) return;
+
+    for (const item of unseenForToast) {
+      toastedNotificationIdsRef.current.add(item.id);
+    }
+
+    const preview = unseenForToast
+      .slice(0, 3)
+      .map((item) => {
+        const displayTitle =
+          item.originalTitle && item.originalTitle.toLowerCase() !== item.title.toLowerCase()
+            ? item.originalTitle
+            : item.title;
+        const platforms = item.platforms
+          .map((p) => (p === 'HBO_MAX' ? copy.card.hboMax : copy.card.globoplay))
+          .join(' / ');
+        return `${displayTitle} (${platforms})`;
+      })
+      .join(', ');
+    const overflow =
+      unseenForToast.length > 3
+        ? ` ${copy.notifications.toastMore(unseenForToast.length - 3)}`
+        : '';
+
+    toast.info(copy.notifications.toastTitle(unseenForToast.length), {
+      description: `${preview}${overflow}`,
+      duration: 8000,
+    });
+  }, [copy.card.globoplay, copy.card.hboMax, copy.notifications, unreadWatchlistNotifications]);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
@@ -197,6 +241,25 @@ export function StreamingPage(): React.JSX.Element {
     lookupAvailability: boolean,
   ): Promise<WatchlistCsvImportResult> {
     return importCsvMutation.mutateAsync({ csvText, lookupAvailability });
+  }
+
+  async function handleDismissNotifications(titleIds?: string[]): Promise<void> {
+    try {
+      await dismissNotificationsMutation.mutateAsync(titleIds);
+    } catch {
+      toast.error(copy.notifications.dismissError);
+    }
+  }
+
+  function handleViewNotificationsInWatchlist(): void {
+    setActiveView('WATCHLIST');
+    setAvailableOnly(true);
+    setViewed('UNVIEWED');
+    setPlatform('ALL');
+    setMediaType('ALL');
+    setGenre('ALL');
+    setSearchText('');
+    setSortBy('WATCHLIST_POS');
   }
 
   const hasLatestRunIssue =
@@ -263,6 +326,18 @@ export function StreamingPage(): React.JSX.Element {
             </Button>
           </div>
         </section>
+
+        {/* Unread Watchlist Availability Notification Banner */}
+        <StreamingWatchlistNotificationsBanner
+          notifications={unreadWatchlistNotifications}
+          language={language}
+          isDismissing={dismissNotificationsMutation.isPending}
+          isUpdatingTitle={updateTitleMutation.isPending}
+          onDismissOne={(id) => void handleDismissNotifications([id])}
+          onDismissAll={() => void handleDismissNotifications()}
+          onMarkViewed={(id) => void handleUpdateTitle(id, { isViewed: true })}
+          onViewInWatchlist={handleViewNotificationsInWatchlist}
+        />
 
         {/* Summary Stats Strip */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
@@ -339,6 +414,14 @@ export function StreamingPage(): React.JSX.Element {
             <Bookmark aria-hidden="true" className="h-4 w-4" />
             <span>{copy.tabs.WATCHLIST}</span>
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{counts.watchlistTotal}</span>
+            {unreadWatchlistNotifications.length > 0 && (
+              <span
+                aria-label={copy.notifications.bannerTitle(unreadWatchlistNotifications.length)}
+                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
+              >
+                +{unreadWatchlistNotifications.length}
+              </span>
+            )}
           </button>
         </div>
 

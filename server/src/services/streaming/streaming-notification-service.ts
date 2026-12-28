@@ -41,6 +41,14 @@ export interface DeliverStreamingNotificationsResult {
   error: string | null;
 }
 
+/** Returns true when Telegram bot token and chat ID are configured via options or environment. */
+export function isTelegramConfigured(options: SendTelegramOptions = {}): boolean {
+  const env = options.env ?? process.env;
+  const botToken = (options.botToken ?? env['TELEGRAM_BOT_TOKEN'] ?? '').trim();
+  const chatId = (options.chatId ?? env['TELEGRAM_CHAT_ID'] ?? '').trim();
+  return botToken.length > 0 && chatId.length > 0;
+}
+
 export function shouldSendStreamingTelegram(payload: StreamingNotificationPayload): boolean {
   return (
     payload.newlyAvailableWatchlist.length > 0 ||

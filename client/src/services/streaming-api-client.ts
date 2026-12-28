@@ -1,5 +1,6 @@
 import { request } from './api-client';
 import type {
+  DismissWatchlistNotificationsResponse,
   ListStreamingTitlesFilters,
   StreamingConfig,
   StreamingRunsResponse,
@@ -77,5 +78,14 @@ export function importWatchlistCsv(
   return request<WatchlistCsvImportResult>('/api/streaming/watchlist/import-csv', {
     method: 'POST',
     body: JSON.stringify({ csvText, lookupAvailability }),
+  });
+}
+
+export function dismissWatchlistNotifications(
+  titleIds?: string[],
+): Promise<DismissWatchlistNotificationsResponse> {
+  return request<DismissWatchlistNotificationsResponse>('/api/streaming/notifications/dismiss', {
+    method: 'POST',
+    body: JSON.stringify(titleIds && titleIds.length > 0 ? { titleIds } : {}),
   });
 }

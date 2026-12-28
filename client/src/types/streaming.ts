@@ -35,7 +35,9 @@ export interface StreamingTitleItem {
   inWatchlist: boolean;
   watchlistPosition: number | null;
   watchlistAddedAt: string | null;
+  watchlistAvailableAt: string | null;
   watchlistAvailableNotifiedAt: string | null;
+  watchlistAvailableSeenAt: string | null;
   isViewed: boolean;
   viewedAt: string | null;
   notes: string | null;
@@ -87,8 +89,13 @@ export interface StreamingTitlesResponse {
   pagination: StreamingPagination;
   counts: StreamingCounts;
   availableGenres: string[];
+  unreadWatchlistNotifications: StreamingTitleItem[];
   config: StreamingConfig;
   activeRun: StreamingActiveRun | null;
+}
+
+export interface DismissWatchlistNotificationsResponse {
+  dismissedCount: number;
 }
 
 export interface ListStreamingTitlesFilters {
@@ -168,4 +175,6 @@ export interface WatchlistCsvImportResult {
   globoplayMatches: number;
   availabilityCheckedCount: number;
   availabilityLookupError: string | null;
+  newlyAvailableCount?: number;
+  telegramNotified?: boolean;
 }

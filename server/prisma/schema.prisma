@@ -658,7 +658,9 @@ model StreamingTitle {
   inWatchlist                  Boolean             @default(false)
   watchlistPosition            Int?
   watchlistAddedAt             DateTime?
+  watchlistAvailableAt         DateTime?
   watchlistAvailableNotifiedAt DateTime?
+  watchlistAvailableSeenAt     DateTime?
   isViewed                     Boolean             @default(false)
   viewedAt                     DateTime?
   notes                        String?             @db.VarChar(2000)
@@ -669,6 +671,7 @@ model StreamingTitle {
 
   @@index([mediaType, isViewed, imdbRating])
   @@index([inWatchlist, isViewed])
+  @@index([inWatchlist, isViewed, watchlistAvailableSeenAt])
   @@index([imdbRating])
   @@map("streaming_titles")
 }

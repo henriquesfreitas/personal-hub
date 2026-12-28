@@ -92,6 +92,28 @@ export const streamingCopy = {
     watchlistBlockedBanner:
       'IMDb blocked the last automated watchlist fetch (anti-bot/WAF challenge). Upload your IMDb Watchlist CSV export in "Watchlist & CSV" to keep this tab synced reliably.',
     openCsvImport: 'Upload CSV',
+    notifications: {
+      bannerAriaLabel: 'New watchlist titles available on streaming',
+      bannerTitle: (n: number) =>
+        n === 1
+          ? '1 new watchlist title is now available on HBO Max / Globoplay'
+          : `${String(n)} new watchlist titles are now available on HBO Max / Globoplay`,
+      bannerSubtitle:
+        'Detected from your IMDb Watchlist on HBO Max or Globoplay. Watch directly or dismiss once reviewed.',
+      viewInWatchlist: 'View in Watchlist',
+      dismissAll: 'Mark all as read',
+      dismissOne: 'Dismiss notification',
+      markViewed: 'Mark viewed',
+      newBadge: 'New',
+      showAll: (n: number) => `Show all (${String(n)})`,
+      showLess: 'Show less',
+      toastTitle: (n: number) =>
+        n === 1
+          ? 'New watchlist title on streaming!'
+          : `${String(n)} new watchlist titles on streaming!`,
+      toastMore: (n: number) => `+${String(n)} more`,
+      dismissError: 'Could not dismiss notifications.',
+    },
     watchlistDialog: {
       title: 'IMDb Watchlist Settings & CSV Import',
       description:
@@ -257,6 +279,28 @@ export const streamingCopy = {
     watchlistBlockedBanner:
       'O IMDb bloqueou a última tentativa automática (desafio anti-bot/WAF). Envie o CSV exportado da sua Watchlist em "Watchlist e CSV" para manter esta aba atualizada com confiabilidade.',
     openCsvImport: 'Enviar CSV',
+    notifications: {
+      bannerAriaLabel: 'Novos títulos da Watchlist disponíveis no streaming',
+      bannerTitle: (n: number) =>
+        n === 1
+          ? '1 novo título da sua Watchlist ficou disponível na HBO Max / Globoplay'
+          : `${String(n)} novos títulos da sua Watchlist ficaram disponíveis na HBO Max / Globoplay`,
+      bannerSubtitle:
+        'Encontrados na sua Watchlist do IMDb na HBO Max ou no Globoplay. Assista direto ou dispense após conferir.',
+      viewInWatchlist: 'Ver na Watchlist',
+      dismissAll: 'Marcar todas como lidas',
+      dismissOne: 'Dispensar notificação',
+      markViewed: 'Marcar visto',
+      newBadge: 'Novo',
+      showAll: (n: number) => `Mostrar todos (${String(n)})`,
+      showLess: 'Mostrar menos',
+      toastTitle: (n: number) =>
+        n === 1
+          ? 'Novo título da Watchlist no streaming!'
+          : `${String(n)} novos títulos da Watchlist no streaming!`,
+      toastMore: (n: number) => `+${String(n)} mais`,
+      dismissError: 'Não foi possível dispensar as notificações.',
+    },
     watchlistDialog: {
       title: 'Configurações da Watchlist IMDb e Importação CSV',
       description:

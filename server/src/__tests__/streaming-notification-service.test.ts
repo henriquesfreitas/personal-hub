@@ -3,6 +3,7 @@ import {
   buildStreamingNotificationText,
   deliverStreamingNotifications,
   formatStreamingStatusStdout,
+  isTelegramConfigured,
   shouldSendStreamingTelegram,
 } from '../services/streaming/streaming-notification-service.js';
 
@@ -145,5 +146,12 @@ describe('streaming-notification-service', () => {
     });
     expect(stdout).toContain('42 título(s)');
     expect(stdout).toContain('auto-sync=OFF');
+  });
+
+  it('detects whether Telegram credentials are configured', () => {
+    expect(isTelegramConfigured({ env: {} })).toBe(false);
+    expect(isTelegramConfigured({ env: { TELEGRAM_BOT_TOKEN: 'tok' } })).toBe(false);
+    expect(isTelegramConfigured({ env: { TELEGRAM_BOT_TOKEN: 'tok', TELEGRAM_CHAT_ID: '123' } })).toBe(true);
+    expect(isTelegramConfigured({ botToken: 'tok', chatId: '123', env: {} })).toBe(true);
   });
 });

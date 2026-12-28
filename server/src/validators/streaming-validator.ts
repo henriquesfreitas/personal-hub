@@ -83,8 +83,18 @@ export const importWatchlistCsvSchema = z.object({
   lookupAvailability: z.boolean().optional().default(true),
 });
 
+export const dismissWatchlistNotificationsSchema = z
+  .object({
+    titleIds: z.array(z.uuid()).min(1).max(200).optional(),
+  })
+  .optional()
+  .default({});
+
 export type ListStreamingTitlesQuery = z.infer<typeof listStreamingTitlesQuerySchema>;
 export type UpdateStreamingTitleInput = z.infer<typeof updateStreamingTitleSchema>;
 export type UpdateStreamingConfigInput = z.infer<typeof updateStreamingConfigSchema>;
 export type TriggerStreamingSyncInput = z.infer<typeof triggerStreamingSyncSchema>;
 export type ImportWatchlistCsvInput = z.infer<typeof importWatchlistCsvSchema>;
+export type DismissWatchlistNotificationsInput = z.infer<
+  typeof dismissWatchlistNotificationsSchema
+>;

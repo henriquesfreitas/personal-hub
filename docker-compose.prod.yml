@@ -93,6 +93,8 @@ services:
       SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
       SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
       PROMO_FETCH_MODE: ${PROMO_FETCH_MODE:-direct-first}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
       interval: 30s

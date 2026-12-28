@@ -15,7 +15,7 @@ Module rules for tracking Brazilian subscription catalogs (HBO Max & Globoplay) 
 - **Strict partial-failure safety**:
   - Platform availability flags (`HBO_MAX` / `GLOBOPLAY`) are pruned for disappeared catalog titles **only** when both `MOVIE` and `SERIES` slices for that platform succeed (`OK`).
   - `inWatchlist` flags are pruned **only** when the watchlist URL fetch succeeds cleanly (`OK`) or when an authoritative IMDb CSV Export is uploaded.
-- **User state preservation**: `isViewed`, `viewedAt`, `notes`, and `watchlistAvailableNotifiedAt` are always preserved across syncs and CSV imports.
+- **User state preservation**: `isViewed`, `viewedAt`, `notes`, `watchlistAvailableAt`, `watchlistAvailableNotifiedAt`, and `watchlistAvailableSeenAt` are preserved across syncs and CSV imports for titles that remain available. When a title cleanly leaves both HBO Max and Globoplay (`platforms` pruned to empty after both slices for the platform succeed), its availability notification markers (`watchlistAvailableAt`, `watchlistAvailableNotifiedAt`, `watchlistAvailableSeenAt`) are cleared so a future return triggers a fresh notification.
 - Marking a title as viewed automatically sets `viewedAt` (and clears it when unmarked). The catalog defaults to showing `Unviewed` titles.
 
 ## IMDb Watchlist import & media security
@@ -28,4 +28,5 @@ Module rules for tracking Brazilian subscription catalogs (HBO Max & Globoplay) 
 
 - Runs daily at **12:45 UTC (09:45 `America/Sao_Paulo`)**, staggered after `check-corporate-events.sh`.
 - When `watchlistAutoSyncEnabled` is `false`, scheduled runs skip public IMDb URL fetching so users relying on CSV imports do not receive daily `BLOCKED` alert noise.
-- Follows the shared notification delivery rules in [`general.md`](general.md): alerts only when newly available unviewed watchlist titles appear on HBO Max or Globoplay, or when a scheduled run ends in `PARTIAL` or `FAILED` status.
+- **Telegram notifications**: follows the shared notification delivery rules in [`general.md`](general.md). Scheduled runs alert on newly available unviewed watchlist titles on HBO Max or Globoplay and on `PARTIAL` or `FAILED` runs (with Resend email fallback). Manual UI syncs (`POST /api/streaming/sync`) and CSV imports (`POST /api/streaming/watchlist/import-csv`) also send Telegram alerts for newly available unviewed watchlist titles when Telegram is configured (never alerting Telegram for manual `PARTIAL`/`FAILED` run status). `watchlistAvailableNotifiedAt` is persisted only after Telegram delivery succeeds.
+- **In-module notifications**: whenever an unviewed watchlist title becomes available on HBO Max or Globoplay (via scheduled sync, manual sync, or CSV import), `watchlistAvailableAt` is recorded independently of Telegram delivery with `watchlistAvailableSeenAt = null`. Opening `/streaming` displays both a toast notification and a persistent dismissible banner listing unread newly available watchlist titles (plus a `"New"` card badge and tab counter) until dismissed via `POST /api/streaming/notifications/dismiss` or marked as viewed.

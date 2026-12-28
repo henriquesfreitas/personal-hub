@@ -33,7 +33,9 @@ function createMockDb() {
     inWatchlist: true,
     watchlistPosition: 1,
     watchlistAddedAt: new Date('2026-01-01T00:00:00Z'),
-    watchlistAvailableNotifiedAt: null,
+    watchlistAvailableAt: new Date('2026-12-20T12:45:00Z'),
+    watchlistAvailableNotifiedAt: new Date('2026-12-20T12:45:00Z'),
+    watchlistAvailableSeenAt: null,
     isViewed: false,
     viewedAt: null,
     notes: null,
@@ -66,6 +68,7 @@ function createMockDb() {
         ...sampleRow,
         ...data,
       })),
+      updateMany: vi.fn(async () => ({ count: 1 })),
     },
     streamingConfig: {
       upsert: vi.fn(async () => config),
@@ -112,6 +115,8 @@ describe('streaming-routes', () => {
     expect(res.body.counts.catalogTotal).toBe(1);
     expect(res.body.counts.watchlistAvailable).toBe(1);
     expect(res.body.availableGenres).toEqual(['Crime', 'Drama']);
+    expect(res.body.unreadWatchlistNotifications).toHaveLength(1);
+    expect(res.body.unreadWatchlistNotifications[0].id).toBe(TITLE_ID);
 
     const novelaRes = await request(app).get('/api/streaming/titles?mediaType=NOVELA');
     expect(novelaRes.status).toBe(200);
@@ -173,6 +178,14 @@ describe('streaming-routes', () => {
     const started = await request(app).post('/api/streaming/sync').send({ scope: 'ALL' });
     expect(started.status).toBe(202);
     expect(started.body.run.id).toBe('run-1');
+    expect(executeSync).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({
+        trigger: 'MANUAL_UI',
+        scope: 'ALL',
+        notifyTelegramMode: 'WATCHLIST_ONLY',
+      }),
+    );
 
     mocks.streamingSyncRun.findFirst.mockResolvedValueOnce({ id: 'active-run' } as never);
     const conflict = await request(app).post('/api/streaming/sync').send({ scope: 'CATALOG' });
@@ -212,5 +225,38 @@ describe('streaming-routes', () => {
       .send({ csvText: 'bad,csv' });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toContain('Missing Const');
+  });
+
+  it('dismisses specific or all watchlist availability notifications via POST /notifications/dismiss', async () => {
+    const { db, mocks } = createMockDb();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/streaming', createStreamingRouter({ db }));
+    app.use(errorHandler);
+
+    const dismissOne = await request(app)
+      .post('/api/streaming/notifications/dismiss')
+      .send({ titleIds: [TITLE_ID] });
+    expect(dismissOne.status).toBe(200);
+    expect(dismissOne.body).toEqual({ dismissedCount: 1 });
+    expect(mocks.streamingTitle.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: { in: [TITLE_ID] },
+          watchlistAvailableSeenAt: null,
+        }),
+      }),
+    );
+
+    const dismissAll = await request(app)
+      .post('/api/streaming/notifications/dismiss')
+      .send({});
+    expect(dismissAll.status).toBe(200);
+    expect(dismissAll.body).toEqual({ dismissedCount: 1 });
+
+    const invalid = await request(app)
+      .post('/api/streaming/notifications/dismiss')
+      .send({ titleIds: ['not-a-uuid'] });
+    expect(invalid.status).toBe(400);
   });
 });

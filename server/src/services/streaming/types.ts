@@ -104,4 +104,6 @@ export interface WatchlistCsvImportResult {
   globoplayMatches: number;
   availabilityCheckedCount: number;
   availabilityLookupError: string | null;
+  newlyAvailableCount: number;
+  telegramNotified: boolean;
 }

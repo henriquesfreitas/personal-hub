@@ -30,7 +30,9 @@ export interface SerializedStreamingTitle {
   inWatchlist: boolean;
   watchlistPosition: number | null;
   watchlistAddedAt: Date | null;
+  watchlistAvailableAt: Date | null;
   watchlistAvailableNotifiedAt: Date | null;
+  watchlistAvailableSeenAt: Date | null;
   isViewed: boolean;
   viewedAt: Date | null;
   notes: string | null;
@@ -73,6 +75,7 @@ export interface ListStreamingTitlesResult {
   };
   counts: StreamingTitlesCounts;
   availableGenres: string[];
+  unreadWatchlistNotifications: SerializedStreamingTitle[];
   config: SerializedStreamingConfig;
   activeRun: {
     id: string;
@@ -85,6 +88,7 @@ export interface ListStreamingTitlesResult {
 export interface StreamingService {
   listTitles(query: ListStreamingTitlesQuery): Promise<ListStreamingTitlesResult>;
   updateTitle(id: string, input: UpdateStreamingTitleInput): Promise<SerializedStreamingTitle>;
+  dismissWatchlistNotifications(titleIds?: string[]): Promise<{ dismissedCount: number }>;
   getConfig(): Promise<SerializedStreamingConfig>;
   updateConfig(input: UpdateStreamingConfigInput): Promise<SerializedStreamingConfig>;
   listRuns(limit?: number): Promise<unknown[]>;
@@ -112,7 +116,9 @@ function serializeTitle(row: {
   inWatchlist: boolean;
   watchlistPosition: number | null;
   watchlistAddedAt: Date | null;
+  watchlistAvailableAt: Date | null;
   watchlistAvailableNotifiedAt: Date | null;
+  watchlistAvailableSeenAt: Date | null;
   isViewed: boolean;
   viewedAt: Date | null;
   notes: string | null;
@@ -238,7 +244,7 @@ export function createStreamingService(db: PrismaClient): StreamingService {
 
       const skip = (page - 1) * pageSize;
 
-      const [items, total, summaryRows, activeRun] = await Promise.all([
+      const [items, total, summaryRows, unreadNotificationRows, activeRun] = await Promise.all([
         db.streamingTitle.findMany({
           where,
           orderBy: buildOrderBy(sortBy),
@@ -255,6 +261,21 @@ export function createStreamingService(db: PrismaClient): StreamingService {
             isViewed: true,
             genres: true,
           },
+        }),
+        db.streamingTitle.findMany({
+          where: {
+            inWatchlist: true,
+            isViewed: false,
+            platforms: { isEmpty: false },
+            watchlistAvailableAt: { not: null },
+            watchlistAvailableSeenAt: null,
+          },
+          orderBy: [
+            { watchlistAvailableAt: 'desc' },
+            { imdbRating: { sort: 'desc', nulls: 'last' } },
+            { title: 'asc' },
+          ],
+          take: 50,
         }),
         db.streamingSyncRun.findFirst({
           where: { status: 'RUNNING' },
@@ -310,6 +331,7 @@ export function createStreamingService(db: PrismaClient): StreamingService {
         },
         counts,
         availableGenres,
+        unreadWatchlistNotifications: unreadNotificationRows.map(serializeTitle),
         config: serializeConfig(config),
         activeRun,
       };
@@ -318,7 +340,7 @@ export function createStreamingService(db: PrismaClient): StreamingService {
     async updateTitle(id: string, input: UpdateStreamingTitleInput): Promise<SerializedStreamingTitle> {
       const existing = await db.streamingTitle.findUnique({
         where: { id },
-        select: { id: true, isViewed: true, viewedAt: true },
+        select: { id: true, isViewed: true, viewedAt: true, watchlistAvailableSeenAt: true },
       });
 
       if (!existing) {
@@ -329,6 +351,9 @@ export function createStreamingService(db: PrismaClient): StreamingService {
       if (input.isViewed !== undefined) {
         data.isViewed = input.isViewed;
         data.viewedAt = input.isViewed ? (existing.viewedAt ?? new Date()) : null;
+        if (input.isViewed && !existing.watchlistAvailableSeenAt) {
+          data.watchlistAvailableSeenAt = new Date();
+        }
       }
       if (input.notes !== undefined) {
         data.notes = input.notes && input.notes.length > 0 ? input.notes : null;
@@ -336,6 +361,25 @@ export function createStreamingService(db: PrismaClient): StreamingService {
 
       const updated = await db.streamingTitle.update({ where: { id }, data });
       return serializeTitle(updated);
+    },
+
+    async dismissWatchlistNotifications(
+      titleIds?: string[],
+    ): Promise<{ dismissedCount: number }> {
+      const now = new Date();
+      const where: Prisma.StreamingTitleWhereInput = {
+        inWatchlist: true,
+        watchlistAvailableAt: { not: null },
+        watchlistAvailableSeenAt: null,
+        ...(titleIds && titleIds.length > 0 ? { id: { in: titleIds } } : {}),
+      };
+
+      const result = await db.streamingTitle.updateMany({
+        where,
+        data: { watchlistAvailableSeenAt: now },
+      });
+
+      return { dismissedCount: result.count };
     },
 
     async getConfig(): Promise<SerializedStreamingConfig> {
