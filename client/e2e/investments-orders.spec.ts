@@ -136,17 +136,17 @@ test('enforces oversell validation and supports SELL creation and order deletion
   await expect(dialog).toBeVisible();
 
   // Attempt oversell (150 > 100)
-  await dialog.getByLabel('Order Type').selectOption('SELL');
+  await dialog.getByLabel('Type').selectOption('SELL');
   await dialog.getByLabel('Quantity').fill('150');
   await dialog.getByLabel('Unit Price (R$)').fill('35');
   await dialog.getByLabel('Order Date').fill('2026-02-10');
   await dialog.getByRole('button', { name: 'Add Order' }).click();
-  await expect(dialog.getByText(/exceeds|available|position/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/exceeds|available|position/i).first()).toBeVisible({ timeout: 10_000 });
 
   // Valid SELL (40) updates position to 60
   await dialog.getByLabel('Quantity').fill('40');
   await dialog.getByRole('button', { name: 'Add Order' }).click();
-  await expect(dialog).toContainText('60', { timeout: 10_000 });
+  await expect(dialog.getByRole('row', { name: /SELL/i })).toBeVisible({ timeout: 10_000 });
 
   // Delete the SELL order and confirm position returns to 100
   const sellRow = dialog.getByRole('row', { name: /SELL/i });

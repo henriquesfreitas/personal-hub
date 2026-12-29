@@ -34,9 +34,10 @@ test('displays seeded promotion watch, edits details, marks as bought, and persi
   await page.getByRole('button', { name: /^Bought$/ }).click();
   const boughtDialog = page.getByRole('dialog');
   await expect(boughtDialog).toBeVisible();
-  await boughtDialog.getByRole('button', { name: /Mark as bought|Confirm/i }).click();
+  await boughtDialog.getByRole('button', { name: /Confirm purchase/i }).click();
 
   await expect(page.getByText(/No tracked products yet/i)).toBeVisible({ timeout: 10_000 });
   await page.reload();
+  await page.getByRole('button', { name: /Bought \(1\)/i }).click();
   await expect(page.getByText('Kindle Signature Edition')).toBeVisible({ timeout: 10_000 });
 });

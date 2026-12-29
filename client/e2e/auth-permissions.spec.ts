@@ -67,20 +67,22 @@ test('allows authenticated ADMIN user to open /news page', async ({ page }) => {
       contentType: 'application/json',
       body: JSON.stringify({
         source: 'infomoney',
-        sourceLabel: 'InfoMoney',
-        feedUrl: '/news/feed',
+        feedPath: '/news/feed',
+        title: 'InfoMoney RSS',
         lastBuildDate: '2026-12-29T12:00:00.000Z',
-        excludedCategories: ['Patrocinado'],
+        filter: ['Patrocinado'],
         included: [
           {
+            id: 'story-1',
             title: 'Selic update',
             link: 'https://www.infomoney.com.br/mercados/selic-update/',
-            pubDate: '2026-12-29T10:00:00.000Z',
+            publishedAt: '2026-12-29T10:00:00.000Z',
             categories: ['Mercados'],
-            description: 'Market summary',
+            summary: 'Market summary',
           },
         ],
         excluded: [],
+        xml: '<rss version="2.0"><channel><title>InfoMoney</title></channel></rss>',
       }),
     }),
   );

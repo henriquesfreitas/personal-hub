@@ -32,16 +32,21 @@ test('reviews and approves a pending SPLIT corporate event and updates portfolio
         eventDate: '2026-03-01',
         sourceName: 'B3',
         suggestedAction: {
+          applyOrder: true,
           orderType: 'SPLIT',
           splitFactor: 2,
+          bonusRatio: null,
           bonusQuantity: null,
           bonusUnitCost: null,
+          orderDate: '2026-03-01',
           adjustTargets: false,
           targetFactor: null,
           renameTicker: false,
           newTicker: null,
-          alreadyAppliedOrderId: null,
+          suggestedComment: 'Desdobramento 2:1 aplicado',
           importanceReason: 'Ações multiplicadas por 2x.',
+          alreadyAppliedOrderId: null,
+          alreadyAppliedOrderSummary: null,
         },
       },
     ],
@@ -50,7 +55,7 @@ test('reviews and approves a pending SPLIT corporate event and updates portfolio
   await page.reload();
 
   // Corporate events banner surfaces pending alert
-  const reviewBtn = page.getByRole('button', { name: /Review/i }).first();
+  const reviewBtn = page.getByRole('button', { name: /Review Suggestions/i });
   await expect(reviewBtn).toBeVisible({ timeout: 10_000 });
   await reviewBtn.click();
 
@@ -59,8 +64,8 @@ test('reviews and approves a pending SPLIT corporate event and updates portfolio
   await expect(dialog).toContainText('WEGE3');
 
   // Approve event
-  await dialog.getByRole('button', { name: /Approve/i }).first().click();
-  await expect(dialog.getByText(/No pending/i)).toBeVisible({ timeout: 10_000 });
+  await dialog.getByRole('button', { name: /Approve & Apply/i }).click();
+  await expect(dialog.getByText(/No pending corporate event alerts/i)).toBeVisible({ timeout: 10_000 });
 
   // Close dialog and verify WEGE3 position doubled to 200
   await page.keyboard.press('Escape');

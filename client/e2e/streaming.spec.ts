@@ -70,11 +70,11 @@ test('filters streaming catalog, marks title viewed, and imports IMDb watchlist 
     buffer: Buffer.from(csvContent, 'utf-8'),
   });
 
-  await expect(dialog.getByText(/1/).first()).toBeVisible({ timeout: 10_000 });
+  await expect(dialog.getByText(/Imported 1 title/i)).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press('Escape');
 
   // Switch to IMDb Watchlist tab and verify imported title is listed
-  await page.getByRole('button', { name: /^IMDb Watchlist/i }).click();
+  await page.getByRole('tab', { name: /^IMDb Watchlist/i }).click();
   await page.getByPlaceholder(/Search title/i).fill('');
   await expect(page.getByText('The Matrix')).toBeVisible({ timeout: 10_000 });
 });

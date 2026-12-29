@@ -242,7 +242,7 @@ describe('PostgreSQL transaction integration tests', () => {
       orderPrice: 0,
       orderDate: '2026-03-01',
       adjustTargets: true,
-      targetFactor: 0.5,
+      targetFactor: 2,
       renameTicker: false,
       addComment: true,
       commentContent: 'Desdobramento 2:1 aplicado via integração',
@@ -281,7 +281,8 @@ describe('PostgreSQL transaction integration tests', () => {
     createdBudgetIds.push(budgetId);
 
     const itemRes = await api.post(`/api/budgets/${budgetId}/items`).send({
-      amount: 150.5,
+      value: 150.5,
+      itemDate: '2026-03-01',
       description: 'Hotel',
     });
     expect(itemRes.status).toBe(201);

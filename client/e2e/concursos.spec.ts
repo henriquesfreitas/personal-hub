@@ -31,14 +31,14 @@ test('lists seeded IT public exams, toggles favorite, and dismisses an exam', as
   await expect(page.getByText('Analista de Sistemas — Prefeitura de Tubarão')).toBeVisible({ timeout: 10_000 });
 
   // Favorite and verify in Favorites tab
-  await page.getByRole('button', { name: /Favorite|Star/i }).first().click();
-  await page.getByRole('button', { name: /^Favorites/i }).click();
+  await page.getByRole('button', { name: 'Favorite' }).click();
+  await page.getByRole('tab', { name: /^Favorites/i }).click();
   await expect(page.getByText('Analista de Sistemas — Prefeitura de Tubarão')).toBeVisible({ timeout: 10_000 });
 
   // Dismiss and verify in Dismissed tab
-  await page.getByRole('button', { name: /Dismiss/i }).first().click();
+  await page.getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByText('Analista de Sistemas — Prefeitura de Tubarão')).not.toBeVisible({ timeout: 10_000 });
 
-  await page.getByRole('button', { name: /^Dismissed/i }).click();
+  await page.getByRole('tab', { name: /^Dismissed/i }).click();
   await expect(page.getByText('Analista de Sistemas — Prefeitura de Tubarão')).toBeVisible({ timeout: 10_000 });
 });
