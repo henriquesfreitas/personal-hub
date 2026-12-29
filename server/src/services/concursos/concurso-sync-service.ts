@@ -38,7 +38,8 @@ import {
 
 export { getTodaySaoPauloIso };
 
-const STALE_RUNNING_RUN_MS = 15 * 60 * 1_000;
+export const CONCURSO_STALE_RUNNING_RUN_MS = 15 * 60 * 1_000;
+const STALE_RUNNING_RUN_MS = CONCURSO_STALE_RUNNING_RUN_MS;
 const MISSED_FULL_RUNS_TO_CLOSE = 2;
 
 export class ConcursoSearchAlreadyRunningError extends ConflictError {

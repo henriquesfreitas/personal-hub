@@ -58,6 +58,24 @@ function createMockDb() {
   };
 
   const db = {
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      const sql = strings.join(' ');
+      if (sql.includes('unnest')) {
+        return [{ genre: 'Crime' }, { genre: 'Drama' }];
+      }
+      return [
+        {
+          catalogTotal: 1,
+          catalogUnviewed: 1,
+          catalogViewed: 0,
+          hboMaxCount: 1,
+          globoplayCount: 0,
+          watchlistTotal: 1,
+          watchlistAvailable: 1,
+          watchlistUnviewed: 1,
+        },
+      ];
+    }),
     streamingTitle: {
       findMany: vi.fn(async () => [sampleRow]),
       count: vi.fn(async () => 1),
@@ -71,6 +89,7 @@ function createMockDb() {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     streamingConfig: {
+      findUnique: vi.fn(async () => config),
       upsert: vi.fn(async () => config),
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         ...config,
@@ -98,8 +117,8 @@ describe('streaming-routes', () => {
     vi.clearAllMocks();
   });
 
-  it('lists filtered & paginated titles with counts, genres, and config', async () => {
-    const { db } = createMockDb();
+  it('lists filtered & paginated titles with counts, genres, and config without write amplification', async () => {
+    const { db, mocks } = createMockDb();
     const app = express();
     app.use(express.json());
     app.use('/api/streaming', createStreamingRouter({ db }));
@@ -117,9 +136,34 @@ describe('streaming-routes', () => {
     expect(res.body.availableGenres).toEqual(['Crime', 'Drama']);
     expect(res.body.unreadWatchlistNotifications).toHaveLength(1);
     expect(res.body.unreadWatchlistNotifications[0].id).toBe(TITLE_ID);
+    // Normal GET reads config via findUnique and performs no write queries.
+    expect(mocks.streamingConfig.findUnique).toHaveBeenCalledOnce();
+    expect(mocks.streamingConfig.upsert).not.toHaveBeenCalled();
+    expect(mocks.streamingSyncRun.updateMany).not.toHaveBeenCalled();
+    expect(mocks.$queryRaw).toHaveBeenCalledTimes(2);
 
     const novelaRes = await request(app).get('/api/streaming/titles?mediaType=NOVELA');
     expect(novelaRes.status).toBe(200);
+  });
+
+  it('lazily recovers a stale RUNNING sync run on GET /titles', async () => {
+    const { db, mocks } = createMockDb();
+    mocks.streamingSyncRun.findFirst.mockResolvedValueOnce({
+      id: 'stale-run',
+      status: 'RUNNING',
+      trigger: 'SCHEDULED',
+      startedAt: new Date(Date.now() - 30 * 60 * 1_000),
+    } as never);
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/streaming', createStreamingRouter({ db }));
+    app.use(errorHandler);
+
+    const res = await request(app).get('/api/streaming/titles');
+    expect(res.status).toBe(200);
+    expect(res.body.activeRun).toBeNull();
+    expect(mocks.streamingSyncRun.updateMany).toHaveBeenCalledOnce();
   });
 
   it('toggles viewed status and auto-manages viewedAt on PATCH /titles/:id', async () => {

@@ -1,12 +1,17 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { NotFoundError } from '../../lib/errors.js';
+import { isRunStale, resolveActiveRunWithLazyRecovery } from '../../lib/sync-run.js';
 import type {
   ListStreamingTitlesQuery,
   UpdateStreamingConfigInput,
   UpdateStreamingTitleInput,
 } from '../../validators/streaming-validator.js';
 import { validateImdbWatchlistUrl } from './imdb-watchlist-service.js';
-import { ensureStreamingConfig, recoverStaleRunningRuns } from './streaming-sync-service.js';
+import {
+  ensureStreamingConfig,
+  recoverStaleRunningRuns,
+  STREAMING_STALE_RUNNING_RUN_MS,
+} from './streaming-sync-service.js';
 
 export interface SerializedStreamingTitle {
   id: string;
@@ -192,7 +197,6 @@ export function createStreamingService(db: PrismaClient): StreamingService {
         pageSize,
       } = query;
 
-      await recoverStaleRunningRuns(db);
       const config = await ensureStreamingConfig(db);
       const configMinRating = Number(config.minImdbRating);
 
@@ -244,82 +248,75 @@ export function createStreamingService(db: PrismaClient): StreamingService {
 
       const skip = (page - 1) * pageSize;
 
-      const [items, total, summaryRows, unreadNotificationRows, activeRun] = await Promise.all([
-        db.streamingTitle.findMany({
-          where,
-          orderBy: buildOrderBy(sortBy),
-          skip,
-          take: pageSize,
-        }),
-        db.streamingTitle.count({ where }),
-        db.streamingTitle.findMany({
-          select: {
-            platforms: true,
-            mediaType: true,
-            imdbRating: true,
-            inWatchlist: true,
-            isViewed: true,
-            genres: true,
-          },
-        }),
-        db.streamingTitle.findMany({
-          where: {
-            inWatchlist: true,
-            isViewed: false,
-            platforms: { isEmpty: false },
-            watchlistAvailableAt: { not: null },
-            watchlistAvailableSeenAt: null,
-          },
-          orderBy: [
-            { watchlistAvailableAt: 'desc' },
-            { imdbRating: { sort: 'desc', nulls: 'last' } },
-            { title: 'asc' },
-          ],
-          take: 50,
-        }),
-        db.streamingSyncRun.findFirst({
-          where: { status: 'RUNNING' },
-          orderBy: { startedAt: 'desc' },
-          select: { id: true, status: true, trigger: true, startedAt: true },
-        }),
-      ]);
+      const [items, total, countRows, genreRows, unreadNotificationRows, rawActiveRun] =
+        await Promise.all([
+          db.streamingTitle.findMany({
+            where,
+            orderBy: buildOrderBy(sortBy),
+            skip,
+            take: pageSize,
+          }),
+          db.streamingTitle.count({ where }),
+          db.$queryRaw<StreamingTitlesCounts[]>`
+            SELECT
+              COUNT(*) FILTER (WHERE cardinality("platforms") > 0 AND "imdbRating" >= ${configMinRating})::int AS "catalogTotal",
+              COUNT(*) FILTER (WHERE cardinality("platforms") > 0 AND "imdbRating" >= ${configMinRating} AND "isViewed" = false)::int AS "catalogUnviewed",
+              COUNT(*) FILTER (WHERE cardinality("platforms") > 0 AND "imdbRating" >= ${configMinRating} AND "isViewed" = true)::int AS "catalogViewed",
+              COUNT(*) FILTER (WHERE cardinality("platforms") > 0 AND "imdbRating" >= ${configMinRating} AND 'HBO_MAX'::"StreamingPlatform" = ANY("platforms"))::int AS "hboMaxCount",
+              COUNT(*) FILTER (WHERE cardinality("platforms") > 0 AND "imdbRating" >= ${configMinRating} AND 'GLOBOPLAY'::"StreamingPlatform" = ANY("platforms"))::int AS "globoplayCount",
+              COUNT(*) FILTER (WHERE "inWatchlist" = true)::int AS "watchlistTotal",
+              COUNT(*) FILTER (WHERE "inWatchlist" = true AND cardinality("platforms") > 0)::int AS "watchlistAvailable",
+              COUNT(*) FILTER (WHERE "inWatchlist" = true AND "isViewed" = false)::int AS "watchlistUnviewed"
+            FROM "streaming_titles"
+          `,
+          db.$queryRaw<Array<{ genre: string }>>`
+            SELECT DISTINCT btrim(genre) AS "genre"
+            FROM "streaming_titles", LATERAL unnest("genres") AS genre
+            WHERE btrim(genre) <> ''
+            ORDER BY "genre" ASC
+          `,
+          db.streamingTitle.findMany({
+            where: {
+              inWatchlist: true,
+              isViewed: false,
+              platforms: { isEmpty: false },
+              watchlistAvailableAt: { not: null },
+              watchlistAvailableSeenAt: null,
+            },
+            orderBy: [
+              { watchlistAvailableAt: 'desc' },
+              { imdbRating: { sort: 'desc', nulls: 'last' } },
+              { title: 'asc' },
+            ],
+            take: 50,
+          }),
+          db.streamingSyncRun.findFirst({
+            where: { status: 'RUNNING' },
+            orderBy: { startedAt: 'desc' },
+            select: { id: true, status: true, trigger: true, startedAt: true },
+          }),
+        ]);
 
+      const activeRun = await resolveActiveRunWithLazyRecovery(
+        db.streamingSyncRun,
+        rawActiveRun,
+        STREAMING_STALE_RUNNING_RUN_MS,
+      );
+
+      const rawCounts = countRows[0];
       const counts: StreamingTitlesCounts = {
-        catalogTotal: 0,
-        catalogUnviewed: 0,
-        catalogViewed: 0,
-        hboMaxCount: 0,
-        globoplayCount: 0,
-        watchlistTotal: 0,
-        watchlistAvailable: 0,
-        watchlistUnviewed: 0,
+        catalogTotal: rawCounts?.catalogTotal ?? 0,
+        catalogUnviewed: rawCounts?.catalogUnviewed ?? 0,
+        catalogViewed: rawCounts?.catalogViewed ?? 0,
+        hboMaxCount: rawCounts?.hboMaxCount ?? 0,
+        globoplayCount: rawCounts?.globoplayCount ?? 0,
+        watchlistTotal: rawCounts?.watchlistTotal ?? 0,
+        watchlistAvailable: rawCounts?.watchlistAvailable ?? 0,
+        watchlistUnviewed: rawCounts?.watchlistUnviewed ?? 0,
       };
-      const genreSet = new Set<string>();
-
-      for (const row of summaryRows) {
-        const rating = row.imdbRating === null ? null : Number(row.imdbRating);
-        const isCatalogItem = row.platforms.length > 0 && rating !== null && rating >= configMinRating;
-
-        if (isCatalogItem) {
-          counts.catalogTotal += 1;
-          if (row.isViewed) counts.catalogViewed += 1;
-          else counts.catalogUnviewed += 1;
-          if (row.platforms.includes('HBO_MAX')) counts.hboMaxCount += 1;
-          if (row.platforms.includes('GLOBOPLAY')) counts.globoplayCount += 1;
-        }
-
-        if (row.inWatchlist) {
-          counts.watchlistTotal += 1;
-          if (row.platforms.length > 0) counts.watchlistAvailable += 1;
-          if (!row.isViewed) counts.watchlistUnviewed += 1;
-        }
-
-        for (const g of row.genres) {
-          if (g.trim()) genreSet.add(g.trim());
-        }
-      }
-
-      const availableGenres = Array.from(genreSet).sort((a, b) => a.localeCompare(b));
+      const availableGenres = genreRows
+        .map((row) => row.genre.trim())
+        .filter((value) => value.length > 0);
 
       return {
         items: items.map(serializeTitle),
@@ -408,16 +405,29 @@ export function createStreamingService(db: PrismaClient): StreamingService {
     },
 
     async listRuns(limit = 20): Promise<unknown[]> {
-      await recoverStaleRunningRuns(db);
-      return db.streamingSyncRun.findMany({
-        orderBy: { startedAt: 'desc' },
-        take: limit,
-        include: {
-          sourceLogs: {
-            orderBy: { sourceKey: 'asc' },
+      const queryRuns = () =>
+        db.streamingSyncRun.findMany({
+          orderBy: { startedAt: 'desc' },
+          take: limit,
+          include: {
+            sourceLogs: {
+              orderBy: { sourceKey: 'asc' },
+            },
           },
-        },
-      });
+        });
+
+      const runs = await queryRuns();
+      const hasStaleRun = runs.some(
+        (run) =>
+          run.status === 'RUNNING' &&
+          run.startedAt instanceof Date &&
+          isRunStale(run.startedAt, STREAMING_STALE_RUNNING_RUN_MS),
+      );
+      if (hasStaleRun) {
+        await recoverStaleRunningRuns(db);
+        return queryRuns();
+      }
+      return runs;
     },
   };
 }

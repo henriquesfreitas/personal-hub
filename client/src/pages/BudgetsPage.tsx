@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Check, Loader2, Pencil, Plus, Save, Trash2, Wallet } from 'lucide-react';
+import { Loader2, Plus, Wallet } from 'lucide-react';
+import { toast } from 'sonner';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { BudgetDetailPanel } from '@/features/budgets/BudgetDetailPanel';
 import { useAuth } from '@/contexts/auth-context';
+import { useLanguage } from '@/contexts/language-context';
 import {
   useBudget,
   useBudgetUsers,
@@ -17,166 +18,9 @@ import {
   useUpdateBudgetItem,
   useUpdateBudgetName,
 } from '@/hooks/useBudgets';
+import { budgetsCopy } from '@/i18n/budgets';
+import { formatDateOnly } from '@/lib/format';
 import type { BudgetItem, CreateBudgetItemData } from '@/types/budget';
-import { useLanguage } from '@/contexts/language-context';
-import { formatCurrency, formatDateOnly } from '@/lib/format';
-import type { AppLanguage } from '@/i18n/language';
-import { toast } from 'sonner';
-
-type BudgetLanguage = AppLanguage;
-
-const copy = {
-  en: {
-    budgets: 'Budgets', investments: 'Investments', bills: 'Bills Control', concursos: 'Public Exams', promotions: 'Promotions', signOut: 'Sign out', language: 'Language',
-    newBudget: 'New budget', budgetName: 'Budget name', createBudget: 'Create budget', creating: 'Creating...',
-    yourBudgets: 'Your budgets', noBudgets: 'No budgets yet. Create one to get started.', open: 'Open', usersWithBudgets: 'Users with budgets', noUsersWithBudgets: 'No users have budgets yet.',
-    addItem: 'Add an item', editItem: 'Edit item', value: 'Value (R$)', date: 'Date', description: 'Description (optional)',
-    additionalInfo: 'Additional information (optional)', paid: 'Paid', unpaid: 'Unpaid', saveItem: 'Save item', addItemButton: 'Add item', saving: 'Saving...',
-    cancel: 'Cancel', saveName: 'Save name', editBudgetName: 'Edit budget name', deleteBudget: 'Delete budget', total: 'Total', unpaidTotal: 'Total unpaid', paidTotal: 'Total paid', items: 'Items', noItems: 'No items in this budget yet.', edit: 'Edit', delete: 'Remove',
-    loading: 'Loading...', retry: 'Retry', loadError: 'Unable to load budgets. Please try again.', saveError: 'Unable to save. Please try again.',
-    itemCreated: 'Item added', itemUpdated: 'Item updated', itemDeleted: 'Item removed', budgetCreated: 'Budget created', budgetUpdated: 'Budget name updated', budgetDeleted: 'Budget deleted',
-  },
-  pt: {
-    budgets: 'Orçamentos', investments: 'Investimentos', bills: 'Controle de contas', concursos: 'Concursos', promotions: 'Promoções', signOut: 'Sair', language: 'Idioma',
-    newBudget: 'Novo orçamento', budgetName: 'Nome do orçamento', createBudget: 'Criar orçamento', creating: 'Criando...',
-    yourBudgets: 'Seus orçamentos', noBudgets: 'Nenhum orçamento ainda. Crie um para começar.', open: 'Abrir', usersWithBudgets: 'Usuários com orçamentos', noUsersWithBudgets: 'Nenhum usuário tem orçamentos ainda.',
-    addItem: 'Adicionar item', editItem: 'Editar item', value: 'Valor (R$)', date: 'Data', description: 'Descrição (opcional)',
-    additionalInfo: 'Informações adicionais (opcional)', paid: 'Pago', unpaid: 'Pendente', saveItem: 'Salvar item', addItemButton: 'Adicionar item', saving: 'Salvando...',
-    cancel: 'Cancelar', total: 'Total', unpaidTotal: 'Total não pago', paidTotal: 'Total pago', items: 'Itens', noItems: 'Este orçamento ainda não tem itens.', edit: 'Editar', delete: 'Remover',
-    loading: 'Carregando...', retry: 'Tentar novamente', loadError: 'Não foi possível carregar os orçamentos. Tente novamente.', saveError: 'Não foi possível salvar. Tente novamente.',
-    itemCreated: 'Item adicionado', itemUpdated: 'Item atualizado', itemDeleted: 'Item removido', budgetCreated: 'Orçamento criado',
-    saveName: 'Salvar nome', editBudgetName: 'Editar nome do orçamento', deleteBudget: 'Excluir orçamento',
-    budgetUpdated: 'Nome do orçamento atualizado', budgetDeleted: 'Orçamento excluído',
-  },
-} as const;
-
-function localToday(): string {
-  const now = new Date();
-  return `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function formatBudgetDate(date: string, language: BudgetLanguage): string {
-  return formatDateOnly(date, language, { dateStyle: 'medium' });
-}
-
-function ItemForm({
-  language,
-  item,
-  isPending,
-  onSubmit,
-  onCancel,
-}: {
-  language: BudgetLanguage;
-  item: BudgetItem | null;
-  isPending: boolean;
-  onSubmit: (data: CreateBudgetItemData) => Promise<void>;
-  onCancel: () => void;
-}): React.JSX.Element {
-  const strings = copy[language];
-  const [value, setValue] = useState(item?.value ?? '');
-  const [itemDate, setItemDate] = useState(item?.itemDate.slice(0, 10) ?? localToday());
-  const [description, setDescription] = useState(item?.description ?? '');
-  const [additionalInfo, setAdditionalInfo] = useState(item?.additionalInfo ?? '');
-  const [isPaid, setIsPaid] = useState(item?.isPaid ?? false);
-
-  async function submit(event: React.SyntheticEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const parsedValue = Number(value);
-    if (!Number.isFinite(parsedValue)) return;
-    await onSubmit({
-      value: parsedValue,
-      itemDate,
-      description: description.trim() || null,
-      additionalInfo: additionalInfo.trim() || null,
-      isPaid,
-    });
-    if (!item) {
-      setValue('');
-      setItemDate(localToday());
-      setDescription('');
-      setAdditionalInfo('');
-      setIsPaid(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(event) => {
-        void submit(event);
-      }}
-      className="grid gap-4 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-3"
-    >
-      <h3 className="sm:col-span-2 lg:col-span-3 text-base font-semibold">
-        {item ? strings.editItem : strings.addItem}
-      </h3>
-      <label className="grid gap-1.5 text-sm font-medium">
-        {strings.value}
-        <Input
-          type="number"
-          step="0.01"
-          inputMode="decimal"
-          value={value}
-          onChange={(event) => {
-            setValue(event.target.value);
-          }}
-          required
-        />
-      </label>
-      <label className="grid gap-1.5 text-sm font-medium">
-        {strings.date}
-        <Input
-          type="date"
-          value={itemDate}
-          onChange={(event) => {
-            setItemDate(event.target.value);
-          }}
-          required
-        />
-      </label>
-      <label className="grid gap-1.5 text-sm font-medium">
-        {strings.description}
-        <Input
-          value={description}
-          onChange={(event) => {
-            setDescription(event.target.value);
-          }}
-          maxLength={500}
-        />
-      </label>
-      <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
-        {strings.additionalInfo}
-        <Textarea
-          value={additionalInfo}
-          onChange={(event) => {
-            setAdditionalInfo(event.target.value);
-          }}
-          maxLength={2000}
-          rows={3}
-        />
-      </label>
-      <label className="flex items-center gap-2 self-center text-sm font-medium">
-        <Checkbox
-          checked={isPaid}
-          onChange={(event) => {
-            setIsPaid(event.target.checked);
-          }}
-        />
-        {strings.paid}
-      </label>
-      <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3">
-        <Button type="submit" disabled={isPending}>
-          {isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
-          {isPending ? strings.saving : item ? strings.saveItem : strings.addItemButton}
-        </Button>
-        {item && (
-          <Button type="button" variant="outline" onClick={onCancel} disabled={isPending}>
-            {strings.cancel}
-          </Button>
-        )}
-      </div>
-    </form>
-  );
-}
 
 export function BudgetsPage(): React.JSX.Element {
   const { admin } = useAuth();
@@ -195,7 +39,8 @@ export function BudgetsPage(): React.JSX.Element {
   const [editedBudgetName, setEditedBudgetName] = useState('');
   const [editingItem, setEditingItem] = useState<BudgetItem | null>(null);
   const { language } = useLanguage();
-  const strings = copy[language];
+  const strings = budgetsCopy[language];
+
   const effectiveUserId = isBudgetAdmin
     ? (selectedUserId && budgetUsers.some((user) => user.id === selectedUserId)
       ? selectedUserId
@@ -213,6 +58,7 @@ export function BudgetsPage(): React.JSX.Element {
     isLoading: itemsLoading,
     isError: itemsError,
   } = useBudget(effectiveBudgetId);
+
   const createBudgetMutation = useCreateBudget();
   const updateBudgetNameMutation = useUpdateBudgetName();
   const deleteBudgetMutation = useDeleteBudget();
@@ -286,17 +132,6 @@ export function BudgetsPage(): React.JSX.Element {
       toast.error(strings.saveError);
     }
   }
-
-  const totals = (budgetDetails?.items ?? []).reduce(
-    (result, item) => {
-      const value = Number(item.value);
-      result.total += value;
-      if (item.isPaid) result.paid += value;
-      else result.unpaid += value;
-      return result;
-    },
-    { total: 0, paid: 0, unpaid: 0 },
-  );
 
   return (
     <div lang={language === 'pt' ? 'pt-BR' : 'en'} className="min-h-screen w-full overflow-x-clip bg-background">
@@ -431,7 +266,7 @@ export function BudgetsPage(): React.JSX.Element {
                     <span>
                       <span className="block font-medium">{budget.name}</span>
                       <span className="mt-1 block text-xs text-muted-foreground">
-                        {formatBudgetDate(budget.createdAt.slice(0, 10), language)}
+                        {formatDateOnly(budget.createdAt.slice(0, 10), language, { dateStyle: 'medium' })}
                       </span>
                     </span>
                     <span className="text-sm text-primary">{strings.open}</span>
@@ -443,197 +278,39 @@ export function BudgetsPage(): React.JSX.Element {
         </section>
 
         {selectedBudget && (
-          <section className="grid gap-5 rounded-xl border bg-card p-4 shadow-sm sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {editingBudgetName ? (
-                <form
-                  onSubmit={(event) => {
-                    void handleBudgetNameSubmit(event);
-                  }}
-                  className="flex min-w-0 flex-1 flex-wrap items-end gap-2"
-                >
-                  <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">
-                    {strings.budgetName}
-                    <Input
-                      value={editedBudgetName}
-                      onChange={(event) => {
-                        setEditedBudgetName(event.target.value);
-                      }}
-                      maxLength={200}
-                      required
-                      autoFocus
-                    />
-                  </label>
-                  <Button type="submit" size="sm" disabled={updateBudgetNameMutation.isPending}>
-                    {updateBudgetNameMutation.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                      <Save className="mr-2 h-4 w-4" />
-                    )}
-                    {strings.saveName}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setEditingBudgetName(false);
-                    }}
-                    disabled={updateBudgetNameMutation.isPending}
-                  >
-                    {strings.cancel}
-                  </Button>
-                </form>
-              ) : (
-                <div className="flex min-w-0 items-center gap-2">
-                  <h2 className="text-xl font-semibold">{selectedBudget.name}</h2>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => {
-                      setEditedBudgetName(selectedBudget.name);
-                      setEditingBudgetName(true);
-                    }}
-                    aria-label={strings.editBudgetName}
-                    title={strings.editBudgetName}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  {budgetDetails && !itemsError && budgetDetails.items.length === 0 && (
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => {
-                        void handleDeleteBudget();
-                      }}
-                      disabled={deleteBudgetMutation.isPending}
-                    >
-                      {deleteBudgetMutation.isPending ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Trash2 className="mr-2 h-4 w-4" />
-                      )}
-                      {strings.deleteBudget}
-                    </Button>
-                  )}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:gap-x-6">
-                <p className="text-sm text-muted-foreground">
-                  {strings.total}
-                  <span className="ml-2 text-lg font-semibold text-foreground">
-                    {formatCurrency(totals.total, language)}
-                  </span>
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {strings.unpaidTotal}
-                  <span className="ml-2 font-medium text-foreground">
-                    {formatCurrency(totals.unpaid, language)}
-                  </span>
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {strings.paidTotal}
-                  <span className="ml-2 font-medium text-foreground">
-                    {formatCurrency(totals.paid, language)}
-                  </span>
-                </p>
-              </div>
-            </div>
-            {itemsLoading && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {strings.loading}
-              </p>
-            )}
-            {itemsError && (
-              <p role="alert" className="text-sm text-destructive">
-                {strings.loadError}
-              </p>
-            )}
-            <ItemForm
-              key={editingItem?.id ?? 'new'}
-              language={language}
-              item={editingItem}
-              isPending={itemPending}
-              onSubmit={handleItemSubmit}
-              onCancel={() => {
-                setEditingItem(null);
-              }}
-            />
-            <div className="grid gap-3">
-              <h3 className="text-base font-semibold">
-                {strings.items} ({budgetDetails?.items.length ?? 0})
-              </h3>
-              {!itemsLoading && budgetDetails?.items.length === 0 && (
-                <p className="text-sm text-muted-foreground">{strings.noItems}</p>
-              )}
-              {budgetDetails?.items.map((item) => (
-                <article
-                  key={item.id}
-                  className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto] sm:items-center"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-semibold">
-                        {formatCurrency(Number(item.value), language)}
-                      </span>
-                      <time
-                        dateTime={item.itemDate.slice(0, 10)}
-                        className="text-sm text-muted-foreground"
-                      >
-                        {formatBudgetDate(item.itemDate.slice(0, 10), language)}
-                      </time>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs ${
-                          item.isPaid
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
-                            : 'bg-muted text-muted-foreground'
-                        }`}
-                      >
-                        {item.isPaid ? strings.paid : strings.unpaid}
-                      </span>
-                    </div>
-                    {item.description && (
-                      <p className="mt-1 break-words text-sm">{item.description}</p>
-                    )}
-                    {item.additionalInfo && (
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">
-                        {item.additionalInfo}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex gap-2 sm:justify-end">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setEditingItem(item);
-                      }}
-                      aria-label={`${strings.edit}: ${item.description || formatCurrency(Number(item.value), language)}`}
-                    >
-                      <Pencil className="mr-1.5 h-4 w-4" />
-                      {strings.edit}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        void removeItem(item.id);
-                      }}
-                      disabled={deleteItemMutation.isPending}
-                      aria-label={`${strings.delete}: ${item.description || formatCurrency(Number(item.value), language)}`}
-                    >
-                      <Trash2 className="mr-1.5 h-4 w-4" />
-                      {strings.delete}
-                    </Button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
+          <BudgetDetailPanel
+            language={language}
+            selectedBudget={selectedBudget}
+            budgetDetails={budgetDetails}
+            itemsLoading={itemsLoading}
+            itemsError={itemsError}
+            editingBudgetName={editingBudgetName}
+            editedBudgetName={editedBudgetName}
+            editingItem={editingItem}
+            isUpdatingBudgetName={updateBudgetNameMutation.isPending}
+            isDeletingBudget={deleteBudgetMutation.isPending}
+            isSavingItem={itemPending}
+            isDeletingItem={deleteItemMutation.isPending}
+            onStartEditBudgetName={() => {
+              setEditedBudgetName(selectedBudget.name);
+              setEditingBudgetName(true);
+            }}
+            onEditedBudgetNameChange={setEditedBudgetName}
+            onSubmitBudgetName={(event) => {
+              void handleBudgetNameSubmit(event);
+            }}
+            onCancelEditBudgetName={() => {
+              setEditingBudgetName(false);
+            }}
+            onDeleteBudget={() => {
+              void handleDeleteBudget();
+            }}
+            onSelectEditItem={setEditingItem}
+            onSubmitItem={handleItemSubmit}
+            onDeleteItem={(itemId) => {
+              void removeItem(itemId);
+            }}
+          />
         )}
       </main>
     </div>

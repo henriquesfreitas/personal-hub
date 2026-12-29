@@ -1,8 +1,8 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../lib/errors.js';
 import { normalizeText } from '../lib/text.js';
-import { fetchQuotes, resolveYahooSymbol } from './yahoo-finance-quote-service.js';
-import { fetchRawPriceHistory, type HistoricalPricePoint, type PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
+import { fetchPriceHistory, fetchQuotes } from './yahoo-finance-quote-service.js';
+import type { HistoricalPricePoint, PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
 import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
 import { FIXED_INCOME_SECTOR_BY_TYPE } from '../validators/investment-validator.js';
 import type {
@@ -298,12 +298,12 @@ export function createInvestmentService(db: PrismaClient): InvestmentService {
       return Object.fromEntries(quotes);
     },
 
-    /** Fetches a year's daily closing prices for a stock investment. */
+    /** Fetches historical closing prices for a stock investment (cached via quote service). */
     async getPriceHistory(id: string, range: PriceHistoryRange = '1Y') {
       const investment = await db.investment.findUnique({ where: { id }, select: { ticker: true, type: true } });
       if (!investment) throw new NotFoundError(`Investment with id "${id}" not found`);
       if (investment.type !== 'STOCK') return [];
-      return fetchRawPriceHistory(resolveYahooSymbol(investment.ticker), range);
+      return fetchPriceHistory(investment.ticker, range);
     },
 
     /**

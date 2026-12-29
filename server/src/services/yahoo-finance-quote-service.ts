@@ -1,29 +1,41 @@
-import { fetchRawQuote } from '../lib/yahoo-finance-wrapper.js';
+import {
+  fetchRawPriceHistory,
+  fetchRawQuote,
+  type HistoricalPricePoint,
+  type PriceHistoryRange,
+} from '../lib/yahoo-finance-wrapper.js';
 import type { MarketQuote } from '../types/investment.js';
 
 /** Cached entry: value + expiry timestamp (ms). */
-interface CacheEntry {
-  value: MarketQuote;
+interface CacheEntry<T> {
+  value: T;
   expiresAt: number;
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CACHE_ENTRIES = 500;
+const MAX_PRICE_HISTORY_CACHE_ENTRIES = 200;
 const MAX_CONCURRENT_FETCHES = 5;
 
-const quoteCache = new Map<string, CacheEntry>();
+const quoteCache = new Map<string, CacheEntry<MarketQuote>>();
 const inFlightRequests = new Map<string, Promise<MarketQuote | null>>();
+const priceHistoryCache = new Map<string, CacheEntry<HistoricalPricePoint[]>>();
+const inFlightPriceHistory = new Map<string, Promise<HistoricalPricePoint[]>>();
 
-function pruneExpiredAndEnforceLimit(now: number): void {
-  for (const [key, entry] of quoteCache.entries()) {
+function pruneExpiredAndEnforceLimit<T>(
+  cache: Map<string, CacheEntry<T>>,
+  maxEntries: number,
+  now: number,
+): void {
+  for (const [key, entry] of cache.entries()) {
     if (now >= entry.expiresAt) {
-      quoteCache.delete(key);
+      cache.delete(key);
     }
   }
-  while (quoteCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = quoteCache.keys().next().value;
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
     if (oldestKey === undefined) break;
-    quoteCache.delete(oldestKey);
+    cache.delete(oldestKey);
   }
 }
 
@@ -67,7 +79,7 @@ export async function fetchQuote(ticker: string): Promise<MarketQuote | null> {
       // Cache only usable quotes so transient Yahoo failures retry on the next request.
       if (quote !== null) {
         const writeNow = Date.now();
-        pruneExpiredAndEnforceLimit(writeNow);
+        pruneExpiredAndEnforceLimit(quoteCache, MAX_CACHE_ENTRIES, writeNow);
         quoteCache.set(symbol, { value: quote, expiresAt: writeNow + CACHE_TTL_MS });
       }
       return quote;
@@ -77,6 +89,52 @@ export async function fetchQuote(ticker: string): Promise<MarketQuote | null> {
   })();
 
   inFlightRequests.set(symbol, pending);
+  return pending;
+}
+
+/**
+ * Fetches historical closing prices for a ticker + range with a bounded
+ * 5-minute LRU/TTL in-memory cache and in-flight request coalescing.
+ * Only non-empty histories are cached so transient failures retry next time.
+ */
+export async function fetchPriceHistory(
+  ticker: string,
+  range: PriceHistoryRange = '1Y',
+): Promise<HistoricalPricePoint[]> {
+  const symbol = resolveYahooSymbol(ticker);
+  const cacheKey = `${symbol}:${range}`;
+  const now = Date.now();
+  const cached = priceHistoryCache.get(cacheKey);
+
+  if (cached !== undefined) {
+    if (now < cached.expiresAt) {
+      priceHistoryCache.delete(cacheKey);
+      priceHistoryCache.set(cacheKey, cached);
+      return cached.value;
+    }
+    priceHistoryCache.delete(cacheKey);
+  }
+
+  const existingInFlight = inFlightPriceHistory.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const pending = (async (): Promise<HistoricalPricePoint[]> => {
+    try {
+      const points = await fetchRawPriceHistory(symbol, range);
+      if (points.length > 0) {
+        const writeNow = Date.now();
+        pruneExpiredAndEnforceLimit(priceHistoryCache, MAX_PRICE_HISTORY_CACHE_ENTRIES, writeNow);
+        priceHistoryCache.set(cacheKey, { value: points, expiresAt: writeNow + CACHE_TTL_MS });
+      }
+      return points;
+    } finally {
+      inFlightPriceHistory.delete(cacheKey);
+    }
+  })();
+
+  inFlightPriceHistory.set(cacheKey, pending);
   return pending;
 }
 
@@ -111,8 +169,10 @@ export async function fetchQuotes(
   return results;
 }
 
-/** Exposed for testing: clears the in-memory cache and pending map. */
+/** Exposed for testing: clears the in-memory quote & price-history caches and pending maps. */
 export function clearQuoteCache(): void {
   quoteCache.clear();
   inFlightRequests.clear();
+  priceHistoryCache.clear();
+  inFlightPriceHistory.clear();
 }

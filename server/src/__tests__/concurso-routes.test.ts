@@ -10,6 +10,7 @@ function makeFakeDb() {
   return {
     concurso: {
       findMany: vi.fn(),
+      groupBy: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
     },
@@ -49,16 +50,17 @@ describe('concurso routes', () => {
     expect(fakeDb.concurso.findMany).not.toHaveBeenCalled();
   });
 
-  it('lists concursos with summary counts and activeRun', async () => {
+  it('lists concursos with SQL groupBy summary counts and activeRun without write queries', async () => {
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findMany
-      .mockResolvedValueOnce([{ id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: true, isDismissed: false }])
-      .mockResolvedValueOnce([
-        { status: 'OPEN', isFavorite: true, isDismissed: false },
-        { status: 'UPCOMING', isFavorite: false, isDismissed: false },
-        { status: 'CLOSED', isFavorite: false, isDismissed: false },
-        { status: 'OPEN', isFavorite: false, isDismissed: true },
-      ]);
+    fakeDb.concurso.findMany.mockResolvedValueOnce([
+      { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: true, isDismissed: false },
+    ]);
+    fakeDb.concurso.groupBy.mockResolvedValueOnce([
+      { status: 'OPEN', isFavorite: true, isDismissed: false, _count: { _all: 1 } },
+      { status: 'UPCOMING', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
+      { status: 'CLOSED', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
+      { status: 'OPEN', isFavorite: false, isDismissed: true, _count: { _all: 1 } },
+    ]);
     fakeDb.concursoSearchRun.findFirst.mockResolvedValueOnce(null);
 
     const res = await request(buildApp(fakeDb)).get('/api/concursos?status=OPEN&locationScope=SANTA_CATARINA');
@@ -73,20 +75,21 @@ describe('concurso routes', () => {
       dismissed: 1,
       totalActive: 3,
     });
+    expect(fakeDb.concurso.groupBy).toHaveBeenCalledOnce();
+    expect(fakeDb.concursoSearchRun.updateMany).not.toHaveBeenCalled();
   });
 
   it('filters to both OPEN and UPCOMING when status=ACTIVE is requested', async () => {
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findMany
-      .mockResolvedValueOnce([
-        { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: false, isDismissed: false },
-        { id: 'c-2', title: 'SERPRO', status: 'UPCOMING', isFavorite: false, isDismissed: false },
-      ])
-      .mockResolvedValueOnce([
-        { status: 'OPEN', isFavorite: false, isDismissed: false },
-        { status: 'UPCOMING', isFavorite: false, isDismissed: false },
-        { status: 'CLOSED', isFavorite: false, isDismissed: false },
-      ]);
+    fakeDb.concurso.findMany.mockResolvedValueOnce([
+      { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: false, isDismissed: false },
+      { id: 'c-2', title: 'SERPRO', status: 'UPCOMING', isFavorite: false, isDismissed: false },
+    ]);
+    fakeDb.concurso.groupBy.mockResolvedValueOnce([
+      { status: 'OPEN', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
+      { status: 'UPCOMING', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
+      { status: 'CLOSED', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
+    ]);
     fakeDb.concursoSearchRun.findFirst.mockResolvedValueOnce(null);
 
     const res = await request(buildApp(fakeDb)).get('/api/concursos?status=ACTIVE');

@@ -29,7 +29,7 @@ export function useConcursos(
 ): UseQueryResult<ConcursosListResponse> {
   return useQuery<ConcursosListResponse>({
     queryKey: concursosKeys.list(filters),
-    queryFn: () => fetchConcursos(filters),
+    queryFn: ({ signal }) => fetchConcursos(filters, signal),
   });
 }
 

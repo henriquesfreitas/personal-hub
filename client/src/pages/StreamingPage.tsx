@@ -1,24 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Bookmark,
   Film,
   History,
   Loader2,
   RefreshCw,
-  Search,
   Settings2,
-  ShieldAlert,
-  Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { StreamingTitleCard } from '@/components/StreamingTitleCard';
 import { StreamingWatchlistDialog } from '@/components/StreamingWatchlistDialog';
 import { StreamingSyncLogsDialog } from '@/components/StreamingSyncLogsDialog';
 import { StreamingWatchlistNotificationsBanner } from '@/components/StreamingWatchlistNotificationsBanner';
+import { StreamingFilterBar } from '@/features/streaming/StreamingFilterBar';
+import { StreamingStatsAndTabs } from '@/features/streaming/StreamingStatsAndTabs';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   useDismissWatchlistNotifications,
   useImportWatchlistCsv,
@@ -41,8 +39,6 @@ import type {
   WatchlistCsvImportResult,
 } from '@/types/streaming';
 
-const MIN_VOTE_OPTIONS = [0, 500, 1000, 5000, 10000] as const;
-
 export function StreamingPage(): React.JSX.Element {
   const { language } = useLanguage();
   const [activeView, setActiveView] = useState<StreamingView>('CATALOG');
@@ -55,6 +51,7 @@ export function StreamingPage(): React.JSX.Element {
   const [genre, setGenre] = useState('ALL');
   const [sortBy, setSortBy] = useState<StreamingSortBy>('RATING_DESC');
   const [searchText, setSearchText] = useState('');
+  const debouncedSearchText = useDebouncedValue(searchText, 300);
 
   const [watchlistDialogOpen, setWatchlistDialogOpen] = useState(false);
   const [logsDialogOpen, setLogsDialogOpen] = useState(false);
@@ -73,7 +70,7 @@ export function StreamingPage(): React.JSX.Element {
   );
 
   const queryFilters = useMemo(() => {
-    const trimmedSearch = searchText.trim();
+    const trimmedSearch = debouncedSearchText.trim();
     return {
       view: activeView,
       platform,
@@ -87,7 +84,18 @@ export function StreamingPage(): React.JSX.Element {
       sortBy,
       pageSize: 48,
     };
-  }, [activeView, availableOnly, genre, mediaType, minVotes, platform, searchText, sortBy, viewed, watchlistOnly]);
+  }, [
+    activeView,
+    availableOnly,
+    debouncedSearchText,
+    genre,
+    mediaType,
+    minVotes,
+    platform,
+    sortBy,
+    viewed,
+    watchlistOnly,
+  ]);
 
   const {
     data,
@@ -270,7 +278,6 @@ export function StreamingPage(): React.JSX.Element {
       <AppHeader activePage="streaming" containerVariant="wide" />
 
       <main className="mx-auto w-full max-w-[1720px] space-y-5 px-3 py-5 sm:px-4">
-        {/* Heading & Actions */}
         <section className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -304,10 +311,7 @@ export function StreamingPage(): React.JSX.Element {
               <History aria-hidden="true" className="h-4 w-4" />
               <span>{copy.syncLogsButton}</span>
               {hasLatestRunIssue && (
-                <span
-                  aria-label="Warning"
-                  className="h-2 w-2 rounded-full bg-amber-500"
-                />
+                <span aria-label="Warning" className="h-2 w-2 rounded-full bg-amber-500" />
               )}
             </Button>
 
@@ -327,7 +331,6 @@ export function StreamingPage(): React.JSX.Element {
           </div>
         </section>
 
-        {/* Unread Watchlist Availability Notification Banner */}
         <StreamingWatchlistNotificationsBanner
           notifications={unreadWatchlistNotifications}
           language={language}
@@ -339,263 +342,42 @@ export function StreamingPage(): React.JSX.Element {
           onViewInWatchlist={handleViewNotificationsInWatchlist}
         />
 
-        {/* Summary Stats Strip */}
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
-          <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
-            <p className="text-xs font-medium text-muted-foreground">{copy.stats.catalogTotal}</p>
-            <p className="mt-1 text-2xl font-bold">{counts.catalogTotal}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
-            <p className="text-xs font-medium text-muted-foreground">{copy.stats.catalogUnviewed}</p>
-            <p className="mt-1 text-2xl font-bold text-primary">{counts.catalogUnviewed}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
-            <p className="text-xs font-medium text-muted-foreground">{copy.stats.hboMax}</p>
-            <p className="mt-1 text-2xl font-bold text-violet-600 dark:text-violet-400">
-              {counts.hboMaxCount}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
-            <p className="text-xs font-medium text-muted-foreground">{copy.stats.globoplay}</p>
-            <p className="mt-1 text-2xl font-bold text-orange-600 dark:text-orange-400">
-              {counts.globoplayCount}
-            </p>
-          </div>
-          <div className="col-span-2 rounded-xl border border-border bg-card p-3 shadow-xs sm:col-span-4 lg:col-span-1">
-            <p className="text-xs font-medium text-muted-foreground">{copy.stats.watchlistTotal}</p>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-amber-600 dark:text-amber-400">
-                {counts.watchlistTotal}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {copy.stats.watchlistAvailable(counts.watchlistAvailable)}
-              </span>
-            </div>
-          </div>
-        </section>
+        <StreamingStatsAndTabs
+          language={language}
+          activeView={activeView}
+          counts={counts}
+          unreadNotificationCount={unreadWatchlistNotifications.length}
+          config={config}
+          onViewChange={handleViewChange}
+          onOpenWatchlistDialog={() => {
+            setWatchlistDialogOpen(true);
+          }}
+        />
 
-        {/* Primary Tabs */}
-        <div
-          role="tablist"
-          aria-label={copy.pageTitle}
-          className="inline-flex flex-wrap gap-1 rounded-xl border border-border bg-muted/60 p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'CATALOG'}
-            onClick={() => {
-              handleViewChange('CATALOG');
-            }}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-              activeView === 'CATALOG'
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Film aria-hidden="true" className="h-4 w-4" />
-            <span>{copy.tabs.CATALOG}</span>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{counts.catalogTotal}</span>
-          </button>
+        <StreamingFilterBar
+          language={language}
+          activeView={activeView}
+          searchText={searchText}
+          platform={platform}
+          mediaType={mediaType}
+          viewed={viewed}
+          sortBy={sortBy}
+          minVotes={minVotes}
+          genre={genre}
+          availableGenres={availableGenres}
+          watchlistOnly={watchlistOnly}
+          availableOnly={availableOnly}
+          onSearchTextChange={setSearchText}
+          onPlatformChange={setPlatform}
+          onMediaTypeChange={setMediaType}
+          onViewedChange={setViewed}
+          onSortByChange={setSortBy}
+          onMinVotesChange={setMinVotes}
+          onGenreChange={setGenre}
+          onWatchlistOnlyChange={setWatchlistOnly}
+          onAvailableOnlyChange={setAvailableOnly}
+        />
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'WATCHLIST'}
-            onClick={() => {
-              handleViewChange('WATCHLIST');
-            }}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-              activeView === 'WATCHLIST'
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Bookmark aria-hidden="true" className="h-4 w-4" />
-            <span>{copy.tabs.WATCHLIST}</span>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{counts.watchlistTotal}</span>
-            {unreadWatchlistNotifications.length > 0 && (
-              <span
-                aria-label={copy.notifications.bannerTitle(unreadWatchlistNotifications.length)}
-                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
-              >
-                +{unreadWatchlistNotifications.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* BLOCKED Banner on Watchlist Tab */}
-        {activeView === 'WATCHLIST' && config?.lastWatchlistSyncStatus === 'BLOCKED' && (
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-900 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
-              <ShieldAlert aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-              <p>{copy.watchlistBlockedBanner}</p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setWatchlistDialogOpen(true);
-              }}
-              className="shrink-0 gap-1.5 border-amber-500/50"
-            >
-              <Upload aria-hidden="true" className="h-3.5 w-3.5" />
-              <span>{copy.openCsvImport}</span>
-            </Button>
-          </div>
-        )}
-
-        {/* Filter Bar */}
-        <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-xs">
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
-            <div className="relative md:col-span-2 lg:col-span-2">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                type="search"
-                value={searchText}
-                onChange={(event) => {
-                  setSearchText(event.target.value);
-                }}
-                placeholder={copy.filters.searchPlaceholder}
-                aria-label={copy.filters.searchPlaceholder}
-                className="pl-9"
-              />
-            </div>
-
-            <select
-              aria-label={copy.filters.platformLabel}
-              value={platform}
-              onChange={(event) => {
-                setPlatform(event.target.value as 'ALL' | StreamingPlatform);
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="ALL">{copy.filters.platformAll}</option>
-              <option value="HBO_MAX">HBO Max</option>
-              <option value="GLOBOPLAY">Globoplay</option>
-            </select>
-
-            <select
-              aria-label={copy.filters.mediaTypeLabel}
-              value={mediaType}
-              onChange={(event) => {
-                setMediaType(event.target.value as 'ALL' | StreamingMediaType);
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="ALL">{copy.filters.mediaTypeAll}</option>
-              <option value="MOVIE">{copy.filters.mediaTypeMovie}</option>
-              <option value="SERIES">{copy.filters.mediaTypeSeries}</option>
-              <option value="NOVELA">{copy.filters.mediaTypeNovela}</option>
-            </select>
-
-            <select
-              aria-label={copy.filters.viewedLabel}
-              value={viewed}
-              onChange={(event) => {
-                setViewed(event.target.value as StreamingViewedFilter);
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="UNVIEWED">{copy.filters.viewedUnviewed}</option>
-              <option value="VIEWED">{copy.filters.viewedViewed}</option>
-              <option value="ALL">{copy.filters.viewedAll}</option>
-            </select>
-
-            <select
-              aria-label={copy.filters.sortLabel}
-              value={sortBy}
-              onChange={(event) => {
-                setSortBy(event.target.value as StreamingSortBy);
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="RATING_DESC">{copy.filters.sortRating}</option>
-              <option value="VOTES_DESC">{copy.filters.sortVotes}</option>
-              <option value="YEAR_DESC">{copy.filters.sortYear}</option>
-              <option value="TITLE_ASC">{copy.filters.sortTitle}</option>
-              {activeView === 'WATCHLIST' && (
-                <option value="WATCHLIST_POS">{copy.filters.sortWatchlistPos}</option>
-              )}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-            {activeView === 'CATALOG' && (
-              <label className="inline-flex items-center gap-2 font-medium text-muted-foreground">
-                <span>{copy.filters.minVotesLabel}</span>
-                <select
-                  aria-label={copy.filters.minVotesLabel}
-                  value={minVotes}
-                  onChange={(event) => {
-                    setMinVotes(Number(event.target.value));
-                  }}
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                >
-                  {MIN_VOTE_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {option === 0
-                        ? copy.filters.minVotesAny
-                        : `${option.toLocaleString(language === 'pt' ? 'pt-BR' : 'en-US')}+`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <label className="inline-flex items-center gap-2 font-medium text-muted-foreground">
-              <span>{copy.filters.genreLabel}</span>
-              <select
-                aria-label={copy.filters.genreLabel}
-                value={genre}
-                onChange={(event) => {
-                  setGenre(event.target.value);
-                }}
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-              >
-                <option value="ALL">{copy.filters.genreAll}</option>
-                {availableGenres.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {activeView === 'CATALOG' ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1.5 font-medium text-foreground">
-                <input
-                  type="checkbox"
-                  checked={watchlistOnly}
-                  onChange={(event) => {
-                    setWatchlistOnly(event.target.checked);
-                  }}
-                  className="h-3.5 w-3.5 accent-amber-500"
-                />
-                <span>{copy.filters.inWatchlistOnly}</span>
-              </label>
-            ) : (
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1.5 font-medium text-foreground">
-                <input
-                  type="checkbox"
-                  checked={availableOnly}
-                  onChange={(event) => {
-                    setAvailableOnly(event.target.checked);
-                  }}
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                <span>{copy.filters.availableOnly}</span>
-              </label>
-            )}
-          </div>
-        </section>
-
-        {/* Results */}
         {isLoading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
             <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin" />
@@ -605,12 +387,7 @@ export function StreamingPage(): React.JSX.Element {
           <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 py-16 text-center">
             <AlertCircle aria-hidden="true" className="h-8 w-8 text-destructive" />
             <p className="text-sm font-medium text-destructive">{copy.loadError}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refetch()}
-            >
+            <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
               {copy.retry}
             </Button>
           </div>

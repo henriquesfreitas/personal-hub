@@ -164,6 +164,7 @@ describe('StreamingPage', () => {
     expect(within(card).getByText('In Watchlist')).toBeInTheDocument();
     expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
       expect.objectContaining({ view: 'CATALOG', viewed: 'UNVIEWED', minVotes: 1000 }),
+      expect.any(AbortSignal),
     );
 
     await user.click(screen.getByRole('button', { name: 'Mark as viewed' }));
@@ -182,6 +183,7 @@ describe('StreamingPage', () => {
     await waitFor(() => {
       expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
         expect.objectContaining({ view: 'WATCHLIST' }),
+        expect.any(AbortSignal),
       );
     });
     expect(screen.getByText(/IMDb blocked the last automated watchlist fetch/i)).toBeInTheDocument();
@@ -248,6 +250,7 @@ describe('StreamingPage', () => {
     await waitFor(() => {
       expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
         expect.objectContaining({ mediaType: 'NOVELA' }),
+        expect.any(AbortSignal),
       );
     });
   });
@@ -360,6 +363,29 @@ describe('StreamingPage', () => {
     await waitFor(() => {
       expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
         expect.objectContaining({ view: 'WATCHLIST', availableOnly: true, viewed: 'UNVIEWED' }),
+        expect.any(AbortSignal),
+      );
+    });
+  });
+
+  it('debounces search input before issuing a server request', async () => {
+    renderPage();
+    await screen.findByText('Breaking Bad');
+    apiMocks.fetchStreamingTitles.mockClear();
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'S' } });
+    fireEvent.change(searchInput, { target: { value: 'Su' } });
+    fireEvent.change(searchInput, { target: { value: 'Succession' } });
+
+    // Immediate changes should not fire a server query before the debounce window elapses.
+    expect(apiMocks.fetchStreamingTitles).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledTimes(1);
+      expect(apiMocks.fetchStreamingTitles).toHaveBeenCalledWith(
+        expect.objectContaining({ search: 'Succession' }),
+        expect.any(AbortSignal),
       );
     });
   });

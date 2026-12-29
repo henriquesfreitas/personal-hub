@@ -1,7 +1,11 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { NotFoundError } from '../../lib/errors.js';
+import { isRunStale, resolveActiveRunWithLazyRecovery } from '../../lib/sync-run.js';
 import type { ListConcursosQuery, UpdateConcursoInput } from '../../validators/concurso-validator.js';
-import { recoverStaleRunningRuns } from './concurso-sync-service.js';
+import {
+  CONCURSO_STALE_RUNNING_RUN_MS,
+  recoverStaleRunningRuns,
+} from './concurso-sync-service.js';
 
 export interface ConcursoCounts {
   open: number;
@@ -38,8 +42,6 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
     async listConcursos(query: ListConcursosQuery): Promise<ListConcursosResult> {
       const { status, locationScope, includeDismissed, favoritesOnly, search } = query;
 
-      await recoverStaleRunningRuns(db);
-
       const where: Prisma.ConcursoWhereInput = {};
       if (!includeDismissed) {
         where.isDismissed = false;
@@ -66,7 +68,7 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
         ];
       }
 
-      const [items, allCountsRows, activeRun] = await Promise.all([
+      const [items, groupedCounts, rawActiveRun] = await Promise.all([
         db.concurso.findMany({
           where,
           orderBy: [
@@ -76,8 +78,9 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
             { firstSeenAt: 'desc' },
           ],
         }),
-        db.concurso.findMany({
-          select: { status: true, isFavorite: true, isDismissed: true },
+        db.concurso.groupBy({
+          by: ['status', 'isFavorite', 'isDismissed'],
+          _count: { _all: true },
         }),
         db.concursoSearchRun.findFirst({
           where: { status: 'RUNNING' },
@@ -85,6 +88,12 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
           select: { id: true, status: true, trigger: true, startedAt: true },
         }),
       ]);
+
+      const activeRun = await resolveActiveRunWithLazyRecovery(
+        db.concursoSearchRun,
+        rawActiveRun,
+        CONCURSO_STALE_RUNNING_RUN_MS,
+      );
 
       const counts: ConcursoCounts = {
         open: 0,
@@ -95,33 +104,46 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
         totalActive: 0,
       };
 
-      for (const row of allCountsRows) {
-        if (row.isDismissed) {
-          counts.dismissed += 1;
+      for (const group of groupedCounts) {
+        const count = group._count._all;
+        if (group.isDismissed) {
+          counts.dismissed += count;
           continue;
         }
-        counts.totalActive += 1;
-        if (row.status === 'OPEN') counts.open += 1;
-        else if (row.status === 'UPCOMING') counts.upcoming += 1;
-        else counts.closed += 1;
-        if (row.isFavorite) counts.favorites += 1;
+        counts.totalActive += count;
+        if (group.status === 'OPEN') counts.open += count;
+        else if (group.status === 'UPCOMING') counts.upcoming += count;
+        else counts.closed += count;
+        if (group.isFavorite) counts.favorites += count;
       }
 
       return { items, counts, activeRun };
     },
 
     async listRuns(limit = 10): Promise<unknown[]> {
-      await recoverStaleRunningRuns(db);
-
-      return db.concursoSearchRun.findMany({
-        orderBy: { startedAt: 'desc' },
-        take: limit,
-        include: {
-          sourceLogs: {
-            orderBy: { sourceKey: 'asc' },
+      const queryRuns = () =>
+        db.concursoSearchRun.findMany({
+          orderBy: { startedAt: 'desc' },
+          take: limit,
+          include: {
+            sourceLogs: {
+              orderBy: { sourceKey: 'asc' },
+            },
           },
-        },
-      });
+        });
+
+      const runs = await queryRuns();
+      const hasStaleRun = runs.some(
+        (run) =>
+          run.status === 'RUNNING' &&
+          run.startedAt instanceof Date &&
+          isRunStale(run.startedAt, CONCURSO_STALE_RUNNING_RUN_MS),
+      );
+      if (hasStaleRun) {
+        await recoverStaleRunningRuns(db);
+        return queryRuns();
+      }
+      return runs;
     },
 
     async updateConcurso(id: string, input: UpdateConcursoInput): Promise<unknown> {

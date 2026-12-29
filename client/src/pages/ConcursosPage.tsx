@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConcursoCard } from '@/components/ConcursoCard';
 import { ConcursoSearchLogPanel } from '@/components/ConcursoSearchLogPanel';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   useConcursoRuns,
   useConcursos,
@@ -29,6 +30,7 @@ export function ConcursosPage(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<TabKey>('ACTIVE');
   const [locationFilter, setLocationFilter] = useState<ConcursoLocationScope | 'ALL'>('ALL');
   const [searchText, setSearchText] = useState('');
+  const debouncedSearchText = useDebouncedValue(searchText, 300);
 
   const copy = concursosCopy[language];
 
@@ -42,7 +44,7 @@ export function ConcursosPage(): React.JSX.Element {
   );
 
   const queryFilters = useMemo(() => {
-    const trimmedSearch = searchText.trim();
+    const trimmedSearch = debouncedSearchText.trim();
     return {
       status:
         activeTab === 'ACTIVE' ||
@@ -56,7 +58,7 @@ export function ConcursosPage(): React.JSX.Element {
       favoritesOnly: activeTab === 'FAVORITES',
       ...(trimmedSearch ? { search: trimmedSearch } : {}),
     };
-  }, [activeTab, locationFilter, searchText]);
+  }, [activeTab, debouncedSearchText, locationFilter]);
 
   const {
     data: concursosData,

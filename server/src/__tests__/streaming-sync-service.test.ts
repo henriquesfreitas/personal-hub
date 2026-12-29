@@ -59,6 +59,7 @@ function createFakeDb(initialTitles: FakeTitleRow[] = [], autoSyncEnabled = true
 
   const db = {
     streamingConfig: {
+      findUnique: vi.fn(async () => ({ ...config })),
       upsert: vi.fn(async () => ({ ...config })),
       update: vi.fn(async ({ data }: { data: Partial<typeof config> }) => {
         config = { ...config, ...data, updatedAt: new Date() };

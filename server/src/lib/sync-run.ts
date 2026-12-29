@@ -15,6 +15,38 @@ export interface SyncRunDelegate {
   }): Promise<{ id: string; startedAt: Date }>;
 }
 
+/** Returns true when a RUNNING row has exceeded `staleMs`. */
+export function isRunStale(
+  startedAt: Date,
+  staleMs: number,
+  now: Date = new Date(),
+): boolean {
+  return now.getTime() - startedAt.getTime() > staleMs;
+}
+
+/**
+ * Resolves an active RUNNING row returned by a read query, triggering
+ * `recoverStaleRuns` only if the row has actually exceeded `staleMs`.
+ * Avoids unnecessary write amplification on normal GET requests.
+ */
+export async function resolveActiveRunWithLazyRecovery<
+  TRun extends { startedAt: Date },
+>(
+  delegate: Pick<SyncRunDelegate, 'updateMany'>,
+  activeRun: TRun | null,
+  staleMs: number,
+  now: Date = new Date(),
+): Promise<TRun | null> {
+  if (!activeRun) {
+    return null;
+  }
+  if (isRunStale(activeRun.startedAt, staleMs, now)) {
+    await recoverStaleRuns(delegate, staleMs, now);
+    return null;
+  }
+  return activeRun;
+}
+
 /** Marks any RUNNING sync row older than `staleMs` as FAILED (crash/restart recovery). */
 export async function recoverStaleRuns(
   delegate: Pick<SyncRunDelegate, 'updateMany'>,

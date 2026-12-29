@@ -209,6 +209,7 @@ describe('ConcursosPage', () => {
       expect.objectContaining({
         status: 'ACTIVE',
       }),
+      expect.any(AbortSignal),
     );
     expect(screen.getByText('Near Tubarão / SC')).toBeInTheDocument();
 

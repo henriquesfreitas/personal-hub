@@ -15,6 +15,7 @@ import type {
 
 export function fetchStreamingTitles(
   filters: ListStreamingTitlesFilters = {},
+  signal?: AbortSignal,
 ): Promise<StreamingTitlesResponse> {
   const params = new URLSearchParams();
   if (filters.view) params.set('view', filters.view);
@@ -32,7 +33,10 @@ export function fetchStreamingTitles(
   if (filters.pageSize !== undefined) params.set('pageSize', String(filters.pageSize));
 
   const qs = params.toString();
-  return request<StreamingTitlesResponse>(`/api/streaming/titles${qs ? `?${qs}` : ''}`);
+  return request<StreamingTitlesResponse>(
+    `/api/streaming/titles${qs ? `?${qs}` : ''}`,
+    signal ? { signal } : {},
+  );
 }
 
 export function updateStreamingTitle(

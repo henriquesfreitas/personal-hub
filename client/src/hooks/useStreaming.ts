@@ -41,7 +41,7 @@ export function useStreamingTitles(
 ): UseQueryResult<StreamingTitlesResponse> {
   return useQuery<StreamingTitlesResponse>({
     queryKey: streamingKeys.titles(filters),
-    queryFn: () => fetchStreamingTitles(filters),
+    queryFn: ({ signal }) => fetchStreamingTitles(filters, signal),
   });
 }
 
@@ -57,7 +57,7 @@ export function useInfiniteStreamingTitles(
   >({
     queryKey: streamingKeys.infiniteTitles(filters),
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => fetchStreamingTitles({ ...filters, page: pageParam }),
+    queryFn: ({ pageParam, signal }) => fetchStreamingTitles({ ...filters, page: pageParam }, signal),
     getNextPageParam: (lastPage) =>
       lastPage.pagination.page < lastPage.pagination.totalPages
         ? lastPage.pagination.page + 1

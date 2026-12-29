@@ -8,7 +8,10 @@ import type {
   UpdateConcursoPayload,
 } from '../types/concurso';
 
-export function fetchConcursos(filters: ListConcursosFilters = {}): Promise<ConcursosListResponse> {
+export function fetchConcursos(
+  filters: ListConcursosFilters = {},
+  signal?: AbortSignal,
+): Promise<ConcursosListResponse> {
   const params = new URLSearchParams();
   if (filters.status && filters.status !== 'ALL') params.set('status', filters.status);
   if (filters.locationScope && filters.locationScope !== 'ALL') {
@@ -19,7 +22,10 @@ export function fetchConcursos(filters: ListConcursosFilters = {}): Promise<Conc
   if (filters.search?.trim()) params.set('search', filters.search.trim());
 
   const query = params.toString();
-  return request<ConcursosListResponse>(`/api/concursos${query ? `?${query}` : ''}`);
+  return request<ConcursosListResponse>(
+    `/api/concursos${query ? `?${query}` : ''}`,
+    signal ? { signal } : {},
+  );
 }
 
 export function updateConcurso(id: string, payload: UpdateConcursoPayload): Promise<ConcursoItem> {
