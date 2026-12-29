@@ -44,8 +44,8 @@ SSL_DIR="$PROJECT_DIR/nginx/ssl"
 mkdir -p "$SSL_DIR"
 
 echo "→ Generating self-signed certificate..."
-openssl req -x509 -nodes -days 3650 \
-  -newkey rsa:2048 \
+openssl req -x509 -nodes -days 825 -sha256 \
+  -newkey rsa:4096 \
   -keyout "$SSL_DIR/privkey.pem" \
   -out "$SSL_DIR/fullchain.pem" \
   -subj "/C=BR/ST=SP/L=SP/O=Finance Manager/CN=$IP" \
@@ -77,6 +77,7 @@ server {
     listen 443 ssl;
     http2 on;
     server_name DOMAIN_PLACEHOLDER;
+    limit_conn conn_per_ip 50;
 
     resolver 127.0.0.11 valid=10s;
 
@@ -84,7 +85,7 @@ server {
     ssl_certificate_key /etc/nginx/ssl/privkey.pem;
 
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
     ssl_prefer_server_ciphers off;
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
@@ -124,8 +125,9 @@ server {
         proxy_read_timeout 60s;
     }
 
-    # Health check (no rate limit)
+    # Health check
     location /health {
+        limit_req zone=general burst=20 nodelay;
         set $backend_server server:3000;
         proxy_pass http://$backend_server;
         proxy_set_header Host $host;
@@ -145,6 +147,7 @@ server {
 
     # Static frontend
     location / {
+        limit_req zone=general burst=60 delay=20;
         set $backend_client client:80;
         proxy_pass http://$backend_client;
         proxy_set_header Host $host;

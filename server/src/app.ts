@@ -37,10 +37,16 @@ export function createApp(): Application {
   const corsOrigin = process.env['CORS_ORIGIN'] ?? 'http://localhost:5173';
 
   // ── Middleware ──────────────────────────────────────────────────────────────
-  // API/RSS server does not serve HTML; leave document CSP to client/nginx.conf
-  // and allow cross-origin API/RSS reads without breaking CORS or feed readers.
+  // API/RSS server does not serve HTML; enforce a strict API-safe CSP here
+  // (document CSP lives in client/nginx.conf) while allowing cross-origin
+  // API/RSS reads without breaking CORS or feed readers.
   app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     xFrameOptions: { action: 'deny' },
   }));

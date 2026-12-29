@@ -121,6 +121,17 @@ describe('recordAttempt', () => {
     expect(limiter.isLimited('1.1.1.1')).toBe(false);
     expect(limiter.isLimited('2.2.2.2')).toBe(true);
   });
+
+  it('evicts unlocked entries before evicting an actively locked key', () => {
+    const limiter = createRateLimiter({ ...CONFIG, maxEntries: 2 });
+    for (let i = 0; i < CONFIG.maxAttempts; i++) limiter.recordAttempt('1.1.1.1');
+    limiter.recordAttempt('2.2.2.2'); // unlocked (1 attempt)
+    limiter.recordAttempt('3.3.3.3'); // triggers eviction
+
+    // Locked key must remain locked; the unlocked entry is evicted instead
+    expect(limiter.isLimited('1.1.1.1')).toBe(true);
+    expect(limiter.isLimited('2.2.2.2')).toBe(false);
+  });
 });
 
 // ─── reset ────────────────────────────────────────────────────────────────────

@@ -310,13 +310,23 @@ describe('invalidateSession', () => {
     });
   });
 
-  it('does not throw when session record is not found (idempotent logout)', async () => {
+  it('does not throw when session record is not found (Prisma P2025 idempotent logout)', async () => {
+    const notFoundErr = Object.assign(new Error('Record to delete does not exist'), { code: 'P2025' });
     const db = makeFakePrisma({
-      adminSessionDelete: vi.fn().mockRejectedValue(new Error('Record not found')),
+      adminSessionDelete: vi.fn().mockRejectedValue(notFoundErr),
     });
 
     const svc = createAuthService({ db });
     await expect(svc.invalidateSession('missing-token')).resolves.toBeUndefined();
+  });
+
+  it('rethrows unexpected database errors instead of silently succeeding on logout', async () => {
+    const db = makeFakePrisma({
+      adminSessionDelete: vi.fn().mockRejectedValue(new Error('DB connection lost')),
+    });
+
+    const svc = createAuthService({ db });
+    await expect(svc.invalidateSession('some-token')).rejects.toThrow('DB connection lost');
   });
 });
 
@@ -386,5 +396,27 @@ describe('rate limiter delegation', () => {
     await expect(
       svc.authenticate(`  ${username.toUpperCase()}  `, 'wrong-password', '198.51.100.200'),
     ).rejects.toThrow('Too many login attempts. Try again in 15 minutes.');
+  });
+
+  it('blocks parallel login bursts synchronously before async password verification completes', async () => {
+    const db = makeFakePrisma({
+      adminUserFindUnique: vi.fn().mockResolvedValue(makeAdminUser({ passwordHash: WRONG_HASH })),
+    });
+    const svc = createAuthService({ db, dummyPasswordHash: WRONG_HASH });
+    const ip = '198.51.100.250';
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, idx) =>
+        svc.authenticate(`burst_user_${String(idx)}`, 'wrong-password', ip),
+      ),
+    );
+
+    const rejectedMessages = results.map((r) =>
+      r.status === 'rejected' ? (r.reason as Error).message : 'resolved',
+    );
+    expect(rejectedMessages.filter((m) => m === 'Invalid credentials')).toHaveLength(5);
+    expect(
+      rejectedMessages.filter((m) => m === 'Too many login attempts. Try again in 15 minutes.'),
+    ).toHaveLength(3);
   });
 });

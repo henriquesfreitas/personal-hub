@@ -48,6 +48,16 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
         store.delete(entryKey);
       }
     }
+    // Prefer evicting oldest unlocked entries so flooding new keys cannot
+    // evict an actively locked-out IP or username before its lockout expires.
+    if (store.size >= maxEntries) {
+      for (const [entryKey, entryRecord] of store) {
+        if (store.size < maxEntries) break;
+        if (entryRecord.lockedUntil === null || now >= entryRecord.lockedUntil) {
+          store.delete(entryKey);
+        }
+      }
+    }
     while (store.size >= maxEntries) {
       const oldestKey = store.keys().next().value;
       if (oldestKey === undefined) break;

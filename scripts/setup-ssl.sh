@@ -101,6 +101,8 @@ docker run --rm \
   certbot/certbot certonly \
   --webroot \
   --webroot-path=/var/www/certbot \
+  --key-type ecdsa \
+  --elliptic-curve secp384r1 \
   --email "$EMAIL" \
   --agree-tos \
   --no-eff-email \
@@ -144,11 +146,14 @@ server {
     listen 443 ssl;
     http2 on;
     server_name DOMAIN_PLACEHOLDER;
+    limit_conn conn_per_ip 50;
 
     ssl_certificate /etc/letsencrypt/live/DOMAIN_PLACEHOLDER/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/DOMAIN_PLACEHOLDER/privkey.pem;
 
     ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
 
@@ -188,6 +193,7 @@ server {
     }
 
     location /health {
+        limit_req zone=general burst=20 nodelay;
         set $backend server:3000;
         proxy_pass http://$backend;
         proxy_set_header Host $host;
@@ -206,6 +212,7 @@ server {
     }
 
     location / {
+        limit_req zone=general burst=60 delay=20;
         set $backend client:80;
         proxy_pass http://$backend;
         proxy_set_header Host $host;

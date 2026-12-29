@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import type { AppPermission, PrismaClient } from '../generated/prisma/client.js';
-import { TooManyRequestsError, UnauthorizedError } from '../lib/errors.js';
+import { isPrismaErrorCode, TooManyRequestsError, UnauthorizedError } from '../lib/errors.js';
 import { createRateLimiter } from '../lib/rate-limiter.js';
 import { getSessionExpiryDays } from '../lib/session.js';
 
@@ -119,6 +119,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       );
     }
 
+    // Reserve the attempt synchronously before async DB/bcrypt work so parallel
+    // login bursts cannot race past the attempt limit; cleared on success below.
+    rateLimiter.recordAttempt(clientIp);
+    usernameRateLimiter.recordAttempt(normalizedUsername);
+
     const user = await db.adminUser.findUnique({
       where: { username },
       select: { id: true, username: true, passwordHash: true, permissions: true },
@@ -132,8 +137,6 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     );
 
     if (!user || !passwordMatches) {
-      rateLimiter.recordAttempt(clientIp);
-      usernameRateLimiter.recordAttempt(normalizedUsername);
       // Generic message — never reveal which field was wrong (Req 1.2, 6.2)
       throw new UnauthorizedError('Invalid credentials');
     }
@@ -181,7 +184,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       include: { admin: { select: { id: true, username: true, permissions: true } } },
     });
 
-    if (!session || session.expiresAt < new Date()) {
+    if (!session || session.expiresAt <= new Date()) {
       return null;
     }
 
@@ -202,13 +205,17 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
 
   /**
    * Deletes a session record by token.
-   * Silently ignores "record not found" errors so logout is idempotent.
+   * Ignores Prisma P2025 ("record not found") so logout is idempotent while
+   * propagating real database errors rather than silently leaving sessions active.
    */
   async function invalidateSession(token: string): Promise<void> {
     try {
       await db.adminSession.delete({ where: { token: hashSessionToken(token) } });
-    } catch {
-      // Swallow "record not found" — idempotent logout (Req 5.2)
+    } catch (err: unknown) {
+      if (isPrismaErrorCode(err, 'P2025')) {
+        return;
+      }
+      throw err;
     }
   }
 
