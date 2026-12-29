@@ -41,17 +41,19 @@ test('filters streaming catalog, marks title viewed, and imports IMDb watchlist 
 
   await page.goto('/streaming');
   await expect(page.getByRole('heading', { name: 'Streaming Catalog & IMDb Watchlist' })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Breaking Bad')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Globoplay Original')).toBeVisible();
+  const breakingBadHeading = page.getByRole('heading', { name: 'Breaking Bad' });
+  const globoplayHeading = page.getByRole('heading', { name: 'Globoplay Original' });
+  await expect(breakingBadHeading).toBeVisible({ timeout: 10_000 });
+  await expect(globoplayHeading).toBeVisible();
 
   // Filter by search input
   await page.getByPlaceholder(/Search title/i).fill('Breaking');
-  await expect(page.getByText('Breaking Bad')).toBeVisible();
-  await expect(page.getByText('Globoplay Original')).not.toBeVisible({ timeout: 10_000 });
+  await expect(breakingBadHeading).toBeVisible();
+  await expect(globoplayHeading).not.toBeVisible({ timeout: 10_000 });
 
   // Mark Breaking Bad as viewed (disappears from default Unviewed view)
   await page.getByRole('button', { name: /Mark as viewed/i }).click();
-  await expect(page.getByText('Breaking Bad')).not.toBeVisible({ timeout: 10_000 });
+  await expect(breakingBadHeading).not.toBeVisible({ timeout: 10_000 });
 
   // Open Watchlist & CSV dialog, disable external JustWatch lookup, and import a CSV watchlist
   await page.getByRole('button', { name: /Watchlist & CSV/i }).click();
@@ -76,5 +78,5 @@ test('filters streaming catalog, marks title viewed, and imports IMDb watchlist 
   // Switch to IMDb Watchlist tab and verify imported title is listed
   await page.getByRole('tab', { name: /^IMDb Watchlist/i }).click();
   await page.getByPlaceholder(/Search title/i).fill('');
-  await expect(page.getByText('The Matrix')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'The Matrix' })).toBeVisible({ timeout: 10_000 });
 });

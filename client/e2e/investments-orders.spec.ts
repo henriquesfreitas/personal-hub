@@ -141,7 +141,7 @@ test('enforces oversell validation and supports SELL creation and order deletion
   await dialog.getByLabel('Unit Price (R$)').fill('35');
   await dialog.getByLabel('Order Date').fill('2026-02-10');
   await dialog.getByRole('button', { name: 'Add Order' }).click();
-  await expect(page.getByText(/exceeds|available|position/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/exceeds/i).first()).toBeVisible({ timeout: 10_000 });
 
   // Valid SELL (40) updates position to 60
   await dialog.getByLabel('Quantity').fill('40');
