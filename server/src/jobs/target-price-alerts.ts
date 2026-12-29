@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import { isDirectExecution, runCronJob } from '../lib/cron-runner.js';
+import type { PrismaClient } from '../generated/prisma/client.js';
+import { isDirectExecution, runCronJob, type CronJobContext } from '../lib/cron-runner.js';
 import { formatBrasiliaTimestamp } from '../lib/date.js';
 import {
   deliverWithTelegramFallback,
@@ -11,7 +12,7 @@ import { escapeHtml, formatCurrencyBrl } from '../lib/text.js';
 import { fetchQuotes } from '../services/yahoo-finance-quote-service.js';
 import { findReachedTargetAlerts } from '../services/target-price-alert-service.js';
 
-function buildTargetAlertText(alerts: ReturnType<typeof findReachedTargetAlerts>): string {
+export function buildTargetAlertText(alerts: ReturnType<typeof findReachedTargetAlerts>): string {
   const checkedAt = formatBrasiliaTimestamp();
   return [
     `Finance Manager — price target alert (${checkedAt} Brasília time)`,
@@ -74,113 +75,118 @@ async function sendTargetAlertEmail(
   );
 }
 
+export async function runTargetPriceAlertsTask(
+  prisma: PrismaClient,
+  { printOnly, log }: CronJobContext,
+): Promise<void> {
+  const startedAt = new Date();
+  const emailState = { failureEmailAttempted: false };
+  log(`[target-alerts] Started at ${startedAt.toISOString()}`);
+
+  try {
+    const rows = await prisma.investment.findMany({
+      where: {
+        archivedAt: null,
+        OR: [{ targetSellPrice: { not: null } }, { targetBuyPrice: { not: null } }],
+      },
+      select: {
+        ticker: true,
+        displayName: true,
+        type: true,
+        targetSellPrice: true,
+        targetBuyPrice: true,
+        currentValue: true,
+        treasuryProduct: { select: { name: true } },
+      },
+    });
+
+    const stockTickers = rows.filter((row) => row.type === 'STOCK').map((row) => row.ticker);
+    const quotes = stockTickers.length > 0 ? await fetchQuotes(stockTickers) : new Map();
+    const missingQuotes = stockTickers.filter(
+      (ticker) => quotes.get(ticker) === null || quotes.get(ticker) === undefined,
+    );
+    log(
+      `[target-alerts] Found ${String(rows.length)} active investment(s) with targets; fetched ${String(stockTickers.length)} stock quote(s).`,
+    );
+    if (missingQuotes.length > 0) {
+      console.warn(`[target-alerts] No quote available for: ${missingQuotes.join(', ')}`);
+    }
+
+    const alerts = findReachedTargetAlerts(
+      rows.map((row) => ({
+        ticker:
+          row.type !== 'STOCK'
+            ? (row.displayName ?? row.treasuryProduct?.name ?? row.ticker)
+            : row.ticker,
+        type: row.type,
+        currentValue: row.currentValue?.toNumber() ?? null,
+        targetSellPrice: row.targetSellPrice?.toNumber() ?? null,
+        targetBuyPrice: row.targetBuyPrice?.toNumber() ?? null,
+      })),
+      quotes,
+    );
+
+    if (printOnly) {
+      console.log(
+        alerts.length === 0
+          ? 'No price targets are currently reached.'
+          : buildTargetAlertText(alerts),
+      );
+      return;
+    }
+
+    if (alerts.length === 0) {
+      log('[target-alerts] No active buy or sell targets were reached; no notification sent.');
+      return;
+    }
+
+    for (const alert of alerts) {
+      log(
+        `[target-alerts] ${alert.ticker}: price ${formatCurrencyBrl(alert.currentPrice)}; reached ${alert.reached
+          .map((action) => {
+            const target = action === 'SELL' ? alert.sellTarget : alert.buyTarget;
+            return `${action} ${target !== null ? formatCurrencyBrl(target) : 'N/A'}`;
+          })
+          .join(', ')}.`,
+      );
+    }
+
+    const delivery = await deliverWithTelegramFallback(
+      async () => {
+        await sendTelegramMessage(buildTargetAlertText(alerts));
+        console.log(
+          `[target-alerts] Telegram accepted the message for ${String(alerts.length)} investment(s).`,
+        );
+      },
+      async (telegramError) => {
+        emailState.failureEmailAttempted = true;
+        await sendTargetAlertEmail(alerts, telegramError);
+      },
+    );
+    if (delivery === 'email-fallback') {
+      console.log('[target-alerts] Telegram failed; Resend accepted the email fallback.');
+    }
+  } catch (error: unknown) {
+    if (!emailState.failureEmailAttempted) {
+      try {
+        await sendJobErrorEmail('price target alerts', error);
+        console.log('[target-alerts] Failure email accepted by Resend.');
+      } catch (emailError: unknown) {
+        const emailMessage =
+          emailError instanceof Error ? emailError.message : String(emailError);
+        console.error(`[target-alerts] Could not send failure email: ${emailMessage}`);
+      }
+    }
+    throw error;
+  }
+}
+
 if (isDirectExecution(__filename)) {
   void runCronJob({
     jobName: 'price target alerts',
     logPrefix: 'target-alerts',
     // Handles its own failure email inside the task to avoid double-sending after fallback failure.
     sendErrorEmailOnFailure: false,
-    async task(prisma, { printOnly, log }) {
-      const startedAt = new Date();
-      const emailState = { failureEmailAttempted: false };
-      log(`[target-alerts] Started at ${startedAt.toISOString()}`);
-
-      try {
-        const rows = await prisma.investment.findMany({
-          where: {
-            archivedAt: null,
-            OR: [{ targetSellPrice: { not: null } }, { targetBuyPrice: { not: null } }],
-          },
-          select: {
-            ticker: true,
-            displayName: true,
-            type: true,
-            targetSellPrice: true,
-            targetBuyPrice: true,
-            currentValue: true,
-            treasuryProduct: { select: { name: true } },
-          },
-        });
-
-        const stockTickers = rows.filter((row) => row.type === 'STOCK').map((row) => row.ticker);
-        const quotes = stockTickers.length > 0 ? await fetchQuotes(stockTickers) : new Map();
-        const missingQuotes = stockTickers.filter(
-          (ticker) => quotes.get(ticker) === null || quotes.get(ticker) === undefined,
-        );
-        log(
-          `[target-alerts] Found ${String(rows.length)} active investment(s) with targets; fetched ${String(stockTickers.length)} stock quote(s).`,
-        );
-        if (missingQuotes.length > 0) {
-          console.warn(`[target-alerts] No quote available for: ${missingQuotes.join(', ')}`);
-        }
-
-        const alerts = findReachedTargetAlerts(
-          rows.map((row) => ({
-            ticker:
-              row.type !== 'STOCK'
-                ? (row.displayName ?? row.treasuryProduct?.name ?? row.ticker)
-                : row.ticker,
-            type: row.type,
-            currentValue: row.currentValue?.toNumber() ?? null,
-            targetSellPrice: row.targetSellPrice?.toNumber() ?? null,
-            targetBuyPrice: row.targetBuyPrice?.toNumber() ?? null,
-          })),
-          quotes,
-        );
-
-        if (printOnly) {
-          console.log(
-            alerts.length === 0
-              ? 'No price targets are currently reached.'
-              : buildTargetAlertText(alerts),
-          );
-          return;
-        }
-
-        if (alerts.length === 0) {
-          log('[target-alerts] No active buy or sell targets were reached; no notification sent.');
-          return;
-        }
-
-        for (const alert of alerts) {
-          log(
-            `[target-alerts] ${alert.ticker}: price ${formatCurrencyBrl(alert.currentPrice)}; reached ${alert.reached
-              .map((action) => {
-                const target = action === 'SELL' ? alert.sellTarget : alert.buyTarget;
-                return `${action} ${target !== null ? formatCurrencyBrl(target) : 'N/A'}`;
-              })
-              .join(', ')}.`,
-          );
-        }
-
-        const delivery = await deliverWithTelegramFallback(
-          async () => {
-            await sendTelegramMessage(buildTargetAlertText(alerts));
-            console.log(
-              `[target-alerts] Telegram accepted the message for ${String(alerts.length)} investment(s).`,
-            );
-          },
-          async (telegramError) => {
-            emailState.failureEmailAttempted = true;
-            await sendTargetAlertEmail(alerts, telegramError);
-          },
-        );
-        if (delivery === 'email-fallback') {
-          console.log('[target-alerts] Telegram failed; Resend accepted the email fallback.');
-        }
-      } catch (error: unknown) {
-        if (!emailState.failureEmailAttempted) {
-          try {
-            await sendJobErrorEmail('price target alerts', error);
-            console.log('[target-alerts] Failure email accepted by Resend.');
-          } catch (emailError: unknown) {
-            const emailMessage =
-              emailError instanceof Error ? emailError.message : String(emailError);
-            console.error(`[target-alerts] Could not send failure email: ${emailMessage}`);
-          }
-        }
-        throw error;
-      }
-    },
+    task: runTargetPriceAlertsTask,
   });
 }

@@ -116,3 +116,41 @@ test('archives an investment and moves it to the Archive section', async ({ page
   const archiveSection = page.getByRole('region', { name: /Archived investments/i });
   await expect(archiveSection.getByText('VALE3')).toBeVisible({ timeout: 10_000 });
 });
+
+test('enforces oversell validation and supports SELL creation and order deletion', async ({ page }) => {
+  await gotoHomePage(page);
+  const stock = await seedStockInvestment(page, { ticker: 'PETR4', sector: 'Petróleo e Gás' });
+  await seedOrder(page, stock.id, {
+    type: 'BUY',
+    quantity: 100,
+    price: 30,
+    orderDate: '2026-01-10',
+  });
+
+  await page.reload();
+  const row = page.getByRole('row', { name: /View comments for PETR4/i });
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await row.getByRole('button', { name: /Add order for PETR4/i }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  // Attempt oversell (150 > 100)
+  await dialog.getByLabel('Order Type').selectOption('SELL');
+  await dialog.getByLabel('Quantity').fill('150');
+  await dialog.getByLabel('Unit Price (R$)').fill('35');
+  await dialog.getByLabel('Order Date').fill('2026-02-10');
+  await dialog.getByRole('button', { name: 'Add Order' }).click();
+  await expect(dialog.getByText(/exceeds|available|position/i).first()).toBeVisible({ timeout: 10_000 });
+
+  // Valid SELL (40) updates position to 60
+  await dialog.getByLabel('Quantity').fill('40');
+  await dialog.getByRole('button', { name: 'Add Order' }).click();
+  await expect(dialog).toContainText('60', { timeout: 10_000 });
+
+  // Delete the SELL order and confirm position returns to 100
+  const sellRow = dialog.getByRole('row', { name: /SELL/i });
+  await sellRow.getByRole('button', { name: /delete order/i }).click();
+  await dialog.getByRole('button', { name: 'Confirm delete order' }).click();
+  await expect(dialog.getByRole('row', { name: /SELL/i })).not.toBeVisible({ timeout: 10_000 });
+});

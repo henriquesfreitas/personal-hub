@@ -127,3 +127,36 @@ export async function gotoHomePage(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Finance Investment Manager' })).toBeVisible();
 }
+
+/** Seeds a promotion watch without triggering live external store scraping. */
+export async function seedPromotionWatch(
+  page: Page,
+  data: { name: string; url: string; targetPrice: number; notes?: string },
+): Promise<{ id: string; name: string }> {
+  const res = await page.request.post(`${API_BASE}/api/promotions`, {
+    headers: {
+      Origin: CLIENT_ORIGIN,
+      'Content-Type': 'application/json',
+    },
+    data: { ...data, checkImmediately: false },
+  });
+  if (!res.ok()) {
+    throw new Error(`Seed promotion watch failed (${res.status()}): ${await res.text()}`);
+  }
+  return res.json() as Promise<{ id: string; name: string }>;
+}
+
+/** Seeds deterministic E2E fixtures via the test-only endpoint. */
+export async function seedTestFixtures(payload: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/test/seed-fixtures`, {
+    method: 'POST',
+    headers: {
+      Origin: CLIENT_ORIGIN,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`Seed fixtures failed: ${res.status} ${await res.text()}`);
+  }
+}

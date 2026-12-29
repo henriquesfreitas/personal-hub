@@ -10,15 +10,15 @@ test.beforeEach(async () => {
   await resetDatabase();
 });
 
-test('redirects unauthenticated visitors to /login with returnTo and allows public /news', async ({ page }) => {
+test('redirects unauthenticated visitors to /login with returnTo including /news (ADMIN-only)', async ({ page }) => {
   await page.goto('/bills-control');
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fbills-control/);
   await expect(page.getByRole('heading', { name: 'Finance Manager' })).toBeVisible();
 
-  // Public news page does not require authentication
+  // /news UI page requires authentication with ADMIN permission (only /news/feed* XML is public)
   await page.goto('/news');
-  await expect(page).toHaveURL(/\/news$/);
-  await expect(page.getByRole('heading', { name: /news/i })).toBeVisible();
+  await expect(page).toHaveURL(/\/login\?returnTo=%2Fnews/);
+  await expect(page.getByRole('heading', { name: 'Finance Manager' })).toBeVisible();
 });
 
 test('rejects invalid credentials and succeeds with valid login, surviving reload and clearing on logout', async ({ page }) => {
@@ -46,7 +46,7 @@ test('rejects invalid credentials and succeeds with valid login, surviving reloa
   await expect(page).toHaveURL(/\/login/);
 });
 
-test('restricts a BILLS_CONTROL-only user (amanda) away from investments and budgets', async ({ page }) => {
+test('restricts a BILLS_CONTROL-only user (amanda) away from investments, budgets, news, and streaming', async ({ page }) => {
   test.skip(!AMANDA_PASSWORD, 'Set AMANDA_PASSWORD or E2E_AMANDA_PASSWORD to run restricted-user E2E test');
 
   await loginViaUi(page, { username: 'amanda', password: AMANDA_PASSWORD });
@@ -54,4 +54,41 @@ test('restricts a BILLS_CONTROL-only user (amanda) away from investments and bud
   await expect(page).toHaveURL(/\/bills-control/);
   await page.goto('/budgets');
   await expect(page).toHaveURL(/\/bills-control/);
+  await page.goto('/news');
+  await expect(page).toHaveURL(/\/bills-control/);
+  await page.goto('/streaming');
+  await expect(page).toHaveURL(/\/bills-control/);
+});
+
+test('allows authenticated ADMIN user to open /news page', async ({ page }) => {
+  await page.route('**/api/news**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        source: 'infomoney',
+        sourceLabel: 'InfoMoney',
+        feedUrl: '/news/feed',
+        lastBuildDate: '2026-12-29T12:00:00.000Z',
+        excludedCategories: ['Patrocinado'],
+        included: [
+          {
+            title: 'Selic update',
+            link: 'https://www.infomoney.com.br/mercados/selic-update/',
+            pubDate: '2026-12-29T10:00:00.000Z',
+            categories: ['Mercados'],
+            description: 'Market summary',
+          },
+        ],
+        excluded: [],
+      }),
+    }),
+  );
+
+  await loginViaUi(page, ADMIN_CREDENTIALS);
+  await expect(page.getByRole('heading', { name: 'Finance Investment Manager' })).toBeVisible();
+
+  await page.goto('/news');
+  await expect(page).toHaveURL(/\/news$/);
+  await expect(page.getByText('Selic update')).toBeVisible({ timeout: 10_000 });
 });

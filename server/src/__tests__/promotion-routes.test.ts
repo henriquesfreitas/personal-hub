@@ -273,4 +273,125 @@ describe('promotion routes', () => {
     expect(res.body.couponsFound).toBe(10);
     expect(res.body.watches).toHaveLength(1);
   });
+
+  it('updates, archives, restores, fetches history, and deletes a watch across its lifecycle', async () => {
+    const watchId = '00000000-0000-4000-8000-000000000001';
+    const now = new Date('2026-12-13T12:00:00.000Z');
+    const fakeDb = makeFakeDb();
+    const app = buildApp(fakeDb);
+
+    // GET /:id/history validates limit bounds
+    const badLimit = await request(app).get(`/api/promotions/${watchId}/history?limit=999`);
+    expect(badLimit.status).toBe(400);
+
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce({ id: watchId });
+    fakeDb.promotionPriceCheck.findMany.mockResolvedValueOnce([
+      {
+        id: 'chk-1',
+        watchId,
+        price: { toNumber: () => 580 },
+        status: 'OK',
+        provider: 'direct',
+        errorMessage: null,
+        checkedAt: now,
+      },
+    ]);
+    const histRes = await request(app).get(`/api/promotions/${watchId}/history?limit=10`);
+    expect(histRes.status).toBe(200);
+    expect(histRes.body).toHaveLength(1);
+
+    // PUT /:id resets lastAlertedPrice when targetPrice changes
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, lastAlertedPrice: { toNumber: () => 580 } }),
+    );
+    fakeDb.promotionWatch.update.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, targetPrice: { toNumber: () => 500 }, lastAlertedPrice: null }),
+    );
+    const updateRes = await request(app).put(`/api/promotions/${watchId}`).send({
+      name: 'Kindle Paperwhite',
+      url: 'https://www.amazon.com.br/dp/B09TMN58KL',
+      targetPrice: 500,
+    });
+    expect(updateRes.status).toBe(200);
+    expect(fakeDb.promotionWatch.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastAlertedPrice: null }),
+      }),
+    );
+
+    // POST /:id/archive
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(makeWatchRow({ id: watchId }));
+    fakeDb.promotionWatch.update.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, status: 'ARCHIVED', archivedAt: now }),
+    );
+    const archiveRes = await request(app).post(`/api/promotions/${watchId}/archive`);
+    expect(archiveRes.status).toBe(200);
+    expect(archiveRes.body.status).toBe('ARCHIVED');
+
+    // POST /:id/check rejects non-active watch
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, status: 'ARCHIVED' }),
+    );
+    const checkArchivedRes = await request(app).post(`/api/promotions/${watchId}/check`);
+    expect(checkArchivedRes.status).toBe(400);
+
+    // POST /:id/restore
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, status: 'ARCHIVED' }),
+    );
+    fakeDb.promotionWatch.update.mockResolvedValueOnce(
+      makeWatchRow({ id: watchId, status: 'ACTIVE', archivedAt: null }),
+    );
+    const restoreRes = await request(app).post(`/api/promotions/${watchId}/restore`);
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.status).toBe('ACTIVE');
+
+    // DELETE /:id
+    fakeDb.promotionWatch.findUnique.mockResolvedValueOnce({ id: watchId });
+    fakeDb.promotionWatch.delete.mockResolvedValueOnce({ id: watchId });
+    const deleteRes = await request(app).delete(`/api/promotions/${watchId}`);
+    expect(deleteRes.status).toBe(204);
+  });
+
+  it('checks all active watches via POST /api/promotions/check-all and guards against concurrent runs', async () => {
+    const watchId = '00000000-0000-4000-8000-000000000001';
+    const now = new Date('2026-12-13T12:00:00.000Z');
+    const fakeDb = makeFakeDb();
+    let releaseFetch!: () => void;
+    const fetchPrice = vi.fn(
+      () =>
+        new Promise<{ status: 'OK'; price: number; provider: string; errorMessage: null }>(
+          (resolve) => {
+            releaseFetch = () =>
+              resolve({ status: 'OK', price: 540, provider: 'direct', errorMessage: null });
+          },
+        ),
+    );
+    fakeDb.promotionWatch.findMany.mockResolvedValue([makeWatchRow({ id: watchId })]);
+    fakeDb.promotionPriceCheck.create.mockResolvedValue({
+      id: 'chk-1',
+      watchId,
+      price: { toNumber: () => 540 },
+      status: 'OK',
+      provider: 'direct',
+      errorMessage: null,
+      checkedAt: now,
+    });
+    fakeDb.promotionWatch.update.mockResolvedValue(
+      makeWatchRow({ id: watchId, currentPrice: { toNumber: () => 540 } }),
+    );
+
+    const app = buildApp(fakeDb, fetchPrice);
+    const firstReq = request(app).post('/api/promotions/check-all').then((r) => r);
+    // Wait until fetchPrice is invoked so batchCheckRunning is definitely acquired
+    await vi.waitFor(() => expect(fetchPrice).toHaveBeenCalledTimes(1));
+    const secondRes = await request(app).post('/api/promotions/check-all');
+    expect(secondRes.status).toBe(409);
+
+    releaseFetch();
+    const firstRes = await firstReq;
+    expect(firstRes.status).toBe(200);
+    expect(firstRes.body.checkedCount).toBe(1);
+    expect(firstRes.body.watches[0].currentPrice).toBe(540);
+  });
 });

@@ -2,6 +2,7 @@ import express, { type Application, type Request, type Response, type NextFuncti
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import type { Prisma } from './generated/prisma/client.js';
 import { createInvestmentRouter } from './routes/investment-routes.js';
 import { createInvestmentOrderRouter, createOrdersRouter } from './routes/order-routes.js';
 import { createCommentRouter } from './routes/comment-routes.js';
@@ -100,6 +101,110 @@ export function createApp(): Application {
       await prisma.order.deleteMany({});
       await prisma.investment.deleteMany({});
       res.json({ ok: true });
+    });
+
+    // Test-only fixture seeding for deterministic Playwright E2E runs (never mounted outside test mode).
+    app.post('/api/test/seed-fixtures', async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as {
+        corporateEvents?: Array<{
+          investmentId: string;
+          fingerprint: string;
+          type: 'SPLIT' | 'BONUS' | 'REVERSE_SPLIT' | 'MATERIAL_FACT';
+          title: string;
+          summary: string;
+          eventDate?: string;
+          sourceName?: string;
+          suggestedAction?: Prisma.InputJsonValue;
+        }>;
+        concursos?: Array<{
+          fingerprint: string;
+          title: string;
+          organization: string;
+          locationScope: 'SANTA_CATARINA' | 'REMOTE' | 'NACIONAL';
+          city?: string | null;
+          state?: string | null;
+          status: 'OPEN' | 'UPCOMING' | 'CLOSED';
+          sourceName: string;
+          sourceUrl: string;
+        }>;
+        streamingTitles?: Array<{
+          imdbId: string;
+          title: string;
+          originalTitle?: string;
+          mediaType: 'MOVIE' | 'SERIES';
+          releaseYear?: number;
+          imdbRating?: number;
+          imdbVotes?: number;
+          genres?: string[];
+          platforms?: Array<'HBO_MAX' | 'GLOBOPLAY'>;
+          hboMaxUrl?: string | null;
+          globoplayUrl?: string | null;
+          inWatchlist?: boolean;
+        }>;
+      };
+
+      const createdCorporateEvents: string[] = [];
+      for (const evt of body.corporateEvents ?? []) {
+        const row = await prisma.corporateEvent.create({
+          data: {
+            investmentId: evt.investmentId,
+            fingerprint: evt.fingerprint,
+            type: evt.type,
+            status: 'PENDING',
+            title: evt.title,
+            summary: evt.summary,
+            eventDate: evt.eventDate ? new Date(`${evt.eventDate}T12:00:00Z`) : null,
+            sourceName: evt.sourceName ?? 'B3',
+            ...(evt.suggestedAction !== undefined ? { suggestedAction: evt.suggestedAction } : {}),
+          },
+        });
+        createdCorporateEvents.push(row.id);
+      }
+
+      const createdConcursos: string[] = [];
+      for (const c of body.concursos ?? []) {
+        const row = await prisma.concurso.create({
+          data: {
+            fingerprint: c.fingerprint,
+            title: c.title,
+            organization: c.organization,
+            locationScope: c.locationScope,
+            city: c.city ?? null,
+            state: c.state ?? null,
+            status: c.status,
+            sourceName: c.sourceName,
+            sourceUrl: c.sourceUrl,
+          },
+        });
+        createdConcursos.push(row.id);
+      }
+
+      const createdStreamingTitles: string[] = [];
+      for (const t of body.streamingTitles ?? []) {
+        const row = await prisma.streamingTitle.create({
+          data: {
+            imdbId: t.imdbId,
+            title: t.title,
+            originalTitle: t.originalTitle ?? t.title,
+            mediaType: t.mediaType,
+            releaseYear: t.releaseYear ?? 2024,
+            imdbRating: t.imdbRating ?? 8.2,
+            imdbVotes: t.imdbVotes ?? 50000,
+            genres: t.genres ?? ['Drama'],
+            platforms: t.platforms ?? ['HBO_MAX'],
+            hboMaxUrl: t.hboMaxUrl ?? null,
+            globoplayUrl: t.globoplayUrl ?? null,
+            inWatchlist: t.inWatchlist ?? false,
+          },
+        });
+        createdStreamingTitles.push(row.id);
+      }
+
+      res.status(201).json({
+        corporateEventIds: createdCorporateEvents,
+        concursoIds: createdConcursos,
+        streamingTitleIds: createdStreamingTitles,
+      });
     });
   }
 

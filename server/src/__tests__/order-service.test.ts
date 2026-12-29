@@ -67,6 +67,7 @@ function makeFakePrisma(overrides: {
   orderFindUnique?: ReturnType<typeof vi.fn>;
   orderCreate?: ReturnType<typeof vi.fn>;
   orderUpdate?: ReturnType<typeof vi.fn>;
+  orderDelete?: ReturnType<typeof vi.fn>;
   investmentUpdate?: ReturnType<typeof vi.fn>;
 } = {}) {
   const client = {
@@ -79,6 +80,7 @@ function makeFakePrisma(overrides: {
       findUnique: overrides.orderFindUnique ?? vi.fn().mockResolvedValue(null),
       create: overrides.orderCreate ?? vi.fn().mockResolvedValue({}),
       update: overrides.orderUpdate ?? vi.fn().mockResolvedValue({}),
+      delete: overrides.orderDelete ?? vi.fn().mockResolvedValue({}),
     },
   };
   return {
@@ -596,5 +598,92 @@ describe('updateOrder', () => {
         maturityDate: null,
       },
     });
+  });
+
+  it('rejects moving a BUY order date after an existing SELL order when it causes a chronological negative position', async () => {
+    const investment = makeInvestmentRow();
+    const buyOrder = makeOrderRow({
+      id: 'order-buy',
+      type: 'BUY',
+      quantity: 100,
+      price: 10,
+      orderDate: new Date('2025-01-10T12:00:00Z'),
+    });
+    const sellOrder = makeOrderRow({
+      id: 'order-sell',
+      type: 'SELL',
+      quantity: 80,
+      price: 15,
+      orderDate: new Date('2025-02-10T12:00:00Z'),
+    });
+    const orderUpdate = vi.fn();
+    const db = makeFakePrisma({
+      investmentFindUnique: vi.fn().mockResolvedValue(investment),
+      orderFindUnique: vi.fn().mockResolvedValue(buyOrder),
+      orderFindMany: vi.fn().mockResolvedValue([buyOrder, sellOrder]),
+      orderUpdate,
+    });
+
+    await expect(
+      createOrderService(db).updateOrder('inv-1', 'order-buy', { orderDate: '2025-03-01' }),
+    ).rejects.toThrow('negative position');
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── deleteOrder ────────────────────────────────────────────────────────────
+
+describe('deleteOrder', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('deletes an order and returns the recomputed position', async () => {
+    const investment = makeInvestmentRow();
+    const buy1 = makeOrderRow({ id: 'o1', type: 'BUY', quantity: 100, price: 10 });
+    const buy2 = makeOrderRow({ id: 'o2', type: 'BUY', quantity: 100, price: 20 });
+    const orderDelete = vi.fn().mockResolvedValue(buy2);
+    const db = makeFakePrisma({
+      investmentFindUnique: vi.fn().mockResolvedValue(investment),
+      orderFindUnique: vi.fn().mockResolvedValue(buy2),
+      orderFindMany: vi.fn().mockResolvedValue([buy1, buy2]),
+      orderDelete,
+    });
+
+    const result = await createOrderService(db).deleteOrder('inv-1', 'o2');
+    expect(orderDelete).toHaveBeenCalledWith({ where: { id: 'o2' } });
+    expect(result).toEqual({ quantity: '100', averagePrice: '10' });
+  });
+
+  it('throws when the order does not exist or belongs to another investment', async () => {
+    const db = makeFakePrisma({
+      orderFindUnique: vi.fn().mockResolvedValue(makeOrderRow({ investmentId: 'other-inv' })),
+    });
+
+    await expect(createOrderService(db).deleteOrder('inv-1', 'order-1')).rejects.toThrow('not found');
+  });
+
+  it('throws when trying to delete an order on an archived investment', async () => {
+    const db = makeFakePrisma({
+      orderFindUnique: vi.fn().mockResolvedValue(makeOrderRow()),
+      investmentFindUnique: vi.fn().mockResolvedValue(makeInvestmentRow({ archivedAt: new Date() })),
+    });
+
+    await expect(createOrderService(db).deleteOrder('inv-1', 'order-1')).rejects.toThrow('archived');
+  });
+
+  it('blocks deletion when removing a BUY causes a later SELL to exceed available position', async () => {
+    const buy1 = makeOrderRow({ id: 'o1', type: 'BUY', quantity: 100, price: 10 });
+    const sell1 = makeOrderRow({ id: 'o2', type: 'SELL', quantity: 60, price: 15 });
+    const orderDelete = vi.fn();
+    const db = makeFakePrisma({
+      investmentFindUnique: vi.fn().mockResolvedValue(makeInvestmentRow()),
+      orderFindUnique: vi.fn().mockResolvedValue(buy1),
+      orderFindMany: vi.fn().mockResolvedValue([buy1, sell1]),
+      orderDelete,
+    });
+
+    await expect(createOrderService(db).deleteOrder('inv-1', 'o1')).rejects.toThrow(
+      'Cannot delete this order',
+    );
+    expect(orderDelete).not.toHaveBeenCalled();
   });
 });

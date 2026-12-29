@@ -144,4 +144,106 @@ describe('corporate-event routes', () => {
       service.updateCorporateEventMonitoring('inv-stock', { monitorCorporateEvents: true }),
     ).rejects.toThrow('already archived');
   });
+
+  it('lists events and check runs, and handles dismiss and reopen endpoints', async () => {
+    const eventId = '00000000-0000-4000-8000-000000000010';
+    const now = new Date('2026-12-20T12:00:00.000Z');
+    const eventRow = {
+      id: eventId,
+      investmentId: 'inv-1',
+      fingerprint: 'fp-1',
+      themeKey: null,
+      sourceFingerprints: [],
+      type: 'SPLIT',
+      status: 'PENDING',
+      title: 'Split 2:1',
+      summary: 'Split approved',
+      eventDate: now,
+      announcedAt: now,
+      sourceName: 'B3',
+      sourceUrl: 'https://example.com/split',
+      aiConfidence: 0.9,
+      aiModel: 'gemini-3.5-flash-lite',
+      suggestedAction: null,
+      appliedAction: null,
+      updates: null,
+      appliedOrderId: null,
+      appliedCommentId: null,
+      resolvedAt: null,
+      notifiedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      investment: {
+        id: 'inv-1',
+        ticker: 'WEGE3',
+        type: 'STOCK',
+        sector: 'Indústria',
+        archivedAt: null,
+        targetSellPrice: null,
+        targetBuyPrice: null,
+        targetBuyQuantity: null,
+        targetSellQuantity: null,
+        monitorCorporateEvents: true,
+        orders: [],
+      },
+    };
+
+    const fakeDb = makeFakeDb();
+    fakeDb.corporateEvent.findMany
+      .mockResolvedValueOnce([eventRow])
+      .mockResolvedValueOnce([{ status: 'PENDING' }]);
+    fakeDb.corporateEventCheckRun.findMany.mockResolvedValueOnce([
+      {
+        id: 'run-1',
+        trigger: 'MANUAL_UI',
+        status: 'SUCCESS',
+        startedAt: now,
+        finishedAt: now,
+        durationMs: 1200,
+        tickersCheckedCount: 3,
+        sourcesCheckedCount: 4,
+        sourcesSucceededCount: 4,
+        rawEventsFetchedCount: 5,
+        newAlertsCount: 1,
+        aiProvider: 'gemini',
+        aiStatus: 'OK',
+        aiModel: 'gemini-3.5-flash-lite',
+        aiErrorMessage: null,
+        telegramNotified: false,
+        telegramError: null,
+        limitations: [],
+        errorMessage: null,
+        createdAt: now,
+        updatedAt: now,
+        sourceLogs: [],
+      },
+    ]);
+    fakeDb.corporateEvent.findUnique
+      .mockResolvedValueOnce(eventRow)
+      .mockResolvedValueOnce({ ...eventRow, status: 'DISMISSED' });
+    fakeDb.corporateEvent.update
+      .mockResolvedValueOnce({ ...eventRow, status: 'DISMISSED', reviewedAt: now })
+      .mockResolvedValueOnce({ ...eventRow, status: 'PENDING', reviewedAt: null });
+
+    const app = buildApp(fakeDb);
+
+    const listRes = await request(app).get('/api/corporate-events?status=PENDING');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.items).toHaveLength(1);
+
+    const runsRes = await request(app).get('/api/corporate-events/runs?limit=5');
+    expect(runsRes.status).toBe(200);
+    expect(runsRes.body.runs).toHaveLength(1);
+    expect(fakeDb.corporateEventCheckRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 5 }),
+    );
+
+    const dismissRes = await request(app).post(`/api/corporate-events/${eventId}/dismiss`);
+    expect(dismissRes.status).toBe(200);
+    expect(dismissRes.body.status).toBe('DISMISSED');
+
+    const reopenRes = await request(app).post(`/api/corporate-events/${eventId}/reopen`);
+    expect(reopenRes.status).toBe(200);
+    expect(reopenRes.body.status).toBe('PENDING');
+  });
 });
