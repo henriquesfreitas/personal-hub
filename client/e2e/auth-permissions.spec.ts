@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   ADMIN_CREDENTIALS,
   AMANDA_PASSWORD,
+  CLIENT_ORIGIN,
   loginViaUi,
   resetDatabase,
 } from './helpers';
@@ -64,7 +65,11 @@ test('allows authenticated ADMIN user to open /news page', async ({ page }) => {
   await page.route('**/api/news**', (route) =>
     route.fulfill({
       status: 200,
-      contentType: 'application/json',
+      headers: {
+        'content-type': 'application/json',
+        'access-control-allow-origin': CLIENT_ORIGIN,
+        'access-control-allow-credentials': 'true',
+      },
       body: JSON.stringify({
         source: 'infomoney',
         feedPath: '/news/feed',
