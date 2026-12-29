@@ -57,6 +57,7 @@ services:
       - internal
 
   server:
+    image: ${SERVER_IMAGE:-finance-manager-server}
     build:
       context: ./server
       dockerfile: Dockerfile
@@ -118,11 +119,14 @@ services:
       DATABASE_URL: "postgresql://test:test@localhost:5432/test"
 
   client:
+    image: ${CLIENT_IMAGE:-finance-manager-client}
     build:
       context: ./client
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: "https://${DOMAIN}"
+        # Empty string uses same-origin relative URLs (Nginx proxies /api and /news/feed),
+        # keeping prebuilt GHCR images domain-agnostic across any host/domain.
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
     container_name: finance-client
     restart: unless-stopped
     mem_limit: 128m

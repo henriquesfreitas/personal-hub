@@ -7,32 +7,39 @@ set -euo pipefail
 # installs managed cron schedules.
 #
 # Options:
-#   --no-cache   Pass --no-cache to docker compose build
-#   --skip-seed  Skip prisma/seed.ts (useful right before restore-db.sh)
-#   --skip-cron  Skip installing cron schedules (useful when staging a new VPS)
+#   --local-build Build Docker images locally instead of pulling prebuilt GHCR images
+#   --no-cache    Rebuild Docker images locally without layer cache
+#   --skip-seed   Skip prisma/seed.ts (useful right before restore-db.sh)
+#   --skip-cron   Skip installing cron schedules (useful when staging a new VPS)
 # ══════════════════════════════════════════════════════════════════════════════
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
+FORCE_LOCAL_BUILD=0
 NO_CACHE=0
 SKIP_SEED=0
 SKIP_CRON=0
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/deploy.sh [--no-cache] [--skip-seed] [--skip-cron]
+Usage: bash scripts/deploy.sh [--local-build] [--no-cache] [--skip-seed] [--skip-cron]
 
 Options:
-  --no-cache   Rebuild Docker images without layer cache.
-  --skip-seed  Skip seeding admin/Amanda/treasury products (e.g. when restoring a backup).
-  --skip-cron  Skip installing managed cron schedules (e.g. before VPS cutover).
-  -h, --help   Show this help message.
+  --local-build Build Docker images locally instead of pulling prebuilt GHCR images.
+  --no-cache    Rebuild Docker images locally without layer cache.
+  --skip-seed   Skip seeding admin/Amanda/treasury products (e.g. when restoring a backup).
+  --skip-cron   Skip installing managed cron schedules (e.g. before VPS cutover).
+  -h, --help    Show this help message.
 USAGE
 }
 
 while (($# > 0)); do
   case "$1" in
+    --local-build)
+      FORCE_LOCAL_BUILD=1
+      shift
+      ;;
     --no-cache)
       NO_CACHE=1
       shift
@@ -90,6 +97,9 @@ fi
 COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
 BUILD_LOG_FILE=""
 trap 'rm -f "${BUILD_LOG_FILE:-}"' EXIT
+
+# shellcheck source=lib-prebuilt-images.sh
+source "$SCRIPT_DIR/lib-prebuilt-images.sh"
 
 is_snapshot_extract_error() {
   local log_file="$1"
@@ -152,13 +162,11 @@ compose_build_service() {
 
 echo ""
 echo "→ Domain: $DOMAIN"
-echo "→ Building and starting containers..."
+echo "→ Preparing and starting containers..."
 echo ""
 
-# Build sequentially to avoid parallel containerd snapshotter races on the
-# shared Node base image and npm cache mount.
-compose_build_service server
-compose_build_service client
+IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+prepare_service_images "$IMAGE_SHA" server client
 
 "${COMPOSE[@]}" up -d --wait
 

@@ -70,7 +70,7 @@ cd ~/finance-manager
 bash scripts/deploy.sh
 ```
 
-Useful flags: `--no-cache` (rebuild Docker layers from scratch), `--skip-seed` (when immediately restoring an R2 backup), and `--skip-cron` (when staging a replacement VPS before cutover). `deploy.sh` forwards `AMANDA_PASSWORD` to `prisma/seed.ts` when set in `.env` without exposing it to the long-running `server` container.
+Useful flags: `--local-build` (compile locally instead of pulling prebuilt GHCR images), `--no-cache` (rebuild local Docker layers from scratch), `--skip-seed` (when immediately restoring an R2 backup), and `--skip-cron` (when staging a replacement VPS before cutover). `deploy.sh` forwards `AMANDA_PASSWORD` to `prisma/seed.ts` when set in `.env` without exposing it to the long-running `server` container.
 
 #### 3b. Restore an existing database from R2 (optional)
 
@@ -239,6 +239,10 @@ AUTO_DEPLOY_ENABLED=true                  # optional; polls origin/master in the
 AUTO_DEPLOY_POLL_SECONDS=60               # optional; seconds between git fetches, minimum 10 (default: 60)
 AUTO_DEPLOY_RUN_TESTS=false               # optional; run test-runner on the VPS after pushes (default: false — runs in GitHub Actions CI)
 ENABLE_VPS_TEST_CRON=false                # optional; install the daily 06:15 UTC VPS test cron (default: false — runs in GitHub Actions CI)
+USE_PREBUILT_IMAGES=true                  # optional; pull multi-arch GHCR images built in GitHub Actions instead of building on the VPS (default: true)
+IMAGE_REGISTRY=                           # optional; override ghcr.io/<owner>/<repo> derived from git origin
+PREBUILT_IMAGE_WAIT_SECONDS=420           # optional; max seconds to wait for GitHub Actions to finish publishing images for a new push
+PREBUILT_IMAGE_FALLBACK_LOCAL=true        # optional; fall back to local Docker build if GHCR is unavailable/unauthorized (default: true)
 GEMINI_API_KEY=                           # optional; enables Gemini AI verification (concursos, coupons, corporate events)
 GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model
 GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite # fallback model used only when daily quota (PerDay) is reached
@@ -284,7 +288,11 @@ The script `scripts/check-concursos.sh` runs `dist/jobs/concursos-search.js` ins
 
 The `RESEND_API_KEY` is send-only scoped — it cannot read email or access your Google account. Safe to store in `.env`.
 
-### CI & Production test runs (GitHub Actions + optional VPS runner)
+### CI, prebuilt GHCR images & production test runs (GitHub Actions + optional VPS runner)
+
+- **Prebuilt multi-arch Docker images (`.github/workflows/docker-images.yml`)**: Every push to `master` that changes non-test files under `server/` or `client/` natively builds `linux/amd64` (`ubuntu-latest`) and `linux/arm64` (`ubuntu-24.04-arm`) images in parallel and publishes multi-arch manifests to GitHub Container Registry (`ghcr.io/<owner>/<repo>/server` and `client`, tagged `sha-<commit>` and `latest`). Because production client builds default to same-origin relative API URLs (`VITE_API_BASE_URL=""`), the prebuilt client image works for any domain behind Nginx.
+- On the VPS, `scripts/update-prod.sh` and `scripts/deploy.sh` default to `USE_PREBUILT_IMAGES=true`: they derive the GHCR namespace from `git remote get-url origin`, wait briefly if GitHub Actions is still finishing a newly pushed commit, pull the exact `sha-<commit>` image, tag it as `finance-manager-server` / `finance-manager-client`, and recreate only the updated container(s). If uncommitted local edits exist in `server/` or `client/`, `--local-build` / `USE_PREBUILT_IMAGES=false` is used, or GHCR is unreachable/unauthorized (with `PREBUILT_IMAGE_FALLBACK_LOCAL=true`), the script falls back cleanly to building locally.
+- **First-time GHCR visibility**: When GitHub Actions publishes a brand-new package to GHCR, GitHub may initialize the package as private even for a public repository. On first publish, set the `server` and `client` packages to **Public** under GitHub → Packages → Package settings (or run `docker login ghcr.io` on the VPS with a `read:packages` token).
 
 By default, unit tests, lint, and builds run in **GitHub Actions CI** (`.github/workflows/ci.yml`) on every push/PR to `master` and on a daily `06:15 UTC` (`03:15` São Paulo time) schedule—avoiding heavy `test-runner` Docker builds and swap thrashing on 1 GB RAM VPS tiers. To receive Telegram notifications directly from GitHub Actions, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` under **Settings → Secrets and variables → Actions** in the GitHub repository: pushes to `master` and manual runs notify on both pass and fail, while daily scheduled runs stay silent on clean passes and alert only on failures.
 
@@ -305,14 +313,15 @@ The isolated Docker test runner (`scripts/test-prod.sh` / `/update test`) remain
 For routine updates on the VPS, run `bash scripts/update-prod.sh` with one of these modes. Pull and deployment modes require the `master` branch and pull `origin/master` with fast-forward only. Local uncommitted changes are allowed; the script continues only if the pull succeeds. Unstaged local SSL customizations in `nginx/conf.d/default.conf` are automatically preserved across `git pull --ff-only` so upstream changes to the pre-SSL default config do not block updates. Docker builds use the resulting working tree, including any remaining local changes. Restart and test modes skip Git; restart restarts all production Compose services, including Postgres, while test builds and runs the isolated test profile without changing live services:
 
 ```bash
-bash scripts/update-prod.sh auto          # pull master and rebuild/migrate/reload only what changed
-bash scripts/update-prod.sh pull          # pull master only; do not change containers
-bash scripts/update-prod.sh restart      # restart all production Compose services
-bash scripts/update-prod.sh test         # build and run isolated production tests
-bash scripts/update-prod.sh frontend      # rebuild and start the client
-bash scripts/update-prod.sh backend       # rebuild and start the server
-bash scripts/update-prod.sh both          # rebuild and start server and client
-bash scripts/update-prod.sh both-migrate  # build both, migrate the database, then start both
+bash scripts/update-prod.sh auto                # pull master and pull/migrate/reload only what changed
+bash scripts/update-prod.sh pull                # pull master only; do not change containers
+bash scripts/update-prod.sh restart             # restart all production Compose services
+bash scripts/update-prod.sh test                # build and run isolated production tests
+bash scripts/update-prod.sh frontend            # pull (or build) and start the client
+bash scripts/update-prod.sh backend             # pull (or build) and start the server
+bash scripts/update-prod.sh both                # pull (or build) and start server and client
+bash scripts/update-prod.sh both-migrate        # pull (or build) both, migrate the database, then start both
+bash scripts/update-prod.sh --local-build both  # bypass GHCR and build both images locally on the VPS
 ```
 
 The `auto` mode pulls `origin/master` and inspects `git diff --name-only` from the last deployed commit (or pre-pull `HEAD` when run standalone). It rebuilds `client` and/or `server` only when their non-test source files changed, runs `npx prisma migrate deploy` only when `server/prisma/migrations/` changed, runs `docker compose up -d` when `docker-compose.prod.yml` changed, tests and reloads Nginx when `nginx/` changed, refreshes cron jobs when `scripts/install-prod-test-schedule.sh` changed, and flags the Telegram bot for restart when `scripts/telegram-update-bot.py` changed.

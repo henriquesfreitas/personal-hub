@@ -5,24 +5,24 @@ WORKDIR /app
 
 # Install dependencies reproducibly (BuildKit cache shared with production stage)
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+RUN --mount=type=cache,id=npm-cache-server,target=/root/.npm,sharing=locked \
     NODE_OPTIONS="--dns-result-order=ipv4first" \
     npm ci --prefer-offline --no-audit --no-fund \
       --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
       --fetch-timeout=60000 --maxsockets=8
 
-# Schema and migrations change more often than dependencies. Copy them after
-# dependency installation so Prisma changes don't invalidate the npm layer.
-COPY prisma ./prisma/
+# Copy only schema and Prisma config before generating the client so migration SQL
+# or seed edits don't invalidate this cached layer.
+COPY prisma/schema.prisma ./prisma/schema.prisma
 COPY prisma.config.ts ./
 
-# Generate Prisma client
+# Generate Prisma client once (reused in Stage 2)
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
 
-# Copy source and build
+# Copy source and compile directly with tsc (avoids npm run build's duplicate prebuild prisma generate)
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src/
-RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npm run build
+RUN npx tsc --project tsconfig.build.json
 
 # ── Stage 2: Production ──────────────────────────────────────────────────────
 FROM node:24.22.1-alpine3.24 AS production
@@ -35,7 +35,7 @@ RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 # Install only the locked production dependency tree. Prisma CLI and tsx are
 # production dependencies because deploy.sh uses them for migrations and seeding.
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
+RUN --mount=type=cache,id=npm-cache-server,target=/root/.npm,sharing=locked \
     NODE_OPTIONS="--dns-result-order=ipv4first" \
     npm ci --omit=dev --prefer-offline --no-audit --no-fund \
       --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 \
@@ -45,8 +45,9 @@ RUN --mount=type=cache,id=npm-cache,target=/root/.npm,sharing=locked \
 COPY prisma ./prisma/
 COPY prisma.config.ts ./
 # Seed scripts import ../src/lib/create-prisma-client.js when run via tsx in deploy.sh.
+# Reuse the Prisma client generated in Stage 1 instead of running prisma generate again.
 COPY src/lib/create-prisma-client.ts ./src/lib/create-prisma-client.ts
-RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" npx prisma generate
+COPY --from=builder /app/src/generated ./src/generated/
 
 # Copy built output from builder.
 # Leave /app owned by root:root (world-readable 0755/0644) instead of running

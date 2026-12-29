@@ -2,9 +2,13 @@
  * Shared HTTP client and session-expiry hook for all API client modules.
  *
  * BASE_URL is read from the Vite env variable at build time.
- * Falls back to localhost:3000 so local dev and tests work without a .env file.
+ * Production builds default to '' (same-origin relative URLs behind Nginx) so
+ * prebuilt client Docker images are domain-agnostic. Development and tests fall
+ * back to localhost:3000 so local runs work without a .env file.
  */
-export const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:3000';
+const envBaseUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
+export const BASE_URL =
+  envBaseUrl !== undefined ? envBaseUrl : import.meta.env.PROD ? '' : 'http://localhost:3000';
 
 export interface RequestOptions extends RequestInit {
   /** Skip the global 401 session-expiry callback (used by login/logout/me probes). */

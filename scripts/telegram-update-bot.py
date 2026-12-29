@@ -36,6 +36,9 @@ MODE_SERVICES = {
 }
 STEP_LABELS = {
     "pull": "Pulling latest code from origin/master",
+    "pull_client": "Pulling prebuilt client image",
+    "pull_server": "Pulling prebuilt server image",
+    "pull_both": "Pulling prebuilt server and client images",
     "build_client": "Building client image",
     "build_server": "Building server image",
     "build_both": "Building server and client images",
@@ -48,6 +51,10 @@ STEP_LABELS = {
 }
 VALID_STEPS = {
     "pull",
+    "pull_images",
+    "pull_client",
+    "pull_server",
+    "pull_both",
     "build",
     "build_client",
     "build_server",
@@ -699,6 +706,8 @@ class TelegramUpdateBot:
             return "Restarting all production Compose services"
         if mode == "test":
             return STEP_LABELS.get(step, "Running the production test suite")
+        if step == "pull_images":
+            return f"Pulling prebuilt {MODE_SERVICES[mode]} image(s)"
         if step == "build":
             return f"Building {MODE_SERVICES[mode]} image(s)"
         return STEP_LABELS.get(step, "Checking deployment prerequisites")

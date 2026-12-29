@@ -1,0 +1,139 @@
+name: Build & Publish Docker Images
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'server/**'
+      - 'client/**'
+      - '.github/workflows/docker-images.yml'
+      - '!server/src/__tests__/**'
+      - '!server/**/*.test.*'
+      - '!server/**/*.spec.*'
+      - '!server/vitest.config.ts'
+      - '!server/eslint.config.mjs'
+      - '!server/.prettierrc'
+      - '!client/src/__tests__/**'
+      - '!client/**/*.test.*'
+      - '!client/**/*.spec.*'
+      - '!client/e2e/**'
+      - '!client/playwright*.config.ts'
+      - '!client/vitest.config.ts'
+      - '!client/eslint.config.mjs'
+      - '!client/.prettierrc'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.service }} (${{ matrix.target.arch }})
+    runs-on: ${{ matrix.target.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [server, client]
+        target:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image name
+        id: meta
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          echo "image_name=ghcr.io/${GITHUB_REPOSITORY,,}/${SERVICE}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.service }} (${{ matrix.target.platform }}) by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          platforms: ${{ matrix.target.platform }}
+          build-args: |
+            VITE_API_BASE_URL=
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.meta.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.target.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.target.arch }}
+
+      - name: Export image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.service }}-${{ matrix.target.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish multi-arch ${{ matrix.service }} manifest
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [server, client]
+    steps:
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-${{ matrix.service }}-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/${SERVICE}"
+          DIGESTS=()
+          for file in /tmp/digests/*; do
+            DIGESTS+=("${IMAGE}@sha256:$(basename "$file")")
+          done
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${IMAGE}:sha-${GITHUB_SHA}" \
+            -t "${IMAGE}:latest" \
+            "${DIGESTS[@]}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA}"

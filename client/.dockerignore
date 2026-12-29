@@ -4,6 +4,9 @@ coverage
 e2e
 playwright-report
 test-results
+src/__tests__
+**/*.test.*
+**/*.spec.*
 *.log
 .env
 .env.*

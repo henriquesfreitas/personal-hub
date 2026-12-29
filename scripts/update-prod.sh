@@ -3,33 +3,59 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-MODE="${1:-}"
+MODE=""
+FORCE_LOCAL_BUILD=0
 
 usage() {
   cat <<'USAGE'
-Usage: bash scripts/update-prod.sh <auto|pull|restart|test|frontend|backend|both|both-migrate>
+Usage: bash scripts/update-prod.sh [--local-build] <auto|pull|restart|test|frontend|backend|both|both-migrate>
 
 Modes:
   auto         Pull master, inspect changed files since the last deployed commit,
-               and run only the required builds, migrations, reloads, or updates.
+               and run only the required image pulls/builds, migrations, reloads, or updates.
   pull          Pull master only; do not build or restart containers.
   restart       Restart all production Compose services without pulling or building.
   test          Build and run the isolated production test suite; do not deploy.
-  frontend     Pull master, then rebuild and start the client.
-  backend      Pull master, then rebuild and start the server.
-  both         Pull master, then rebuild and start the server and client.
-  both-migrate Pull master, build both images, apply Prisma migrations,
+  frontend     Pull master, then pull/rebuild and start the client.
+  backend      Pull master, then pull/rebuild and start the server.
+  both         Pull master, then pull/rebuild and start the server and client.
+  both-migrate Pull master, pull/build both images, apply Prisma migrations,
                then start the server and client.
+
+Options:
+  --local-build Skip prebuilt GHCR images and compile Docker images locally on the VPS.
 USAGE
 }
 
-case "$MODE" in
-  auto|pull|restart|test|frontend|backend|both|both-migrate) ;;
-  *)
-    usage >&2
-    exit 2
-    ;;
-esac
+while (($# > 0)); do
+  case "$1" in
+    --local-build)
+      FORCE_LOCAL_BUILD=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    auto|pull|restart|test|frontend|backend|both|both-migrate)
+      if [[ -n "$MODE" ]]; then
+        usage >&2
+        exit 2
+      fi
+      MODE="$1"
+      shift
+      ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "$MODE" ]]; then
+  usage >&2
+  exit 2
+fi
 
 cd "$PROJECT_DIR"
 
@@ -39,6 +65,12 @@ if [[ "$MODE" != "pull" && ! -f .env ]]; then
 fi
 
 COMPOSE=(docker compose --env-file .env -f docker-compose.prod.yml)
+
+# shellcheck source=lib-prebuilt-images.sh
+source "$SCRIPT_DIR/lib-prebuilt-images.sh"
+if [[ -f .env ]]; then
+  load_prebuilt_env_defaults .env
+fi
 
 report_step() {
   printf 'BOT_STEP:%s\n' "$1"
@@ -270,12 +302,28 @@ case "$MODE" in
     fi
 
     plan_items=()
+    use_prebuilt_plan=0
     if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
-      plan_items+=("build server & client")
+      if can_use_prebuilt_for_services server client; then
+        use_prebuilt_plan=1
+        plan_items+=("pull server & client")
+      else
+        plan_items+=("build server & client")
+      fi
     elif [[ "$needs_server" -eq 1 ]]; then
-      plan_items+=("build server")
+      if can_use_prebuilt_for_services server; then
+        use_prebuilt_plan=1
+        plan_items+=("pull server")
+      else
+        plan_items+=("build server")
+      fi
     elif [[ "$needs_client" -eq 1 ]]; then
-      plan_items+=("build client")
+      if can_use_prebuilt_for_services client; then
+        use_prebuilt_plan=1
+        plan_items+=("pull client")
+      else
+        plan_items+=("build client")
+      fi
     fi
     if [[ "$needs_migrate" -eq 1 ]]; then
       plan_items+=("apply Prisma migrations")
@@ -317,18 +365,37 @@ case "$MODE" in
     printf 'BOT_NEEDS_TESTS:%d\n' "$needs_tests"
     printf 'BOT_RESTART_BOT:%d\n' "$needs_bot_restart"
 
+    if [[ "$needs_server" -eq 1 || "$needs_client" -eq 1 ]]; then
+      IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+    fi
+
     if [[ "$needs_server" -eq 1 && "$needs_client" -eq 1 ]]; then
-      report_step build_both
-      echo "→ Building the server and client images..."
-      compose_build_services server client
+      if [[ "$use_prebuilt_plan" -eq 1 ]]; then
+        report_step pull_both
+        echo "→ Pulling prebuilt server and client images (${IMAGE_SHA:0:7})..."
+      else
+        report_step build_both
+        echo "→ Building the server and client images..."
+      fi
+      prepare_service_images "$IMAGE_SHA" server client
     elif [[ "$needs_server" -eq 1 ]]; then
-      report_step build_server
-      echo "→ Building the server image..."
-      compose_build_services server
+      if [[ "$use_prebuilt_plan" -eq 1 ]]; then
+        report_step pull_server
+        echo "→ Pulling prebuilt server image (${IMAGE_SHA:0:7})..."
+      else
+        report_step build_server
+        echo "→ Building the server image..."
+      fi
+      prepare_service_images "$IMAGE_SHA" server
     elif [[ "$needs_client" -eq 1 ]]; then
-      report_step build_client
-      echo "→ Building the client image..."
-      compose_build_services client
+      if [[ "$use_prebuilt_plan" -eq 1 ]]; then
+        report_step pull_client
+        echo "→ Pulling prebuilt client image (${IMAGE_SHA:0:7})..."
+      else
+        report_step build_client
+        echo "→ Building the client image..."
+      fi
+      prepare_service_images "$IMAGE_SHA" client
     fi
 
     if [[ "$needs_migrate" -eq 1 ]]; then
@@ -379,33 +446,57 @@ case "$MODE" in
     printf 'BOT_DEPLOYED_SHA:%s\n' "$NEW_SHA"
     ;;
   frontend)
-    report_step build
-    echo "→ Building the client image..."
-    compose_build_services client
+    IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+    if can_use_prebuilt_for_services client; then
+      report_step pull_images
+      echo "→ Pulling prebuilt client image (${IMAGE_SHA:0:7})..."
+    else
+      report_step build
+      echo "→ Building the client image..."
+    fi
+    prepare_service_images "$IMAGE_SHA" client
     report_step start
     echo "→ Starting the client..."
     "${COMPOSE[@]}" up -d --no-deps client
     ;;
   backend)
-    report_step build
-    echo "→ Building the server image..."
-    compose_build_services server
+    IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+    if can_use_prebuilt_for_services server; then
+      report_step pull_images
+      echo "→ Pulling prebuilt server image (${IMAGE_SHA:0:7})..."
+    else
+      report_step build
+      echo "→ Building the server image..."
+    fi
+    prepare_service_images "$IMAGE_SHA" server
     report_step start
     echo "→ Starting the server..."
     "${COMPOSE[@]}" up -d --no-deps server
     ;;
   both)
-    report_step build
-    echo "→ Building the server and client images..."
-    compose_build_services server client
+    IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+    if can_use_prebuilt_for_services server client; then
+      report_step pull_images
+      echo "→ Pulling prebuilt server and client images (${IMAGE_SHA:0:7})..."
+    else
+      report_step build
+      echo "→ Building the server and client images..."
+    fi
+    prepare_service_images "$IMAGE_SHA" server client
     report_step start
     echo "→ Starting the server and client..."
     "${COMPOSE[@]}" up -d --no-deps server client
     ;;
   both-migrate)
-    report_step build
-    echo "→ Building the server and client images..."
-    compose_build_services server client
+    IMAGE_SHA="$(resolve_prebuilt_image_sha)"
+    if can_use_prebuilt_for_services server client; then
+      report_step pull_images
+      echo "→ Pulling prebuilt server and client images (${IMAGE_SHA:0:7})..."
+    else
+      report_step build
+      echo "→ Building the server and client images..."
+    fi
+    prepare_service_images "$IMAGE_SHA" server client
 
     report_step migrate
     echo "→ Applying database migrations..."

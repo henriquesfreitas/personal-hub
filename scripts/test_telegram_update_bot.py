@@ -64,6 +64,11 @@ elif mode == "auto":
         print("BOT_NEEDS_TESTS:1", flush=True)
         print("BOT_RESTART_BOT:0", flush=True)
         steps = ["build_server", "migrate", "start"]
+    elif scenario == "prebuilt_both":
+        print("BOT_PLAN:pull server & client, restart server & client", flush=True)
+        print("BOT_NEEDS_TESTS:0", flush=True)
+        print("BOT_RESTART_BOT:0", flush=True)
+        steps = ["pull_both", "start"]
     else:
         print("BOT_PLAN:build client, restart client, run tests after deploy", flush=True)
         print("BOT_NEEDS_TESTS:1", flush=True)
@@ -786,6 +791,23 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.assertTrue(any("Auto-deploy finished successfully" in m for m in messages))
         state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
         self.assertEqual(state["last_deployed_sha"], SHA_B)
+
+
+    def test_auto_deploy_reports_prebuilt_image_pull_step(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "prebuilt_both"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+
+        self.bot.handle_message(self.message("/update auto"))
+        self.wait_for_idle()
+
+        messages = self.message_snapshot()
+        self.assertTrue(any("Pulling prebuilt server and client images" in m for m in messages))
+        self.assertTrue(any("Auto-deploy finished successfully" in m for m in messages))
+        self.assertEqual(
+            self.bot._step_label("both", "pull_images"),
+            "Pulling prebuilt server and client image(s)",
+        )
 
 
 if __name__ == "__main__":
