@@ -65,3 +65,23 @@ npm run dev
 The API runs at http://localhost:3000 and the Vite dev server at http://localhost:5173. Press Ctrl+C to stop both.
 
 Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+## Running tests locally
+
+With Docker PostgreSQL running (`docker compose -f docker-compose.dev.yml up -d`):
+
+```cmd
+:: Unit tests (client + server, no database required)
+npm test
+
+:: PostgreSQL integration tests (auto-creates/migrates finance_manager_test)
+npm run test:integration
+
+:: Playwright E2E tests (auto-creates/migrates/seeds finance_manager_test on ports 3001/5174)
+npm run test:e2e
+
+:: Production CSP header test (builds client and previews on port 4173)
+npm --prefix client run test:csp
+```
+
+`npm run test:integration` and `npm run test:e2e` run through `scripts/with-test-db.mjs`, which automatically creates and migrates a dedicated `finance_manager_test` database on your local PostgreSQL container and uses isolated E2E ports (`3001` / `5174`). Your local `finance_manager` development data and running `npm run dev` servers are left untouched. To point tests at a custom test database, set `TEST_DATABASE_URL` (the database name must end with `_test` or `_e2e`).

@@ -47,6 +47,9 @@ Give the subagent:
   or `git diff origin/master...HEAD`).
 - The exact paths to `docs/ENGINEERING_STANDARDS.md`, `docs/rules/general.md`, and the
   affected `docs/rules/<module>.md` files.
+- A brief summary of the implementation-phase verification already executed (lint, build,
+  unit tests, local Prisma migration / `test:integration`, Playwright E2E / `test:csp`,
+  or script tests — explicitly noting anything skipped or blocked, e.g. Docker unavailable).
 - This review checklist:
   1. **Security:** auth/RBAC guards, owner scoping, CSRF, SSRF (`lib/http-safe.ts`),
      bounded response reads, XSS (`safeHttpUrl`, `sanitizeCommentHtml`, `noopener`),
@@ -59,9 +62,16 @@ Give the subagent:
   3. **Architecture & Reuse:** thin routes (no `prisma.*`), no cross-module sibling
      imports, reuse of `server/src/lib/*` and `client/src/lib/*`, EN/PT UI copy parity,
      and clean file/function decomposition.
-  4. **Tests & Docs:** focused unit/route/UI tests cover changed behavior; relevant
-     `docs/rules/<module>.md`, `docs/DATABASE_SCHEMA.md`, or setup/backup scripts are
-     updated if behavior/schema/tables changed.
+  4. **Tests, Runtime Verification & Docs:**
+     - Focused unit/route/UI tests cover changed behavior.
+     - If `server/prisma/schema.prisma` changed: verify the migration SQL exists and follows
+       `docs/ENGINEERING_STANDARDS.md`, `docs/DATABASE_SCHEMA.md` and `scripts/backup-db.sh`
+       are updated when needed, and local Prisma migration + `npm run test:integration`
+       were executed (flag missing verification as a Blocker or Warning).
+     - If user-facing UI, routing, auth, or API contracts changed: verify affected Playwright
+       E2E / live-app checks (and `test:csp` when touching HTML/Nginx/CSP) were run against
+       the isolated test DB.
+     - Relevant `docs/rules/<module>.md` or setup/ops docs are updated if behavior changed.
 
 Require the subagent to reply with:
 - **Verdict:** `PASS` or `FAIL`

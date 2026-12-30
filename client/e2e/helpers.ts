@@ -24,8 +24,11 @@ function loadServerEnv(): Record<string, string> {
 
 const serverEnv = loadServerEnv();
 
-export const API_BASE = process.env['E2E_API_BASE_URL'] ?? 'http://localhost:3000';
-export const CLIENT_ORIGIN = process.env['E2E_CLIENT_ORIGIN'] ?? 'http://localhost:5173';
+const E2E_SERVER_PORT = process.env['E2E_SERVER_PORT'] ?? '3001';
+const E2E_CLIENT_PORT = process.env['E2E_CLIENT_PORT'] ?? '5174';
+
+export const API_BASE = process.env['E2E_API_BASE_URL'] ?? `http://localhost:${E2E_SERVER_PORT}`;
+export const CLIENT_ORIGIN = process.env['E2E_CLIENT_ORIGIN'] ?? `http://localhost:${E2E_CLIENT_PORT}`;
 
 export const ADMIN_CREDENTIALS = {
   username: process.env['E2E_ADMIN_USERNAME'] ?? process.env['ADMIN_USERNAME'] ?? serverEnv['ADMIN_USERNAME'] ?? 'admin',

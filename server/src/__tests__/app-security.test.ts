@@ -209,7 +209,8 @@ describe('application security responses', () => {
     expect(forbidden.status).toBe(403);
   });
 
-  it('only exposes /api/test/reset when NODE_ENV=test AND ALLOW_TEST_RESET=true', async () => {
+  it('only exposes /api/test/reset when NODE_ENV=test, ALLOW_TEST_RESET=true, and DATABASE_URL targets a test DB', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://finance:secret@localhost:5432/finance_manager_test');
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('ALLOW_TEST_RESET', 'true');
     expect(
@@ -224,6 +225,14 @@ describe('application security responses', () => {
 
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('ALLOW_TEST_RESET', '');
+    expect(
+      (await request(createApp()).post('/api/test/reset').set('Origin', TRUSTED_ORIGIN)).status,
+    ).toBe(401);
+
+    // Non-test DB name (e.g. local dev DB) must never expose destructive test reset endpoints
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('ALLOW_TEST_RESET', 'true');
+    vi.stubEnv('DATABASE_URL', 'postgresql://finance:secret@localhost:5432/finance_manager');
     expect(
       (await request(createApp()).post('/api/test/reset').set('Origin', TRUSTED_ORIGIN)).status,
     ).toBe(401);

@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test",
+    "test:e2e": "node ../scripts/with-test-db.mjs --seed --playwright",
     "test:csp": "playwright test --config playwright.csp.config.ts e2e/security-csp.spec.ts --project=chromium",
     "lint": "eslint src",
     "format": "prettier --write src"

@@ -23,6 +23,7 @@ import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
 import { errorHandler } from './middleware/error-middleware.js';
 import { requirePermission } from './middleware/permission-middleware.js';
 import { prisma } from './lib/prisma-client.js';
+import { isSafeTestDatabaseUrl } from './lib/test-db-guard.js';
 
 /**
  * Creates and configures the Express application.
@@ -83,8 +84,12 @@ export function createApp(): Application {
   app.use('/api/auth', createAuthRouter(authService));
   app.use(createPublicNewsFeedRouter());
 
-  // Test-only reset route requires explicit opt-in via env vars.
-  if (process.env['NODE_ENV'] === 'test' && process.env['ALLOW_TEST_RESET'] === 'true') {
+  // Test-only reset/seed routes require explicit opt-in via env vars AND a dedicated test DB.
+  if (
+    process.env['NODE_ENV'] === 'test' &&
+    process.env['ALLOW_TEST_RESET'] === 'true' &&
+    isSafeTestDatabaseUrl(process.env['DATABASE_URL'])
+  ) {
     app.post('/api/test/reset', async (_req: Request, res: Response) => {
       await prisma.promotionCouponMatch.deleteMany({});
       await prisma.promotionPriceCheck.deleteMany({});

@@ -18,6 +18,7 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import { createApp } from '../app.js';
 import { hashSessionToken } from '../services/auth-service.js';
+import { isSafeTestDatabaseUrl } from '../lib/test-db-guard.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -35,6 +36,12 @@ try {
   }
 } catch {
   throw new Error('DATABASE_URL must be a PostgreSQL URL with a password for auth integration tests.');
+}
+
+if (!isSafeTestDatabaseUrl(databaseUrl)) {
+  throw new Error(
+    'Refusing to run auth integration tests against a non-test database. Use `npm run test:integration` so an isolated `_test` database is provisioned automatically.',
+  );
 }
 
 const prisma = createPrismaClient();

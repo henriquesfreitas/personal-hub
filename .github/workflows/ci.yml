@@ -95,8 +95,8 @@ jobs:
       - name: Run Telegram bot unit tests
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
 
-      - name: Run QA tools unit tests
-        run: node --test scripts/test-qa-tools.mjs
+      - name: Run QA & test-db tools unit tests
+        run: node --test scripts/test-qa-tools.mjs scripts/test-with-test-db.mjs
 
       - name: Run Layer-1 static QA checks
         run: node scripts/qa-check.mjs --all
@@ -166,7 +166,7 @@ jobs:
       NODE_ENV: test
       ALLOW_TEST_RESET: 'true'
       DATABASE_URL: postgresql://finance:finance_ci_password@localhost:5432/finance_manager_e2e
-      CORS_ORIGIN: http://localhost:5173
+      CORS_ORIGIN: http://localhost:5174
       ADMIN_USERNAME: admin_finance
       ADMIN_PASSWORD: CiAdminPassword123!
       AMANDA_PASSWORD: CiAmandaPassword123!

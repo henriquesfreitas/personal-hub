@@ -13,11 +13,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import { createPrismaClient } from '../lib/create-prisma-client.js';
+import { isSafeTestDatabaseUrl } from '../lib/test-db-guard.js';
 import { createApp } from '../app.js';
 
 const databaseUrl = process.env['DATABASE_URL'];
 if (!databaseUrl) {
   throw new Error('DATABASE_URL is required for portfolio integration tests.');
+}
+if (!isSafeTestDatabaseUrl(databaseUrl)) {
+  throw new Error(
+    'Refusing to run portfolio integration tests against a non-test database. Use `npm run test:integration` so an isolated `_test` database is provisioned automatically.',
+  );
 }
 
 const prisma = createPrismaClient();
