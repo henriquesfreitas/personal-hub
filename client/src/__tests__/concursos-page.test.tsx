@@ -291,4 +291,68 @@ describe('ConcursosPage', () => {
       expect(concursoApi.dismissConcursoNotifications).toHaveBeenCalledWith(undefined);
     });
   });
+
+  it('renders consolidated sources cleanly with 1 link when URLs match and separate portal links when URLs differ', async () => {
+    const sharedUrlItem = {
+      ...sampleListResponse.items[0]!,
+      id: 'c-shared',
+      title: 'SCGÁS - SC abre concurso público',
+      sourceName: 'PCI Concursos — Santa Catarina + PCI Concursos — Analista de TI',
+      sourceUrl: 'https://www.pciconcursos.com.br/noticias/scgas',
+      sources: [
+        {
+          sourceName: 'PCI Concursos — Santa Catarina',
+          sourceUrl: 'https://www.pciconcursos.com.br/noticias/scgas',
+        },
+        {
+          sourceName: 'PCI Concursos — Analista de TI',
+          sourceUrl: 'http://pciconcursos.com.br/noticias/scgas/?utm_source=cargos',
+        },
+      ],
+    };
+    const multiPortalItem = {
+      ...sampleListResponse.items[0]!,
+      id: 'c-multi',
+      title: 'CIASC - SC — Analista de TI',
+      sourceName: 'PCI Concursos — Santa Catarina + Concursos no Brasil — Santa Catarina',
+      sourceUrl: 'https://www.pciconcursos.com.br/noticias/ciasc',
+      sources: [
+        {
+          sourceName: 'PCI Concursos — Santa Catarina',
+          sourceUrl: 'https://www.pciconcursos.com.br/noticias/ciasc',
+        },
+        {
+          sourceName: 'Concursos no Brasil — Santa Catarina',
+          sourceUrl: 'https://concursosnobrasil.com/concursos/sc/ciasc/',
+        },
+        {
+          sourceName: 'Malicious',
+          sourceUrl: 'javascript:alert(1)',
+        },
+      ],
+    };
+
+    vi.spyOn(concursoApi, 'fetchConcursos').mockResolvedValue({
+      ...sampleListResponse,
+      items: [sharedUrlItem, multiPortalItem],
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('SCGÁS - SC abre concurso público')).toBeInTheDocument();
+    expect(
+      screen.getByText(/PCI Concursos — Santa Catarina, PCI Concursos — Analista de TI/),
+    ).toBeInTheDocument();
+    // Shared-URL item renders a single "View listing" link.
+    expect(screen.getAllByRole('link', { name: 'View listing' })).toHaveLength(1);
+
+    // Multi-portal item renders one safe link per unique portal URL and drops unsafe javascript: URL.
+    const pciLink = screen.getByRole('link', { name: 'View on PCI Concursos' });
+    const cnbLink = screen.getByRole('link', { name: 'View on Concursos no Brasil' });
+    expect(pciLink).toHaveAttribute('href', 'https://www.pciconcursos.com.br/noticias/ciasc');
+    expect(pciLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(cnbLink).toHaveAttribute('href', 'https://concursosnobrasil.com/concursos/sc/ciasc/');
+    expect(screen.queryByRole('link', { name: /Malicious/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Malicious/i)).not.toBeInTheDocument();
+  });
 });

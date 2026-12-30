@@ -6,9 +6,17 @@ export type ConcursoRunStatus = 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED';
 export type ConcursoAiStatus = 'OK' | 'PARTIAL' | 'FAILED' | 'SKIPPED';
 export type ConcursoSourceStatus = 'OK' | 'WARNING' | 'ERROR';
 
+export interface ConcursoSourceEntry {
+  sourceName: string;
+  sourceUrl: string;
+  firstSeenAt?: string;
+}
+
 export interface ConcursoItem {
   id: string;
   fingerprint: string;
+  canonicalKey?: string | null;
+  sourceFingerprints?: string[];
   title: string;
   organization: string;
   banca: string | null;
@@ -26,6 +34,7 @@ export interface ConcursoItem {
   registrationEnd: string | null;
   sourceName: string;
   sourceUrl: string;
+  sources?: ConcursoSourceEntry[] | null;
   editalUrl: string | null;
   aiSummary: string | null;
   aiConfidence: string | null;

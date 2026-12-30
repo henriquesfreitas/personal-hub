@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { concursosCopy, type ConcursosLanguage } from '@/i18n/concursos';
+import { resolveConcursoSourcesDisplay } from '@/lib/concurso-sources';
 import { formatDateOnly } from '@/lib/format';
 import { safeHttpUrl } from '@/lib/safe-url';
 import type { ConcursoItem, UpdateConcursoPayload } from '@/types/concurso';
@@ -99,7 +100,7 @@ export function ConcursoCard({
   const daysLeft = concurso.status === 'OPEN' ? computeDaysUntil(concurso.registrationEnd) : null;
   const isNew = hasUnreadNotification(concurso);
   const nearTubarao = concurso.locationScope === 'SANTA_CATARINA' && isNearTubarao(concurso.city);
-  const safeSourceUrl = safeHttpUrl(concurso.sourceUrl);
+  const { sourceNamesText, uniqueLinks } = resolveConcursoSourcesDisplay(concurso);
   const safeEditalUrl = safeHttpUrl(concurso.editalUrl);
 
   const statusBadgeClass =
@@ -337,22 +338,23 @@ export function ConcursoCard({
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
         <span className="text-muted-foreground">
-          {concurso.sourceName}
+          {sourceNamesText}
           {foundFormatted ? ` · ${copy.foundOnLabel} ${foundFormatted}` : ''}
         </span>
 
         <div className="flex flex-wrap items-center gap-3">
-          {safeSourceUrl && (
+          {uniqueLinks.map((link) => (
             <a
-              href={safeSourceUrl}
+              key={link.url}
+              href={link.url}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
             >
-              {copy.sourceLink}
+              {uniqueLinks.length === 1 ? copy.sourceLink : copy.sourceLinkFor(link.label)}
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
-          )}
+          ))}
           {safeEditalUrl && (
             <a
               href={safeEditalUrl}

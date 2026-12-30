@@ -7,6 +7,7 @@ import type {
 import type {
   AiVerificationResult,
   ConcursoCandidate,
+  ExistingActiveConcursoContext,
   SourceScrapeResult,
 } from './types.js';
 import {
@@ -21,6 +22,19 @@ import {
   enrichCandidatesWithDetailPages,
   prefilterAndDeduplicate,
 } from './concurso-prefilter.js';
+import {
+  mergeConcursoFingerprints,
+  normalizeConcursoUrl,
+} from './concurso-grouping.js';
+import { consolidateExistingDuplicateConcursos } from './concurso-consolidation.js';
+import {
+  buildExistingConcursoIndex,
+  matchCandidatesAgainstExisting,
+  persistVerifiedConcursoBatch,
+  toMergeableConcursoRecord,
+  wasConcursoSeenInRun,
+  type RawExistingConcursoRow,
+} from './concurso-persistence.js';
 import { ConflictError } from '../../lib/errors.js';
 import { getTodaySaoPauloIso, isoDateToUtcMidnightOrNull } from '../../lib/date.js';
 import type { DnsLookupFn } from '../../lib/http-safe.js';
@@ -28,12 +42,12 @@ import { recoverStaleRuns, reserveSingleActiveRun } from '../../lib/sync-run.js'
 import {
   DEFAULT_GEMINI_PRIMARY_MODEL,
   verifyCandidatesWithGemini,
+  type LegacyConcursoConsolidationResult,
   type VerifyCandidatesOptions,
 } from './gemini-concurso-verifier.js';
 import {
   deliverConcursoNotifications,
   type DeliverConcursoNotificationsOptions,
-  type NotifiableConcurso,
 } from './concurso-notification-service.js';
 
 export { getTodaySaoPauloIso };
@@ -65,6 +79,10 @@ export interface RunConcursoSearchOptions {
     candidates: readonly ConcursoCandidate[],
     options: VerifyCandidatesOptions,
   ) => Promise<AiVerificationResult>;
+  consolidateLegacyImpl?: (
+    activeConcursos: readonly ExistingActiveConcursoContext[],
+    options: VerifyCandidatesOptions,
+  ) => Promise<LegacyConcursoConsolidationResult>;
   verifyOptions?: VerifyCandidatesOptions;
   notificationOptions?: DeliverConcursoNotificationsOptions;
 }
@@ -178,65 +196,86 @@ export async function runConcursoSearch(
 
     const todayUtcStart = isoDateToUtcMidnightOrNull(todayIso) ?? new Date(`${todayIso}T00:00:00.000Z`);
 
-    // Load existing persisted concursos to skip unnecessary re-verification of
-    // already-verified OPEN entries while still re-checking UPCOMING & KEYWORD_ONLY ones.
-    const existingRows = await db.concurso.findMany({
+    // Load existing persisted concursos to consolidate legacy duplicates and skip
+    // unnecessary re-verification of already-verified OPEN entries while still
+    // re-checking UPCOMING & KEYWORD_ONLY ones.
+    const rawExistingRows = (await db.concurso.findMany({
       select: {
         id: true,
         fingerprint: true,
+        canonicalKey: true,
+        sourceFingerprints: true,
         title: true,
         organization: true,
+        banca: true,
         status: true,
         locationScope: true,
         city: true,
         state: true,
         workMode: true,
+        roles: true,
+        educationRequirement: true,
+        acceptsSistemasInformacao: true,
         salaryText: true,
+        vacanciesText: true,
+        registrationStart: true,
         registrationEnd: true,
+        sourceName: true,
         sourceUrl: true,
-        aiConfidence: true,
+        sources: true,
+        editalUrl: true,
         aiSummary: true,
+        aiConfidence: true,
+        firstSeenAt: true,
+        lastSeenAt: true,
         missedFullRunsCount: true,
+        closedAt: true,
         notifiedOpenAt: true,
         notifiedUpcomingAt: true,
+        notificationAt: true,
+        notificationSeenAt: true,
+        isFavorite: true,
         isDismissed: true,
+        notes: true,
       },
-    });
-    const existingByFingerprint = new Map(existingRows.map((row) => [row.fingerprint, row]));
-    const seenFingerprints = new Set<string>(candidates.map((c) => c.fingerprint));
+    })) as RawExistingConcursoRow[];
 
-    const candidatesToVerify: ConcursoCandidate[] = [];
-    const seenAlreadyVerifiedOpenIds: string[] = [];
-    const pendingNotificationConcursos: NotifiableConcurso[] = [];
+    const normalizedExisting = rawExistingRows.map((row) => toMergeableConcursoRecord(row, now));
+    const effectiveFetchImpl = options.verifyOptions?.fetchImpl ?? options.fetchImpl;
+    const consolidationResult = await consolidateExistingDuplicateConcursos(
+      db,
+      normalizedExisting,
+      {
+        ...(options.consolidateLegacyImpl
+          ? { consolidateLegacyImpl: options.consolidateLegacyImpl }
+          : {}),
+        ...(options.verifyOptions ? { verifyOptions: options.verifyOptions } : {}),
+        ...(effectiveFetchImpl ? { fetchImpl: effectiveFetchImpl } : {}),
+      },
+    );
+    limitations.push(...consolidationResult.limitations);
 
+    const existingIndex = buildExistingConcursoIndex(consolidationResult.rows);
+    const seenFingerprints = new Set<string>();
+    const seenCanonicalUrls = new Set<string>();
     for (const candidate of candidates) {
-      const existing = existingByFingerprint.get(candidate.fingerprint);
-      const alreadyVerifiedOpen =
-        existing !== undefined &&
-        existing.status === 'OPEN' &&
-        existing.aiConfidence !== null &&
-        existing.aiConfidence !== 'KEYWORD_ONLY' &&
-        candidate.statusHint === 'OPEN';
-
-      if (alreadyVerifiedOpen) {
-        seenAlreadyVerifiedOpenIds.push(existing.id);
-        const notExpired =
-          existing.registrationEnd === null || existing.registrationEnd >= todayUtcStart;
-        if (existing.notifiedOpenAt === null && !existing.isDismissed && notExpired) {
-          pendingNotificationConcursos.push(existing);
-        }
-      } else {
-        candidatesToVerify.push(candidate);
+      for (const fp of mergeConcursoFingerprints(candidate.fingerprint, candidate.sourceFingerprints)) {
+        seenFingerprints.add(fp);
+      }
+      const primaryNorm = normalizeConcursoUrl(candidate.sourceUrl);
+      if (primaryNorm) seenCanonicalUrls.add(primaryNorm);
+      for (const src of candidate.sources) {
+        const norm = normalizeConcursoUrl(src.sourceUrl);
+        if (norm) seenCanonicalUrls.add(norm);
       }
     }
 
-    // Refresh lastSeenAt and reset missedFullRunsCount on already-verified open items.
-    if (seenAlreadyVerifiedOpenIds.length > 0) {
-      await db.concurso.updateMany({
-        where: { id: { in: seenAlreadyVerifiedOpenIds } },
-        data: { lastSeenAt: now, missedFullRunsCount: 0 },
-      });
-    }
+    const {
+      candidatesToVerify,
+      seenExistingIds,
+      pendingNotificationConcursos,
+      pendingNotificationIds,
+    } = await matchCandidatesAgainstExisting(db, candidates, existingIndex, now, todayUtcStart);
 
     // Fetch detail pages for candidates requiring verification.
     if (candidatesToVerify.length > 0) {
@@ -287,121 +326,27 @@ export async function runConcursoSearch(
 
     // AI verification stage (Gemini 3.5 Flash-Lite -> wait on PerMinute -> 3.1 Flash-Lite on PerDay).
     const verifyFn = options.verifyCandidatesImpl ?? verifyCandidatesWithGemini;
-    const effectiveFetchImpl = options.verifyOptions?.fetchImpl ?? options.fetchImpl;
     const aiResult = await verifyFn(candidatesToVerify, {
       ...options.verifyOptions,
       todayIso,
+      existingActiveConcursos: existingIndex.toActiveContexts(),
       ...(effectiveFetchImpl ? { fetchImpl: effectiveFetchImpl } : {}),
     });
     limitations.push(...aiResult.limitations);
 
-    const newConcursos: NotifiableConcurso[] = [];
-    const openedFromUpcoming: NotifiableConcurso[] = [];
-
-    for (const candidate of candidatesToVerify) {
-      const decision = aiResult.decisions.get(candidate.fingerprint);
-      if (!decision || !decision.matches) continue;
-
-      const regStart = isoDateToUtcMidnightOrNull(decision.registrationStart);
-      const regEnd = isoDateToUtcMidnightOrNull(decision.registrationEnd);
-
-      // Enforce date-based closure if registrationEnd is already strictly before today.
-      const effectiveStatus =
-        decision.status === 'OPEN' && decision.registrationEnd && decision.registrationEnd < todayIso
-          ? 'CLOSED'
-          : decision.status;
-
-      const existing = existingByFingerprint.get(candidate.fingerprint);
-
-      if (!existing) {
-        const created = await db.concurso.create({
-          data: {
-            fingerprint: candidate.fingerprint,
-            title: candidate.title.slice(0, 300),
-            organization: candidate.organization.slice(0, 200),
-            banca: decision.banca,
-            status: effectiveStatus,
-            locationScope: decision.locationScope,
-            city: decision.city,
-            state: decision.state,
-            workMode: decision.workMode,
-            roles: decision.roles,
-            educationRequirement: decision.educationRequirement,
-            acceptsSistemasInformacao: decision.acceptsSistemasInformacao,
-            salaryText: decision.salaryText,
-            vacanciesText: decision.vacanciesText,
-            registrationStart: regStart,
-            registrationEnd: regEnd,
-            sourceName: candidate.sourceName.slice(0, 100),
-            sourceUrl: candidate.sourceUrl.slice(0, 1000),
-            editalUrl: decision.editalUrl,
-            aiSummary: decision.summary || null,
-            aiConfidence: decision.confidence,
-            firstSeenAt: now,
-            lastSeenAt: now,
-            missedFullRunsCount: 0,
-            closedAt: effectiveStatus === 'CLOSED' ? now : null,
-            ...(effectiveStatus === 'OPEN' || effectiveStatus === 'UPCOMING'
-              ? { notificationAt: now, notificationSeenAt: null }
-              : {}),
-          },
-        });
-
-        if (created.status === 'OPEN' || created.status === 'UPCOMING') {
-          newConcursos.push(created);
-        }
-      } else {
-        const becameOpenFromUpcoming =
-          existing.status === 'UPCOMING' &&
-          effectiveStatus === 'OPEN' &&
-          !existing.isDismissed;
-        const transitionedToOpen =
-          becameOpenFromUpcoming &&
-          existing.notifiedOpenAt === null;
-
-        const updated = await db.concurso.update({
-          where: { id: existing.id },
-          data: {
-            title: candidate.title.slice(0, 300),
-            organization: candidate.organization.slice(0, 200),
-            banca: decision.banca,
-            status: effectiveStatus,
-            locationScope: decision.locationScope,
-            city: decision.city,
-            state: decision.state,
-            workMode: decision.workMode,
-            roles: decision.roles,
-            educationRequirement: decision.educationRequirement,
-            acceptsSistemasInformacao: decision.acceptsSistemasInformacao,
-            salaryText: decision.salaryText,
-            vacanciesText: decision.vacanciesText,
-            registrationStart: regStart,
-            registrationEnd: regEnd,
-            sourceName: candidate.sourceName.slice(0, 100),
-            sourceUrl: candidate.sourceUrl.slice(0, 1000),
-            editalUrl: decision.editalUrl,
-            aiSummary: decision.summary || null,
-            aiConfidence: decision.confidence,
-            lastSeenAt: now,
-            missedFullRunsCount: 0,
-            closedAt: effectiveStatus === 'CLOSED' ? now : null,
-            ...(becameOpenFromUpcoming
-              ? { notificationAt: now, notificationSeenAt: null }
-              : {}),
-          },
-        });
-
-        if (transitionedToOpen) {
-          openedFromUpcoming.push(updated);
-        } else if (!existing.isDismissed) {
-          if (effectiveStatus === 'OPEN' && existing.notifiedOpenAt === null) {
-            pendingNotificationConcursos.push(updated);
-          } else if (effectiveStatus === 'UPCOMING' && existing.notifiedUpcomingAt === null) {
-            pendingNotificationConcursos.push(updated);
-          }
-        }
-      }
-    }
+    const { newConcursos, openedFromUpcoming } = await persistVerifiedConcursoBatch(
+      db,
+      candidatesToVerify,
+      aiResult.decisions,
+      existingIndex,
+      {
+        todayIso,
+        now,
+        seenExistingIds,
+        pendingNotificationConcursos,
+        pendingNotificationIds,
+      },
+    );
 
     // Automatic closure detection:
     // 1. Any stored OPEN concurso whose registrationEnd < todaySaoPaulo becomes CLOSED.
@@ -432,12 +377,17 @@ export async function runConcursoSearch(
         select: {
           id: true,
           fingerprint: true,
+          sourceFingerprints: true,
+          sourceUrl: true,
+          sources: true,
           missedFullRunsCount: true,
         },
       });
 
       for (const row of remainingOpen) {
-        if (seenFingerprints.has(row.fingerprint)) continue;
+        if (wasConcursoSeenInRun(row, seenExistingIds, seenFingerprints, seenCanonicalUrls)) {
+          continue;
+        }
         const nextMissed = row.missedFullRunsCount + 1;
         if (nextMissed >= MISSED_FULL_RUNS_TO_CLOSE) {
           await db.concurso.update({

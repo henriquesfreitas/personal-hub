@@ -119,8 +119,52 @@ describe('concurso pre-filter', () => {
     expect(candidates[0]?.sourceKeys).toEqual(['pci_sc', 'cnb_sc']);
     expect(candidates[0]?.statusHint).toBe('OPEN');
     expect(candidates[0]?.salaryText).toBe('R$ 9.000,00');
+    expect(candidates[0]?.sources).toHaveLength(2);
     expect(matchedCountBySource.get('pci_sc')).toBe(1);
     expect(matchedCountBySource.get('cnb_sc')).toBe(1);
+  });
+
+  it('collapses same-URL PCI listings with different titles/states and cross-portal acronym aliases into one candidate', () => {
+    const pciSc = makeListing({
+      sourceKey: 'pci_sc',
+      sourceName: 'PCI Concursos — Santa Catarina',
+      title: 'SCGÁS - SC abre concurso público com salários de até R$ 10,2 mil em Florianópolis',
+      organization: 'SCGÁS - SC abre concurso público com salários de até R$ 10,2 mil em Florianópolis',
+      detailUrl: 'https://www.pciconcursos.com.br/noticias/scgas-sc-abre-concurso/',
+      state: 'SC',
+      city: 'Florianópolis',
+      snippet: 'Analista de Sistemas e Software — R$ 10.256,51',
+      salaryText: 'R$ 10.256,51',
+    });
+    const pciAnalista = makeListing({
+      sourceKey: 'pci_ti_analista',
+      sourceName: 'PCI Concursos — Analista de TI',
+      title: 'SCGÁS - SC abre concurso público com salários de até R$ 10,2 mil em Florianópolis',
+      organization: 'SCGÁS - Companhia de Gás de Santa Catarina - SC',
+      detailUrl: 'http://pciconcursos.com.br/noticias/scgas-sc-abre-concurso?utm_source=cargos',
+      state: null,
+      city: null,
+      snippet: 'Cargos: Analista de Sistemas e Software',
+      salaryText: null,
+    });
+    const cnbSc = makeListing({
+      sourceKey: 'cnb_sc',
+      sourceName: 'Concursos no Brasil — Santa Catarina',
+      title: 'SCGÁS',
+      organization: 'SCGÁS',
+      detailUrl: 'https://concursosnobrasil.com/concursos/sc/scgas/',
+      state: 'SC',
+      city: null,
+      snippet: 'Analista de TI — Nível Superior',
+      salaryText: null,
+    });
+
+    const { candidates } = prefilterAndDeduplicate([pciSc, pciAnalista, cnbSc]);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]?.sourceKeys).toEqual(['pci_sc', 'pci_ti_analista', 'cnb_sc']);
+    expect(candidates[0]?.organization).toBe('SCGÁS - Companhia de Gás de Santa Catarina - SC');
+    expect(candidates[0]?.sources).toHaveLength(3);
+    expect(candidates[0]?.sourceFingerprints.length).toBeGreaterThanOrEqual(2);
   });
 
   it('excludes temporary listings (temporário, PSS, ACT, tempo determinado) for both OPEN and UPCOMING while letting mixed permanent notices pass to AI', () => {

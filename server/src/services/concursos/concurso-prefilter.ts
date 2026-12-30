@@ -2,6 +2,15 @@ import { parse } from 'node-html-parser';
 import type { ConcursoCandidate, RawConcursoListing } from './types.js';
 import { cleanWhitespace, safeResolveUrl } from './scrapers/pci-concursos-scraper.js';
 import {
+  areSameConcursoDeterministically,
+  isHeadlineLikeText,
+  mergeConcursoFingerprints,
+  mergeConcursoSourceNames,
+  mergeConcursoSources,
+  normalizeConcursoUrl,
+  stripHeadlineTail,
+} from './concurso-grouping.js';
+import {
   fetchWithSsrfRedirects,
   matchesDomain,
   readBoundedText,
@@ -223,7 +232,7 @@ export function matchesItPreFilter(listing: RawConcursoListing): boolean {
  */
 export function buildConcursoFingerprint(listing: Pick<RawConcursoListing, 'organization' | 'title' | 'state' | 'detailUrl'>): string {
   const state = (listing.state ?? 'BR').toUpperCase();
-  const baseName = normalizeForSearch(listing.organization || listing.title)
+  const baseName = normalizeForSearch(stripHeadlineTail(listing.organization || listing.title))
     .replace(/\b(?:concurso|processo\s+seletivo|edital|publico|previsto|aberto|abertos|inscricoes|vagas?|para|de|da|do|das|dos|em|no|na)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
@@ -243,15 +252,54 @@ export function buildConcursoFingerprint(listing: Pick<RawConcursoListing, 'orga
   }
 }
 
+function mergeListingIntoCandidate(
+  existing: ConcursoCandidate,
+  listing: RawConcursoListing,
+  fingerprint: string,
+): void {
+  if (!existing.sourceKeys.includes(listing.sourceKey)) existing.sourceKeys.push(listing.sourceKey);
+  existing.sourceFingerprints = mergeConcursoFingerprints(existing.sourceFingerprints, fingerprint);
+  existing.sources = mergeConcursoSources(existing.sources, [
+    { sourceName: listing.sourceName, sourceUrl: listing.detailUrl },
+  ]);
+  existing.sourceName = mergeConcursoSourceNames(existing.sources, existing.sourceName);
+
+  // Prefer OPEN over UPCOMING if any portal confirms registrations are open.
+  if (listing.statusHint === 'OPEN' && existing.statusHint === 'UPCOMING') {
+    existing.statusHint = 'OPEN';
+    existing.sourceUrl = listing.detailUrl;
+    existing.primarySourceKey = listing.sourceKey;
+  }
+  existing.salaryText ??= listing.salaryText;
+  existing.vacanciesText ??= listing.vacanciesText;
+  existing.registrationEndHint ??= listing.registrationEndHint;
+  existing.bancaHint ??= listing.bancaHint;
+  existing.city ??= listing.city;
+  if ((!existing.state || existing.state === 'BR') && listing.state && listing.state !== 'BR') {
+    existing.state = listing.state;
+  }
+  if (listing.title.length > existing.title.length && existing.statusHint === listing.statusHint) {
+    existing.title = listing.title;
+  }
+  if (isHeadlineLikeText(existing.organization) && !isHeadlineLikeText(listing.organization)) {
+    existing.organization = listing.organization;
+  }
+  if (listing.snippet && !existing.snippet.includes(listing.snippet.slice(0, 60))) {
+    existing.snippet = `${existing.snippet} | ${listing.snippet}`.slice(0, 1200);
+  }
+}
+
 /**
  * Filters raw listings down to plausible SC/Remote/Nacional IT candidates and
- * merges cross-portal duplicates.
+ * merges same-URL and cross-portal duplicates.
  */
 export function prefilterAndDeduplicate(
   listings: readonly RawConcursoListing[],
 ): { candidates: ConcursoCandidate[]; matchedCountBySource: Map<string, number> } {
   const matchedCountBySource = new Map<string, number>();
+  const candidates: ConcursoCandidate[] = [];
   const byFingerprint = new Map<string, ConcursoCandidate>();
+  const byCanonicalUrl = new Map<string, ConcursoCandidate>();
 
   for (const listing of listings) {
     const combined = `${listing.title} ${listing.organization} ${listing.snippet}`;
@@ -264,15 +312,54 @@ export function prefilterAndDeduplicate(
 
     matchedCountBySource.set(listing.sourceKey, (matchedCountBySource.get(listing.sourceKey) ?? 0) + 1);
     const fingerprint = buildConcursoFingerprint(listing);
-    const existing = byFingerprint.get(fingerprint);
+    const canonicalUrl = normalizeConcursoUrl(listing.detailUrl);
+
+    let existing =
+      (canonicalUrl ? byCanonicalUrl.get(canonicalUrl) : undefined) ??
+      byFingerprint.get(fingerprint);
 
     if (!existing) {
-      byFingerprint.set(fingerprint, {
+      const incomingMatchable = {
         fingerprint,
+        title: listing.title,
+        organization: listing.organization,
+        state: listing.state,
+        city: listing.city,
+        banca: listing.bancaHint,
+        registrationEnd: listing.registrationEndHint,
+        sourceUrl: listing.detailUrl,
+      };
+      existing = candidates.find((candidate) =>
+        areSameConcursoDeterministically(
+          {
+            fingerprint: candidate.fingerprint,
+            sourceFingerprints: candidate.sourceFingerprints,
+            title: candidate.title,
+            organization: candidate.organization,
+            state: candidate.state,
+            city: candidate.city,
+            banca: candidate.bancaHint,
+            registrationEnd: candidate.registrationEndHint,
+            sourceUrl: candidate.sourceUrl,
+            sources: candidate.sources,
+          },
+          incomingMatchable,
+        ),
+      );
+    }
+
+    if (!existing) {
+      const initialSources = mergeConcursoSources([], [
+        { sourceName: listing.sourceName, sourceUrl: listing.detailUrl },
+      ]);
+      const created: ConcursoCandidate = {
+        fingerprint,
+        sourceFingerprints: [fingerprint],
         primarySourceKey: listing.sourceKey,
         sourceKeys: [listing.sourceKey],
         sourceName: listing.sourceName,
         sourceUrl: listing.detailUrl,
+        sources: initialSources,
         title: listing.title,
         organization: listing.organization,
         state: listing.state,
@@ -285,29 +372,18 @@ export function prefilterAndDeduplicate(
         bancaHint: listing.bancaHint,
         detailText: null,
         editalUrl: null,
-      });
+      };
+      candidates.push(created);
+      byFingerprint.set(fingerprint, created);
+      if (canonicalUrl) byCanonicalUrl.set(canonicalUrl, created);
     } else {
-      if (!existing.sourceKeys.includes(listing.sourceKey)) {
-        existing.sourceKeys.push(listing.sourceKey);
-      }
-      // Prefer OPEN over UPCOMING if any portal confirms registrations are open.
-      if (listing.statusHint === 'OPEN' && existing.statusHint === 'UPCOMING') {
-        existing.statusHint = 'OPEN';
-      }
-      if (!existing.salaryText && listing.salaryText) existing.salaryText = listing.salaryText;
-      if (!existing.vacanciesText && listing.vacanciesText) existing.vacanciesText = listing.vacanciesText;
-      if (!existing.registrationEndHint && listing.registrationEndHint) {
-        existing.registrationEndHint = listing.registrationEndHint;
-      }
-      if (!existing.city && listing.city) existing.city = listing.city;
-      if (!existing.state && listing.state) existing.state = listing.state;
-      if (listing.snippet && !existing.snippet.includes(listing.snippet.slice(0, 60))) {
-        existing.snippet = `${existing.snippet} | ${listing.snippet}`.slice(0, 1200);
-      }
+      mergeListingIntoCandidate(existing, listing, fingerprint);
+      byFingerprint.set(fingerprint, existing);
+      if (canonicalUrl) byCanonicalUrl.set(canonicalUrl, existing);
     }
   }
 
-  return { candidates: Array.from(byFingerprint.values()), matchedCountBySource };
+  return { candidates, matchedCountBySource };
 }
 
 /** Extracts readable article text and a probable edital link from a detail HTML page. */

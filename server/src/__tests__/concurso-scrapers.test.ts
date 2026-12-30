@@ -94,11 +94,37 @@ describe('PCI Concursos scraper', () => {
     expect(items[1]).toMatchObject({
       sourceKey: 'pci_sc',
       title: 'Câmara de São Francisco do Sul - SC',
+      organization: 'Câmara de São Francisco do Sul',
       state: 'SC',
       city: 'São Francisco do Sul',
       salaryText: 'R$ 6.200,00',
       vacanciesText: '1 vaga',
       registrationEndHint: '2027-02-10',
+    });
+  });
+
+  it('extracts agency link text as organization and link title attribute as title on regional pages matching /cargos/*', () => {
+    const html = `
+      <div class="ua" id="SC"><div class="uf">SANTA CATARINA</div></div>
+      <div class="na">
+        <div class="ca">
+          <a href="https://www.pciconcursos.com.br/noticias/scgas-sc-abre-concurso"
+             title="SCGÁS - SC abre concurso público com salários de até R$ 10,2 mil em Florianópolis">
+            SCGÁS - Companhia de Gás de Santa Catarina - SC
+          </a>
+        </div>
+        <div class="cc">SC</div>
+        <div class="cd">Analista de Sistemas - R$ 10.256,51 - 1 vaga</div>
+        <div class="ce">até 15/01/2027</div>
+      </div>
+    `;
+
+    const items = parsePciConcursosHtml(html, scTarget);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      title: 'SCGÁS - SC abre concurso público com salários de até R$ 10,2 mil em Florianópolis',
+      organization: 'SCGÁS - Companhia de Gás de Santa Catarina - SC',
+      state: 'SC',
     });
   });
 

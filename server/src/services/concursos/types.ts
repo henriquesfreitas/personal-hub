@@ -8,6 +8,13 @@ import type {
 
 export type AiConfidence = 'HIGH' | 'MEDIUM' | 'LOW' | 'KEYWORD_ONLY';
 
+/** Single portal listing entry associated with a grouped Concurso record. */
+export interface ConcursoSourceEntry {
+  sourceName: string;
+  sourceUrl: string;
+  firstSeenAt?: string;
+}
+
 /** Raw listing extracted directly from a concurso portal index page. */
 export interface RawConcursoListing {
   sourceKey: string;
@@ -46,10 +53,12 @@ export interface SourceScrapeResult {
 /** Deduplicated candidate ready for detail extraction and AI verification. */
 export interface ConcursoCandidate {
   fingerprint: string;
+  sourceFingerprints: string[];
   primarySourceKey: string;
   sourceKeys: string[];
   sourceName: string;
   sourceUrl: string;
+  sources: ConcursoSourceEntry[];
   title: string;
   organization: string;
   state: string | null;
@@ -64,9 +73,27 @@ export interface ConcursoCandidate {
   editalUrl: string | null;
 }
 
+/** Compact context of an existing active DB concurso sent to Gemini for grouping. */
+export interface ExistingActiveConcursoContext {
+  id: string;
+  canonicalKey: string | null;
+  title: string;
+  organization: string;
+  status: ConcursoStatus;
+  locationScope: ConcursoLocationScope;
+  state: string | null;
+  city: string | null;
+  banca: string | null;
+  roles: string[];
+  registrationEnd: string | null; // YYYY-MM-DD
+  sourceUrls: string[];
+}
+
 /** Final structured evaluation produced by Gemini (or keyword fallback). */
 export interface VerifiedConcursoDecision {
   fingerprint: string;
+  canonicalKey: string | null;
+  mergeIntoConcursoId: string | null;
   matches: boolean;
   confidence: AiConfidence;
   status: ConcursoStatus;

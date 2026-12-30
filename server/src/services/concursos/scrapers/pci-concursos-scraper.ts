@@ -175,7 +175,9 @@ export function parsePciConcursosHtml(
     const detailUrl = safeResolveUrl(fallbackLink?.getAttribute('href'), target.sourceUrl);
     if (!detailUrl || seenUrls.has(detailUrl)) continue;
 
-    const rawTitle = cleanWhitespace(fallbackLink?.getAttribute('title') ?? fallbackLink?.text ?? '');
+    const linkText = cleanWhitespace(fallbackLink?.text ?? '');
+    const rawTitle = cleanWhitespace(fallbackLink?.getAttribute('title') ?? linkText);
+    const organization = linkText || rawTitle;
     if (!rawTitle || rawTitle.length < 4) continue;
 
     const ufCell = cleanWhitespace(element.querySelector('.cc')?.text ?? '');
@@ -185,6 +187,7 @@ export function parsePciConcursosHtml(
 
     const detectedState =
       extractStateFromText(ufCell, null) ??
+      extractStateFromText(organization, null) ??
       extractStateFromText(rawTitle, null) ??
       currentSectionState ??
       target.defaultState;
@@ -209,10 +212,10 @@ export function parsePciConcursosHtml(
       sourceName: target.sourceName,
       sourceUrl: target.sourceUrl,
       title: rawTitle.slice(0, 300),
-      organization: rawTitle.slice(0, 200),
+      organization: organization.slice(0, 200),
       detailUrl,
       state: detectedState,
-      city: extractCityFromTitle(rawTitle, detectedState),
+      city: extractCityFromTitle(organization, detectedState) ?? extractCityFromTitle(rawTitle, detectedState),
       statusHint,
       snippet,
       salaryText: extractSalaryText(detailCell || fullText),

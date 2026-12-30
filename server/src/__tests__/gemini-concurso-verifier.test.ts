@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  consolidateLegacyConcursosWithGemini,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
   evaluateCandidateWithKeywords,
@@ -11,10 +12,17 @@ import type { ConcursoCandidate } from '../services/concursos/types.js';
 function makeCandidate(index: number): ConcursoCandidate {
   return {
     fingerprint: `sc:org-${String(index)}`,
+    sourceFingerprints: [`sc:org-${String(index)}`],
     primarySourceKey: 'pci_sc',
     sourceKeys: ['pci_sc'],
     sourceName: 'PCI Concursos — Santa Catarina',
     sourceUrl: `https://www.pciconcursos.com.br/noticias/org-${String(index)}`,
+    sources: [
+      {
+        sourceName: 'PCI Concursos — Santa Catarina',
+        sourceUrl: `https://www.pciconcursos.com.br/noticias/org-${String(index)}`,
+      },
+    ],
     title: `Órgão ${String(index)} - SC — Analista de TI`,
     organization: `Órgão ${String(index)}`,
     state: 'SC',
@@ -305,5 +313,117 @@ describe('verifyCandidatesWithGemini', () => {
       detailText: 'Atuação em home office / teletrabalho em todo o Brasil.',
     };
     expect(evaluateCandidateWithKeywords(nationalWithHomeOffice).matches).toBe(true);
+  });
+
+  it('passes existingActiveConcursos context to Gemini and normalizes returned canonicalKey & mergeIntoConcursoId', async () => {
+    let capturedUserJson = '';
+    const fetchImpl = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        contents: Array<{ parts: Array<{ text: string }> }>;
+      };
+      capturedUserJson = body.contents[0]!.parts[0]!.text;
+      return geminiOkResponse([
+        {
+          ...decisionPayload('sc:org-1'),
+          canonicalKey: 'SC: SCGÁS',
+          mergeIntoConcursoId: 'existing-scgas-id',
+        },
+      ]);
+    });
+
+    const result = await verifyCandidatesWithGemini([makeCandidate(1)], {
+      apiKey: 'test-key',
+      interBatchDelayMs: 0,
+      existingActiveConcursos: [
+        {
+          id: 'existing-scgas-id',
+          canonicalKey: 'sc:scgas',
+          title: 'SCGÁS - SC',
+          organization: 'SCGÁS',
+          status: 'OPEN',
+          locationScope: 'SANTA_CATARINA',
+          state: 'SC',
+          city: 'Florianópolis',
+          banca: 'IESES',
+          roles: ['Analista de Sistemas'],
+          registrationEnd: '2027-01-15',
+          sourceUrls: ['https://pciconcursos.com.br/noticias/scgas'],
+        },
+      ],
+      fetchImpl,
+    });
+
+    expect(capturedUserJson).toContain('existingActiveConcursos');
+    expect(capturedUserJson).toContain('existing-scgas-id');
+    expect(result.decisions.get('sc:org-1')?.canonicalKey).toBe('sc:scgas');
+    expect(result.decisions.get('sc:org-1')?.mergeIntoConcursoId).toBe('existing-scgas-id');
+  });
+
+  it('consolidates non-obvious legacy aliases via consolidateLegacyConcursosWithGemini and degrades gracefully when apiKey is missing', async () => {
+    const active = [
+      {
+        id: 'c-a',
+        canonicalKey: null,
+        title: 'Companhia de Gás de Santa Catarina',
+        organization: 'Companhia de Gás de Santa Catarina',
+        status: 'OPEN' as const,
+        locationScope: 'SANTA_CATARINA' as const,
+        state: 'SC',
+        city: 'Florianópolis',
+        banca: 'IESES',
+        roles: ['Analista de Sistemas'],
+        registrationEnd: '2027-01-15',
+        sourceUrls: ['https://concursosnobrasil.com/concursos/sc/companhia-gas'],
+      },
+      {
+        id: 'c-b',
+        canonicalKey: null,
+        title: 'SCGÁS abre concurso',
+        organization: 'SCGÁS',
+        status: 'OPEN' as const,
+        locationScope: 'SANTA_CATARINA' as const,
+        state: 'SC',
+        city: 'Florianópolis',
+        banca: 'IESES',
+        roles: ['Analista de Sistemas'],
+        registrationEnd: '2027-01-15',
+        sourceUrls: ['https://pciconcursos.com.br/noticias/scgas'],
+      },
+    ];
+
+    const skipped = await consolidateLegacyConcursosWithGemini(active, { apiKey: '' });
+    expect(skipped.canonicalKeysById.size).toBe(0);
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      groupings: [
+                        { concursoId: 'c-a', canonicalKey: 'SC: SCGÁS' },
+                        { concursoId: 'c-b', canonicalKey: 'sc:scgas' },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await consolidateLegacyConcursosWithGemini(active, {
+      apiKey: 'test-key',
+      interBatchDelayMs: 0,
+      fetchImpl,
+    });
+    expect(res.canonicalKeysById.get('c-a')).toBe('sc:scgas');
+    expect(res.canonicalKeysById.get('c-b')).toBe('sc:scgas');
   });
 });
