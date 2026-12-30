@@ -77,10 +77,14 @@ jobs:
         run: npm test --prefix client
 
   ops-scripts:
-    name: Ops scripts (Python tests & Bash syntax)
+    name: Ops scripts & QA checks (Python, Bash, Node)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
 
       - name: Validate shell script syntax
         run: |
@@ -90,6 +94,12 @@ jobs:
 
       - name: Run Telegram bot unit tests
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+
+      - name: Run QA tools unit tests
+        run: node --test scripts/test-qa-tools.mjs
+
+      - name: Run Layer-1 static QA checks
+        run: node scripts/qa-check.mjs --all
 
   server-integration:
     name: Server DB integration tests

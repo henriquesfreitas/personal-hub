@@ -49,10 +49,14 @@ Keep markdown documentation accurate and modular in the same change as code edit
   5. If the module stores persistent data, add its tables to `scripts/backup-db.sh` so inserts, updates, and deletions trigger a backup, and update the backup table inventory in [`README.md`](README.md) and [`docs/PRODUCTION_VPS_SETUP.md`](docs/PRODUCTION_VPS_SETUP.md).
   6. If the module adds scheduled jobs, environment variables, or Telegram bot commands, update [`docs/PRODUCTION_VPS_SETUP.md`](docs/PRODUCTION_VPS_SETUP.md) (and [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md) if relevant).
 
-## Tests and checks
+## Tests, QA and checks
 
 - For behavior changes, add or update focused tests where the project has test coverage for that area. Prefer tests for the changed behavior over arbitrary coverage targets.
 - Keep `npm --prefix server run lint`, `npm --prefix client run lint`, builds, and affected tests clean (0 lint/type errors). Run the relevant checks when the user asks for verification or the task requires it. Report checks that were not run; do not claim they passed.
+- **After completing code modifications (and before committing/pushing)**:
+  - Run `node scripts/qa-check.mjs --diff` (fast Sonar-style static checks for architecture boundaries, type safety, security hotspots, complexity/length smells, and public-repo privacy) and fix all `ERROR` blockers plus any newly introduced maintainability regressions.
+  - For non-trivial code changes (new features, refactors, security/performance changes, or before committing/pushing), run the `qa-review` skill ([`.agents/skills/qa-review/SKILL.md`](.agents/skills/qa-review/SKILL.md)) so a fresh read-only subagent audits the diff against [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) and the affected `docs/rules/<module>.md` files, then sign off via `node scripts/qa-gate.mjs --mark-reviewed`.
+  - [`.agents/hooks.json`](.agents/hooks.json) enforces both Layer-1 checks and `qa-review` sign-off automatically via `PreToolUse` on `git commit` and `git push`.
 
 ## Sources of truth
 

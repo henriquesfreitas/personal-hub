@@ -21,6 +21,7 @@ build/
 .vscode/
 .idea/
 .opencode/
+.agents/.qa-reviewed
 
 # OS
 .DS_Store
