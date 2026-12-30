@@ -6,7 +6,6 @@ import type {
   UpdateStreamingConfigInput,
   UpdateStreamingTitleInput,
 } from '../../validators/streaming-validator.js';
-import { validateImdbWatchlistUrl } from './imdb-watchlist-service.js';
 import {
   ensureStreamingConfig,
   recoverStaleRunningRuns,
@@ -49,8 +48,6 @@ export interface SerializedStreamingTitle {
 
 export interface SerializedStreamingConfig {
   id: string;
-  imdbWatchlistUrl: string;
-  watchlistAutoSyncEnabled: boolean;
   minImdbRating: number;
   lastWatchlistSyncAt: Date | null;
   lastWatchlistSyncSource: string | null;
@@ -141,8 +138,6 @@ function serializeTitle(row: {
 
 function serializeConfig(config: {
   id: string;
-  imdbWatchlistUrl: string;
-  watchlistAutoSyncEnabled: boolean;
   minImdbRating: unknown;
   lastWatchlistSyncAt: Date | null;
   lastWatchlistSyncSource: string | null;
@@ -386,20 +381,11 @@ export function createStreamingService(db: PrismaClient): StreamingService {
 
     async updateConfig(input: UpdateStreamingConfigInput): Promise<SerializedStreamingConfig> {
       await ensureStreamingConfig(db);
-      const data: Prisma.StreamingConfigUpdateInput = {};
-      if (input.imdbWatchlistUrl !== undefined) {
-        data.imdbWatchlistUrl = validateImdbWatchlistUrl(input.imdbWatchlistUrl).toString();
-      }
-      if (input.watchlistAutoSyncEnabled !== undefined) {
-        data.watchlistAutoSyncEnabled = input.watchlistAutoSyncEnabled;
-      }
-      if (input.minImdbRating !== undefined) {
-        data.minImdbRating = input.minImdbRating;
-      }
-
       const updated = await db.streamingConfig.update({
         where: { id: 'default' },
-        data,
+        data: {
+          minImdbRating: input.minImdbRating,
+        },
       });
       return serializeConfig(updated);
     },

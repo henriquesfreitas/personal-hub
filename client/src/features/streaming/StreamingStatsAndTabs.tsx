@@ -1,18 +1,15 @@
 import React from 'react';
-import { Bookmark, Film, ShieldAlert, Upload } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Bookmark, Film } from 'lucide-react';
 import type { AppLanguage } from '@/i18n/language';
 import { streamingCopy } from '@/i18n/streaming';
-import type { StreamingConfig, StreamingCounts, StreamingView } from '@/types/streaming';
+import type { StreamingCounts, StreamingView } from '@/types/streaming';
 
 interface StreamingStatsAndTabsProps {
   language: AppLanguage;
   activeView: StreamingView;
   counts: StreamingCounts;
   unreadNotificationCount: number;
-  config: StreamingConfig | null;
   onViewChange: (nextView: StreamingView) => void;
-  onOpenWatchlistDialog: () => void;
 }
 
 export function StreamingStatsAndTabs({
@@ -20,9 +17,7 @@ export function StreamingStatsAndTabs({
   activeView,
   counts,
   unreadNotificationCount,
-  config,
   onViewChange,
-  onOpenWatchlistDialog,
 }: StreamingStatsAndTabsProps): React.JSX.Element {
   const copy = streamingCopy[language];
 
@@ -113,26 +108,6 @@ export function StreamingStatsAndTabs({
           )}
         </button>
       </div>
-
-      {/* BLOCKED Banner on Watchlist Tab */}
-      {activeView === 'WATCHLIST' && config?.lastWatchlistSyncStatus === 'BLOCKED' && (
-        <div className="flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-900 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5">
-            <ShieldAlert aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
-            <p>{copy.watchlistBlockedBanner}</p>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onOpenWatchlistDialog}
-            className="shrink-0 gap-1.5 border-amber-500/50"
-          >
-            <Upload aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>{copy.openCsvImport}</span>
-          </Button>
-        </div>
-      )}
     </>
   );
 }

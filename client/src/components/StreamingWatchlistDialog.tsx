@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Loader2, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
+import { Loader2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,11 +29,9 @@ interface StreamingWatchlistDialogProps {
   onOpenChange: (open: boolean) => void;
   config: StreamingConfig | null;
   language: StreamingLanguage;
-  isSyncRunning: boolean;
   isSavingConfig: boolean;
   isImportingCsv: boolean;
   onSaveConfig: (payload: UpdateStreamingConfigPayload) => Promise<void>;
-  onSyncWatchlistUrl: () => Promise<void>;
   onImportCsv: (csvText: string, lookupAvailability: boolean) => Promise<WatchlistCsvImportResult>;
 }
 
@@ -42,31 +40,23 @@ export function StreamingWatchlistDialog({
   onOpenChange,
   config,
   language,
-  isSyncRunning,
   isSavingConfig,
   isImportingCsv,
   onSaveConfig,
-  onSyncWatchlistUrl,
   onImportCsv,
 }: StreamingWatchlistDialogProps): React.JSX.Element {
   const copy = streamingCopy[language];
   const dCopy = copy.watchlistDialog;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [urlDraft, setUrlDraft] = useState<string | null>(null);
-  const [autoSyncDraft, setAutoSyncDraft] = useState<boolean | null>(null);
   const [minRatingDraft, setMinRatingDraft] = useState<string | null>(null);
   const [lookupAvailability, setLookupAvailability] = useState(true);
   const [lastImportResult, setLastImportResult] = useState<WatchlistCsvImportResult | null>(null);
 
-  const effectiveUrl = urlDraft ?? config?.imdbWatchlistUrl ?? '';
-  const effectiveAutoSync = autoSyncDraft ?? config?.watchlistAutoSyncEnabled ?? true;
   const effectiveMinRating = minRatingDraft ?? String(config?.minImdbRating ?? 7.0);
 
   function handleOpenChange(nextOpen: boolean): void {
     if (!nextOpen) {
-      setUrlDraft(null);
-      setAutoSyncDraft(null);
       setMinRatingDraft(null);
     }
     onOpenChange(nextOpen);
@@ -78,13 +68,7 @@ export function StreamingWatchlistDialog({
     const minImdbRating = Number.isFinite(parsedRating) ? parsedRating : 7.0;
 
     try {
-      await onSaveConfig({
-        imdbWatchlistUrl: effectiveUrl.trim(),
-        watchlistAutoSyncEnabled: effectiveAutoSync,
-        minImdbRating,
-      });
-      setUrlDraft(null);
-      setAutoSyncDraft(null);
+      await onSaveConfig({ minImdbRating });
       setMinRatingDraft(null);
       toast.success(dCopy.configSaved);
     } catch (error: unknown) {
@@ -121,18 +105,11 @@ export function StreamingWatchlistDialog({
     }
   }
 
-  const lastSyncFormatted =
+  const lastImportFormatted =
     formatDateTime(config?.lastWatchlistSyncAt ?? null, language, {
       dateStyle: 'medium',
       timeStyle: 'short',
     }) || null;
-  const statusVariant =
-    config?.lastWatchlistSyncStatus === 'OK'
-      ? 'secondary'
-      : config?.lastWatchlistSyncStatus === 'BLOCKED' ||
-          config?.lastWatchlistSyncStatus === 'ERROR'
-        ? 'destructive'
-        : 'outline';
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -142,31 +119,20 @@ export function StreamingWatchlistDialog({
           <DialogDescription>{dCopy.description}</DialogDescription>
         </DialogHeader>
 
-        {/* Last sync status summary */}
+        {/* Last CSV import status summary */}
         <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-foreground">{dCopy.lastSyncHeading}</span>
-            {config?.lastWatchlistSyncStatus && (
-              <Badge variant={statusVariant}>
+            {config?.lastWatchlistSyncStatus === 'OK' && (
+              <Badge variant="secondary">
                 {copy.sourceStatusLabels[config.lastWatchlistSyncStatus]}
               </Badge>
             )}
           </div>
-          {lastSyncFormatted ? (
-            <div className="mt-1 space-y-1 text-muted-foreground">
-              <p>
-                {lastSyncFormatted} •{' '}
-                {config?.lastWatchlistSyncSource === 'CSV_IMPORT'
-                  ? dCopy.sourceCsv
-                  : dCopy.sourceUrl}
-              </p>
-              {config?.lastWatchlistSyncError && (
-                <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
-                  <ShieldAlert aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{config.lastWatchlistSyncError}</span>
-                </p>
-              )}
-            </div>
+          {lastImportFormatted ? (
+            <p className="mt-1 text-muted-foreground">
+              {lastImportFormatted} • {dCopy.sourceCsv}
+            </p>
           ) : (
             <p className="mt-1 text-muted-foreground">{dCopy.noSyncYet}</p>
           )}
@@ -220,76 +186,27 @@ export function StreamingWatchlistDialog({
           )}
         </section>
 
-        {/* Public URL Config Form */}
+        {/* Catalog Settings Form */}
         <form onSubmit={(event) => void handleSave(event)} className="space-y-3 border-t border-border pt-3">
           <div className="space-y-1.5">
-            <Label htmlFor="imdb-watchlist-url">{dCopy.urlLabel}</Label>
+            <Label htmlFor="streaming-min-rating">{dCopy.minRatingLabel}</Label>
             <Input
-              id="imdb-watchlist-url"
-              type="url"
-              value={effectiveUrl}
+              id="streaming-min-rating"
+              type="number"
+              min={0}
+              max={10}
+              step={0.1}
+              value={effectiveMinRating}
               onChange={(event) => {
-                setUrlDraft(event.target.value);
+                setMinRatingDraft(event.target.value);
               }}
-              placeholder="https://www.imdb.com/pt/user/.../watchlist/"
-              required
             />
-            <p className="text-[11px] text-muted-foreground">{dCopy.urlHelp}</p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="streaming-min-rating">{dCopy.minRatingLabel}</Label>
-              <Input
-                id="streaming-min-rating"
-                type="number"
-                min={0}
-                max={10}
-                step={0.1}
-                value={effectiveMinRating}
-                onChange={(event) => {
-                  setMinRatingDraft(event.target.value);
-                }}
-              />
-            </div>
-
-            <div className="flex flex-col justify-center">
-              <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-foreground">
-                <Checkbox
-                  checked={effectiveAutoSync}
-                  onChange={(event) => {
-                    setAutoSyncDraft(event.target.checked);
-                  }}
-                  className="mt-0.5"
-                />
-                <span>
-                  {dCopy.autoSyncLabel}
-                  <span className="mt-0.5 block font-normal text-muted-foreground">
-                    {dCopy.autoSyncHelp}
-                  </span>
-                </span>
-              </label>
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button type="submit" variant="secondary" disabled={isSavingConfig}>
               {isSavingConfig && <Loader2 aria-hidden="true" className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               {dCopy.saveConfig}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isSyncRunning}
-              onClick={() => void onSyncWatchlistUrl()}
-              className="gap-1.5"
-            >
-              {isSyncRunning ? (
-                <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
-              )}
-              <span>{dCopy.syncUrlNow}</span>
             </Button>
           </div>
         </form>

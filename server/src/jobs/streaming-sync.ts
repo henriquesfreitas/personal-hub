@@ -66,7 +66,6 @@ export async function runStreamingSyncTask(
         unviewedCatalogTitles: catalogRows.filter((r) => !r.isViewed).length,
         totalWatchlistTitles: watchlistRows.length,
         availableWatchlistTitles,
-        watchlistAutoSyncEnabled: config.watchlistAutoSyncEnabled,
         lastWatchlistSyncStatus: config.lastWatchlistSyncStatus,
         latestRun,
       }),
@@ -88,7 +87,6 @@ export async function runStreamingSyncTask(
     `[streaming] Finished run ${summary.runId}: status=${summary.status}, ` +
       `sources=${String(summary.sourcesSucceededCount)}/${String(summary.sourcesCheckedCount)}, ` +
       `catalogFetched=${String(summary.catalogTitlesFetchedCount)}, ` +
-      `watchlistFetched=${String(summary.watchlistTitlesFetchedCount)}, ` +
       `newCatalog=${String(summary.newCatalogTitlesCount)}, ` +
       `newWatchlistMatches=${String(summary.newWatchlistMatchesCount)}, ` +
       `telegramNotified=${String(summary.telegramNotified)}`,

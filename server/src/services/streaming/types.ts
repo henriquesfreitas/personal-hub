@@ -5,7 +5,7 @@ import type {
   StreamingSyncStatus,
 } from '../../generated/prisma/client.js';
 
-export type StreamingSyncScope = 'ALL' | 'CATALOG' | 'WATCHLIST';
+export type StreamingSyncScope = 'ALL' | 'CATALOG';
 
 export interface NormalizedCatalogTitle {
   imdbId: string | null;
@@ -60,12 +60,6 @@ export interface CatalogSliceFetchResult {
   mediaType: StreamingMediaType;
   sourceLog: StreamingSourceLogEntry;
   items: NormalizedCatalogTitle[];
-}
-
-export interface WatchlistFetchResult {
-  sourceLog: StreamingSourceLogEntry;
-  items: NormalizedWatchlistTitle[];
-  totalReportedCount: number | null;
 }
 
 export interface WatchlistAvailabilityLookupResult {

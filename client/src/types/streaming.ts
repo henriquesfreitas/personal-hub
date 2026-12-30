@@ -11,7 +11,7 @@ export type StreamingSortBy =
   | 'YEAR_DESC'
   | 'TITLE_ASC'
   | 'WATCHLIST_POS';
-export type StreamingSyncScope = 'ALL' | 'CATALOG' | 'WATCHLIST';
+export type StreamingSyncScope = 'ALL' | 'CATALOG';
 
 export interface StreamingTitleItem {
   id: string;
@@ -49,8 +49,6 @@ export interface StreamingTitleItem {
 
 export interface StreamingConfig {
   id: string;
-  imdbWatchlistUrl: string;
-  watchlistAutoSyncEnabled: boolean;
   minImdbRating: number;
   lastWatchlistSyncAt: string | null;
   lastWatchlistSyncSource: string | null;
@@ -120,9 +118,7 @@ export interface UpdateStreamingTitlePayload {
 }
 
 export interface UpdateStreamingConfigPayload {
-  imdbWatchlistUrl?: string;
-  watchlistAutoSyncEnabled?: boolean;
-  minImdbRating?: number;
+  minImdbRating: number;
 }
 
 export interface TriggerStreamingSyncResponse {

@@ -117,12 +117,10 @@ const sampleRuns: StreamingSyncRun[] = [
 
 const sampleConfig: StreamingConfig = {
   id: 'cfg-1',
-  imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
-  watchlistAutoSyncEnabled: true,
   minImdbRating: 7.0,
   lastWatchlistSyncAt: '2026-12-20T12:00:00.000Z',
   lastWatchlistSyncStatus: 'OK',
-  lastWatchlistSyncSource: 'URL_AUTO',
+  lastWatchlistSyncSource: 'CSV_IMPORT',
   lastWatchlistSyncError: null,
   updatedAt: '2026-12-20T12:00:00.000Z',
 };
@@ -244,10 +242,9 @@ describe('StreamingSyncLogsDialog', () => {
 });
 
 describe('StreamingWatchlistDialog', () => {
-  it('saves watchlist config, triggers URL sync, and handles CSV upload', async () => {
+  it('saves streaming config and handles CSV upload', async () => {
     const user = userEvent.setup();
     const onSaveConfig = vi.fn().mockResolvedValue(undefined);
-    const onSyncWatchlistUrl = vi.fn().mockResolvedValue(undefined);
     const onImportCsv = vi.fn().mockResolvedValue({
       importedCount: 5,
       matchedOnStreamingCount: 2,
@@ -261,11 +258,9 @@ describe('StreamingWatchlistDialog', () => {
         onOpenChange={vi.fn()}
         config={sampleConfig}
         language="en"
-        isSyncRunning={false}
         isSavingConfig={false}
         isImportingCsv={false}
         onSaveConfig={onSaveConfig}
-        onSyncWatchlistUrl={onSyncWatchlistUrl}
         onImportCsv={onImportCsv}
       />,
     );
@@ -277,8 +272,6 @@ describe('StreamingWatchlistDialog', () => {
     await user.click(screen.getByRole('button', { name: /Save settings/i }));
 
     expect(onSaveConfig).toHaveBeenCalledWith({
-      imdbWatchlistUrl: sampleConfig.imdbWatchlistUrl,
-      watchlistAutoSyncEnabled: true,
       minImdbRating: 7.5,
     });
     expect(mocks.toastSuccess).toHaveBeenCalled();

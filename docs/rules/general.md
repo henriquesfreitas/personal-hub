@@ -29,7 +29,7 @@ Applies to modules using Gemini for candidate/event/coupon verification (Concurs
 
 ## Shared outbound fetch, SSRF & anti-bot policy
 
-Applies to modules that fetch external user-configured or third-party web pages (Promotions, Concursos detail pages, Streaming IMDb Watchlist):
+Applies to modules that fetch external user-configured or third-party web pages (Promotions, Concursos detail pages):
 
 - **SSRF protection**: only public HTTP/HTTPS hosts on ports 80/443 without embedded credentials are accepted, every initial request and manual redirect hop resolves exclusively to global unicast public IP addresses (IP-pinned at socket-connect time via `undici` + `ipaddr.js`), and response bodies are size-bounded (module rules may further restrict scheme or hostnames).
 - **No anti-bot bypassing**: CAPTCHA, AWS WAF, and anti-bot challenge responses are never bypassed. They are recorded transparently as `BLOCKED`.

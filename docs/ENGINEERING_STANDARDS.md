@@ -63,7 +63,7 @@ This repository is **public**. Never commit sensitive or personally identifying 
 
 ### SSRF, outbound HTTP & archives
 - Always route untrusted/external page fetches through `lib/http-safe.ts` (`fetchWithSsrfRedirects`, IP-pinned dispatcher, `ipaddr.js` global-unicast check, ports `80`/`443` only, `https:` preferred).
-- Restrict third-party scraped detail fetches to explicit portal domain allowlists (e.g. Concursos portals, IMDb hosts).
+- Restrict third-party scraped detail fetches to explicit portal domain allowlists (e.g. Concursos portals).
 - Bound every response body/JSON read and use async decompression with explicit `maxOutputLength` for archives (e.g. CVM ZIPs).
 
 ### Public endpoints, Nginx & LLM safety

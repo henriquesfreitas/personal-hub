@@ -150,7 +150,6 @@ export interface StreamingStdoutSummary {
   unviewedCatalogTitles: number;
   totalWatchlistTitles: number;
   availableWatchlistTitles: readonly NotifiableWatchlistTitle[];
-  watchlistAutoSyncEnabled: boolean;
   lastWatchlistSyncStatus: StreamingSourceStatus | null;
   latestRun: {
     status: StreamingSyncStatus;
@@ -182,7 +181,7 @@ export function formatStreamingStatusStdout(summary: StreamingStdoutSummary): st
 
   lines.push(
     `Catálogo 7+: ${String(summary.totalCatalogTitles)} título(s) (${String(summary.unviewedCatalogTitles)} não visto(s))`,
-    `IMDb Watchlist: ${String(summary.totalWatchlistTitles)} título(s) | auto-sync=${summary.watchlistAutoSyncEnabled ? 'ON' : 'OFF'} | status=${summary.lastWatchlistSyncStatus ?? 'N/A'}`,
+    `IMDb Watchlist (CSV): ${String(summary.totalWatchlistTitles)} título(s) | status=${summary.lastWatchlistSyncStatus ?? 'N/A'}`,
   );
 
   if (summary.availableWatchlistTitles.length > 0) {

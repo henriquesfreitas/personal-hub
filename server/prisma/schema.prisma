@@ -681,15 +681,13 @@ model StreamingTitle {
 }
 
 model StreamingConfig {
-  id                       String                 @id @default("default") @db.VarChar(40)
-  imdbWatchlistUrl         String                 @default("https://www.imdb.com/user/ur0000000/watchlist/") @db.VarChar(500)
-  watchlistAutoSyncEnabled Boolean                @default(true)
-  minImdbRating            Decimal                @default(7.0) @db.Decimal(3, 1)
-  lastWatchlistSyncAt      DateTime?
-  lastWatchlistSyncSource  String?                @db.VarChar(30)
-  lastWatchlistSyncStatus  StreamingSourceStatus?
-  lastWatchlistSyncError   String?                @db.VarChar(500)
-  updatedAt                DateTime               @updatedAt
+  id                      String                 @id @default("default") @db.VarChar(40)
+  minImdbRating           Decimal                @default(7.0) @db.Decimal(3, 1)
+  lastWatchlistSyncAt     DateTime?
+  lastWatchlistSyncSource String?                @db.VarChar(30)
+  lastWatchlistSyncStatus StreamingSourceStatus?
+  lastWatchlistSyncError  String?                @db.VarChar(500)
+  updatedAt               DateTime               @updatedAt
 
   @@map("streaming_config")
 }

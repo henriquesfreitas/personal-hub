@@ -302,7 +302,6 @@ describe('streaming-sync job', () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     mockEnsureStreamingConfig.mockResolvedValueOnce({
       minImdbRating: 7.0,
-      watchlistAutoSyncEnabled: true,
       lastWatchlistSyncStatus: 'OK',
     });
     const prisma = {

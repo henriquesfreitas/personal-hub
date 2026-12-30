@@ -101,13 +101,11 @@ const sampleResponse: StreamingTitlesResponse = {
   unreadWatchlistNotifications: [],
   config: {
     id: 'default',
-    imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
-    watchlistAutoSyncEnabled: true,
     minImdbRating: 7.0,
     lastWatchlistSyncAt: '2026-12-20T12:00:00.000Z',
-    lastWatchlistSyncSource: 'URL',
-    lastWatchlistSyncStatus: 'BLOCKED',
-    lastWatchlistSyncError: 'IMDb blocked automated fetch',
+    lastWatchlistSyncSource: 'CSV_IMPORT',
+    lastWatchlistSyncStatus: 'OK',
+    lastWatchlistSyncError: null,
     updatedAt: '2026-12-20T12:00:00.000Z',
   },
   activeRun: null,
@@ -173,7 +171,7 @@ describe('StreamingPage', () => {
     });
   });
 
-  it('switches to IMDb Watchlist tab, displays BLOCKED banner, and supports CSV import', async () => {
+  it('switches to IMDb Watchlist tab and supports CSV import via Watchlist & CSV dialog', async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -186,9 +184,8 @@ describe('StreamingPage', () => {
         expect.any(AbortSignal),
       );
     });
-    expect(screen.getByText(/IMDb blocked the last automated watchlist fetch/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Upload CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Watchlist & CSV' }));
     const dialog = screen.getByRole('dialog');
     const fileInput = within(dialog).getByLabelText('Choose IMDb .csv file');
     const csvFile = new File(['Const,Title\ntt0903747,Breaking Bad'], 'watchlist.csv', {

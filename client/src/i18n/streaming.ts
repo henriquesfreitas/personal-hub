@@ -89,9 +89,6 @@ export const streamingCopy = {
       minutesSuffix: 'min',
       ratingNa: 'N/A',
     },
-    watchlistBlockedBanner:
-      'IMDb blocked the last automated watchlist fetch (anti-bot/WAF challenge). Upload your IMDb Watchlist CSV export in "Watchlist & CSV" to keep this tab synced reliably.',
-    openCsvImport: 'Upload CSV',
     notifications: {
       bannerAriaLabel: 'New watchlist titles available on streaming',
       bannerTitle: (n: number) =>
@@ -115,22 +112,15 @@ export const streamingCopy = {
       dismissError: 'Could not dismiss notifications.',
     },
     watchlistDialog: {
-      title: 'IMDb Watchlist Settings & CSV Import',
+      title: 'IMDb Watchlist CSV Import & Settings',
       description:
-        'Configure your public IMDb watchlist URL for direct sync or upload an IMDb CSV export (recommended when IMDb serves WAF challenges).',
-      urlLabel: 'Public IMDb Watchlist URL',
-      urlHelp: 'Must be an https://imdb.com or https://www.imdb.com URL.',
-      autoSyncLabel: 'Auto-sync watchlist URL during daily cron',
-      autoSyncHelp:
-        'Turn this off if you rely on CSV exports so daily scheduled runs do not send BLOCKED alert notifications.',
+        'Upload your IMDb Watchlist CSV export to match titles against HBO Max and Globoplay, and adjust catalog settings.',
       minRatingLabel: 'Catalog minimum IMDb rating',
       saveConfig: 'Save settings',
-      configSaved: 'Watchlist settings saved.',
-      configSaveError: 'Could not save watchlist settings.',
-      syncUrlNow: 'Sync URL now',
-      lastSyncHeading: 'Last watchlist sync',
-      noSyncYet: 'No watchlist sync recorded yet.',
-      sourceUrl: 'Public URL',
+      configSaved: 'Streaming settings saved.',
+      configSaveError: 'Could not save streaming settings.',
+      lastSyncHeading: 'Last CSV import',
+      noSyncYet: 'No IMDb Watchlist CSV imported yet.',
       sourceCsv: 'CSV Export',
       csvHeading: '1-Click IMDb CSV Export Import',
       csvInstructions:
@@ -146,7 +136,7 @@ export const streamingCopy = {
     },
     logsDialog: {
       title: 'Streaming Sync Logs',
-      description: 'Inspect recent sync executions and per-source status across JustWatch BR and IMDb.',
+      description: 'Inspect recent sync executions and per-source status across JustWatch BR.',
       noRuns: 'No sync runs have been recorded yet.',
       sourcesOk: (ok: number, total: number) => `${String(ok)}/${String(total)} sources OK`,
       catalogFetched: (n: number) => `${String(n)} catalog fetched`,
@@ -187,7 +177,7 @@ export const streamingCopy = {
     emptyCatalogTitle: 'No titles match these filters',
     emptyCatalogHint: 'Try lowering the minimum IMDb votes filter, switching to All/Viewed, or clicking "Sync now".',
     emptyWatchlistTitle: 'Your IMDb Watchlist tab is empty',
-    emptyWatchlistHint: 'Open "Watchlist & CSV" to upload your IMDb Watchlist CSV export or sync your public URL.',
+    emptyWatchlistHint: 'Open "Watchlist & CSV" to upload your IMDb Watchlist CSV export.',
     paginationSummary: (page: number, totalPages: number, total: number) =>
       `Page ${String(page)} of ${String(totalPages)} (${String(total)} titles)`,
     showingProgress: (loaded: number, total: number) =>
@@ -276,9 +266,6 @@ export const streamingCopy = {
       minutesSuffix: 'min',
       ratingNa: 'N/A',
     },
-    watchlistBlockedBanner:
-      'O IMDb bloqueou a última tentativa automática (desafio anti-bot/WAF). Envie o CSV exportado da sua Watchlist em "Watchlist e CSV" para manter esta aba atualizada com confiabilidade.',
-    openCsvImport: 'Enviar CSV',
     notifications: {
       bannerAriaLabel: 'Novos títulos da Watchlist disponíveis no streaming',
       bannerTitle: (n: number) =>
@@ -302,22 +289,15 @@ export const streamingCopy = {
       dismissError: 'Não foi possível dispensar as notificações.',
     },
     watchlistDialog: {
-      title: 'Configurações da Watchlist IMDb e Importação CSV',
+      title: 'Importação CSV da Watchlist IMDb e Configurações',
       description:
-        'Configure a URL pública da sua Watchlist do IMDb ou envie um arquivo CSV exportado (recomendado quando o IMDb bloqueia com WAF).',
-      urlLabel: 'URL pública da Watchlist IMDb',
-      urlHelp: 'Deve ser uma URL https://imdb.com ou https://www.imdb.com.',
-      autoSyncLabel: 'Sincronizar URL automaticamente no cron diário',
-      autoSyncHelp:
-        'Desative se você usar importação CSV para evitar alertas diários de BLOQUEIO.',
+        'Envie o arquivo CSV exportado da sua Watchlist do IMDb para cruzar com HBO Max e Globoplay e ajuste as configurações do catálogo.',
       minRatingLabel: 'Nota mínima IMDb do catálogo',
       saveConfig: 'Salvar configurações',
-      configSaved: 'Configurações da watchlist salvas.',
+      configSaved: 'Configurações de streaming salvas.',
       configSaveError: 'Não foi possível salvar as configurações.',
-      syncUrlNow: 'Sincronizar URL agora',
-      lastSyncHeading: 'Última sincronização da watchlist',
-      noSyncYet: 'Nenhuma sincronização da watchlist registrada ainda.',
-      sourceUrl: 'URL pública',
+      lastSyncHeading: 'Última importação CSV',
+      noSyncYet: 'Nenhum CSV da Watchlist IMDb importado ainda.',
       sourceCsv: 'CSV exportado',
       csvHeading: 'Importação rápida por CSV do IMDb',
       csvInstructions:
@@ -335,7 +315,7 @@ export const streamingCopy = {
     logsDialog: {
       title: 'Logs de Sincronização de Streaming',
       description:
-        'Acompanhe execuções recentes e o status individual de cada fonte (JustWatch BR e IMDb).',
+        'Acompanhe execuções recentes e o status individual de cada fonte (JustWatch BR).',
       noRuns: 'Nenhuma sincronização registrada ainda.',
       sourcesOk: (ok: number, total: number) => `${String(ok)}/${String(total)} fontes OK`,
       catalogFetched: (n: number) => `${String(n)} do catálogo`,
@@ -378,7 +358,7 @@ export const streamingCopy = {
       'Tente reduzir o mínimo de votos do IMDb, alternar para Todos/Vistos ou clicar em "Sincronizar agora".',
     emptyWatchlistTitle: 'Sua aba Watchlist IMDb está vazia',
     emptyWatchlistHint:
-      'Abra "Watchlist e CSV" para enviar o CSV exportado do IMDb ou sincronizar sua URL pública.',
+      'Abra "Watchlist e CSV" para enviar o CSV exportado do IMDb.',
     paginationSummary: (page: number, totalPages: number, total: number) =>
       `Página ${String(page)} de ${String(totalPages)} (${String(total)} títulos)`,
     showingProgress: (loaded: number, total: number) =>

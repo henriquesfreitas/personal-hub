@@ -133,7 +133,6 @@ describe('streaming-notification-service', () => {
       unviewedCatalogTitles: 30,
       totalWatchlistTitles: 5,
       availableWatchlistTitles: [],
-      watchlistAutoSyncEnabled: false,
       lastWatchlistSyncStatus: 'OK',
       latestRun: {
         status: 'SUCCESS',
@@ -145,7 +144,7 @@ describe('streaming-notification-service', () => {
       },
     });
     expect(stdout).toContain('42 título(s)');
-    expect(stdout).toContain('auto-sync=OFF');
+    expect(stdout).toContain('IMDb Watchlist (CSV): 5 título(s)');
   });
 
   it('detects whether Telegram credentials are configured', () => {

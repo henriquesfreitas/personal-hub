@@ -40,15 +40,13 @@ interface FakeTitleRow {
   updatedAt: Date;
 }
 
-function createFakeDb(initialTitles: FakeTitleRow[] = [], autoSyncEnabled = true) {
+function createFakeDb(initialTitles: FakeTitleRow[] = []) {
   let nextId = initialTitles.length + 1;
   const rows = initialTitles.map((row) => ({ ...row, platforms: [...row.platforms], genres: [...row.genres] }));
   const runs: Array<Record<string, unknown>> = [];
   const sourceLogs: Array<Record<string, unknown>> = [];
   let config = {
     id: 'default',
-    imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
-    watchlistAutoSyncEnabled: autoSyncEnabled,
     minImdbRating: 7.0,
     lastWatchlistSyncAt: null as Date | null,
     lastWatchlistSyncSource: null as string | null,
@@ -307,26 +305,12 @@ describe('streaming-sync-service', () => {
         // Globoplay SERIES fails -> Globoplay flags MUST NOT be pruned!
         return makeSlice('GLOBOPLAY', 'SERIES', 'ERROR', []);
       },
-      // Watchlist is BLOCKED -> inWatchlist flags MUST NOT be pruned!
-      fetchWatchlistImpl: async () => ({
-        items: [],
-        totalReportedCount: null,
-        sourceLog: {
-          sourceKey: 'imdb_watchlist',
-          sourceName: 'IMDb Public Watchlist',
-          status: 'BLOCKED',
-          httpStatus: 202,
-          itemsFetched: 0,
-          itemsMatched: 0,
-          durationMs: 25,
-          warningMessage: null,
-          errorMessage: 'Blocked by WAF',
-        },
-      }),
       lookupAvailabilityImpl: async () => ({ matches: [], checkedCount: 0, errorMessage: null }),
     });
 
     expect(summary.status).toBe('PARTIAL');
+    expect(summary.sourcesCheckedCount).toBe(4);
+    expect(summary.watchlistTitlesFetchedCount).toBe(0);
 
     const updatedFirst = fake.rows.find((r) => r.id === 'existing-1')!;
     expect(updatedFirst.imdbId).toBe('tt1000000');
@@ -340,24 +324,61 @@ describe('streaming-sync-service', () => {
     const globoShow = fake.rows.find((r) => r.id === 'existing-globo-only')!;
     expect(globoShow.platforms).toContain('GLOBOPLAY');
     expect(globoShow.inWatchlist).toBe(true);
-    expect(fake.getConfig().lastWatchlistSyncStatus).toBe('BLOCKED');
+    expect(fake.sourceLogs.some((log) => log['sourceKey'] === 'imdb_watchlist')).toBe(false);
   });
 
-  it('skips watchlist URL fetch on scheduled runs when watchlistAutoSyncEnabled is false', async () => {
-    const fake = createFakeDb([], false);
-    const fetchWatchlistSpy = vi.fn();
+  it('syncs catalogs cleanly without fetching IMDb public URLs and refreshes CSV-imported watchlist availability', async () => {
+    const importedAt = new Date('2026-10-01T12:00:00Z');
+    const fake = createFakeDb([
+      {
+        id: 'csv-wl-1',
+        imdbId: 'tt0555555',
+        justwatchId: null,
+        title: 'CSV Watchlist Movie',
+        originalTitle: 'CSV Watchlist Movie',
+        mediaType: 'MOVIE',
+        releaseYear: 2023,
+        imdbRating: 6.8,
+        imdbVotes: 5000,
+        runtimeMinutes: 100,
+        genres: ['Comedy'],
+        synopsis: null,
+        posterUrl: null,
+        imdbUrl: 'https://www.imdb.com/title/tt0555555/',
+        justwatchUrl: null,
+        platforms: [],
+        hboMaxUrl: null,
+        globoplayUrl: null,
+        inWatchlist: true,
+        watchlistPosition: 1,
+        watchlistAddedAt: importedAt,
+        watchlistAvailableAt: null,
+        watchlistAvailableNotifiedAt: null,
+        watchlistAvailableSeenAt: null,
+        isViewed: false,
+        viewedAt: null,
+        notes: null,
+        catalogFirstSeenAt: null,
+        catalogLastSeenAt: null,
+        createdAt: importedAt,
+        updatedAt: importedAt,
+      },
+    ]);
+    const lookupSpy = vi.fn(async () => ({ matches: [], checkedCount: 1, errorMessage: null }));
 
     const summary = await runStreamingSync(fake.db, {
       trigger: 'SCHEDULED',
       scope: 'ALL',
       resolvePackagesImpl: async () => ({ HBO_MAX: ['mxx'], GLOBOPLAY: ['glb'], warningMessage: null }),
       fetchCatalogSliceImpl: async (platform, mediaType) => makeSlice(platform, mediaType, 'OK', []),
-      fetchWatchlistImpl: fetchWatchlistSpy,
-      lookupAvailabilityImpl: async () => ({ matches: [], checkedCount: 0, errorMessage: null }),
+      lookupAvailabilityImpl: lookupSpy,
     });
 
-    expect(fetchWatchlistSpy).not.toHaveBeenCalled();
     expect(summary.status).toBe('SUCCESS');
+    expect(summary.sourcesCheckedCount).toBe(4);
+    expect(summary.sourcesSucceededCount).toBe(4);
+    expect(lookupSpy).toHaveBeenCalledOnce();
+    expect(fake.rows[0]?.inWatchlist).toBe(true);
   });
 
   it('imports IMDb Watchlist CSV authoritatively and preserves viewed state while checking availability', async () => {
@@ -528,7 +549,7 @@ describe('streaming-sync-service', () => {
         createdAt: initialDate,
         updatedAt: initialDate,
       },
-    ], false);
+    ]);
 
     const telegramFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok', { status: 200 }));
 

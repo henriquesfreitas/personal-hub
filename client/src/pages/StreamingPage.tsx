@@ -217,9 +217,9 @@ export function StreamingPage(): React.JSX.Element {
     }
   }
 
-  async function handleTriggerSync(scope: 'ALL' | 'WATCHLIST' = 'ALL'): Promise<void> {
+  async function handleTriggerSync(): Promise<void> {
     try {
-      await triggerSyncMutation.mutateAsync(scope);
+      await triggerSyncMutation.mutateAsync('ALL');
       toast.success(copy.syncStartedToast);
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : '';
@@ -318,7 +318,7 @@ export function StreamingPage(): React.JSX.Element {
             <Button
               type="button"
               disabled={isSyncRunning}
-              onClick={() => void handleTriggerSync('ALL')}
+              onClick={() => void handleTriggerSync()}
               className="gap-1.5"
             >
               {isSyncRunning ? (
@@ -347,11 +347,7 @@ export function StreamingPage(): React.JSX.Element {
           activeView={activeView}
           counts={counts}
           unreadNotificationCount={unreadWatchlistNotifications.length}
-          config={config}
           onViewChange={handleViewChange}
-          onOpenWatchlistDialog={() => {
-            setWatchlistDialogOpen(true);
-          }}
         />
 
         <StreamingFilterBar
@@ -449,11 +445,9 @@ export function StreamingPage(): React.JSX.Element {
         onOpenChange={setWatchlistDialogOpen}
         config={config}
         language={language}
-        isSyncRunning={isSyncRunning}
         isSavingConfig={updateConfigMutation.isPending}
         isImportingCsv={importCsvMutation.isPending}
         onSaveConfig={handleSaveConfig}
-        onSyncWatchlistUrl={() => handleTriggerSync('WATCHLIST')}
         onImportCsv={handleImportCsv}
       />
 

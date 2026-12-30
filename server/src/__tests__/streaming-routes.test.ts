@@ -47,8 +47,6 @@ function createMockDb() {
 
   const config = {
     id: 'default',
-    imdbWatchlistUrl: 'https://www.imdb.com/user/ur0000000/watchlist/',
-    watchlistAutoSyncEnabled: true,
     minImdbRating: 7.0,
     lastWatchlistSyncAt: null,
     lastWatchlistSyncSource: null,
@@ -189,7 +187,7 @@ describe('streaming-routes', () => {
     expect(notFound.status).toBe(404);
   });
 
-  it('validates IMDb watchlist URL on PUT /config', async () => {
+  it('validates minImdbRating on PUT /config', async () => {
     const { db } = createMockDb();
     const app = express();
     app.use(express.json());
@@ -198,26 +196,31 @@ describe('streaming-routes', () => {
 
     const bad = await request(app)
       .put('/api/streaming/config')
-      .send({ imdbWatchlistUrl: 'https://evil.example.com/watchlist' });
+      .send({ minImdbRating: 11 });
     expect(bad.status).toBe(400);
+
+    const empty = await request(app).put('/api/streaming/config').send({});
+    expect(empty.status).toBe(400);
 
     const ok = await request(app)
       .put('/api/streaming/config')
-      .send({
-        imdbWatchlistUrl: 'https://www.imdb.com/pt/user/ur999999/watchlist/',
-        watchlistAutoSyncEnabled: false,
-      });
+      .send({ minImdbRating: 7.5 });
     expect(ok.status).toBe(200);
-    expect(ok.body.watchlistAutoSyncEnabled).toBe(false);
+    expect(ok.body.minImdbRating).toBe(7.5);
   });
 
-  it('returns 202 Accepted on POST /sync and 409 when a run is already active', async () => {
+  it('returns 202 Accepted on POST /sync, rejects WATCHLIST scope, and returns 409 when a run is already active', async () => {
     const { db, mocks } = createMockDb();
     const executeSync = vi.fn(async () => ({}));
     const app = express();
     app.use(express.json());
     app.use('/api/streaming', createStreamingRouter({ db, executeSync }));
     app.use(errorHandler);
+
+    const invalidScope = await request(app)
+      .post('/api/streaming/sync')
+      .send({ scope: 'WATCHLIST' });
+    expect(invalidScope.status).toBe(400);
 
     const started = await request(app).post('/api/streaming/sync').send({ scope: 'ALL' });
     expect(started.status).toBe(202);

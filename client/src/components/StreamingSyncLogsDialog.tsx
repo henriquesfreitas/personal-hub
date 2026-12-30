@@ -142,9 +142,11 @@ export function StreamingSyncLogsDialog({
                   <span className="text-muted-foreground">
                     • {lCopy.catalogFetched(selectedRun.catalogTitlesFetchedCount)}
                   </span>
-                  <span className="text-muted-foreground">
-                    • {lCopy.watchlistFetched(selectedRun.watchlistTitlesFetchedCount)}
-                  </span>
+                  {selectedRun.watchlistTitlesFetchedCount > 0 && (
+                    <span className="text-muted-foreground">
+                      • {lCopy.watchlistFetched(selectedRun.watchlistTitlesFetchedCount)}
+                    </span>
+                  )}
                   <span className="text-muted-foreground">
                     • {lCopy.newCatalog(selectedRun.newCatalogTitlesCount)}
                   </span>

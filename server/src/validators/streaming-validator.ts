@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { validateImdbWatchlistUrl } from '../services/streaming/imdb-watchlist-service.js';
 
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
 
@@ -37,38 +36,13 @@ export const updateStreamingTitleSchema = z
     message: 'At least one updatable field must be provided',
   });
 
-export const updateStreamingConfigSchema = z
-  .object({
-    imdbWatchlistUrl: z
-      .string()
-      .trim()
-      .min(1)
-      .max(500)
-      .superRefine((value, ctx) => {
-        try {
-          validateImdbWatchlistUrl(value);
-        } catch (error: unknown) {
-          ctx.addIssue({
-            code: 'custom',
-            message: error instanceof Error ? error.message : 'Invalid IMDb watchlist URL',
-          });
-        }
-      })
-      .optional(),
-    watchlistAutoSyncEnabled: z.boolean().optional(),
-    minImdbRating: z.number().min(0).max(10).optional(),
-  })
-  .refine(
-    (data) =>
-      data.imdbWatchlistUrl !== undefined ||
-      data.watchlistAutoSyncEnabled !== undefined ||
-      data.minImdbRating !== undefined,
-    { message: 'At least one config field must be provided' },
-  );
+export const updateStreamingConfigSchema = z.object({
+  minImdbRating: z.number().min(0).max(10),
+});
 
 export const triggerStreamingSyncSchema = z
   .object({
-    scope: z.enum(['ALL', 'CATALOG', 'WATCHLIST']).optional().default('ALL'),
+    scope: z.enum(['ALL', 'CATALOG']).optional().default('ALL'),
   })
   .optional()
   .default({ scope: 'ALL' });
