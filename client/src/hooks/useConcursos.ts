@@ -6,6 +6,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import {
+  dismissConcursoNotifications,
   fetchConcursoRuns,
   fetchConcursos,
   triggerConcursoSearch,
@@ -15,12 +16,15 @@ import type {
   ConcursoItem,
   ConcursoRunsResponse,
   ConcursosListResponse,
+  DismissConcursoNotificationsResponse,
   ListConcursosFilters,
   TriggerConcursoRunResponse,
   UpdateConcursoPayload,
 } from '../types/concurso';
-import { concursosKeys } from './query-keys';
+import { concursosKeys, notificationsKeys } from './query-keys';
 import { usePollingJobRuns } from './usePollingJobRuns';
+
+const NOTIFICATIONS_INVALIDATE_KEYS = [notificationsKeys.summary] as const;
 
 export { concursosKeys };
 
@@ -44,6 +48,7 @@ export function useConcursoRuns(
     queryKey: concursosKeys.runs,
     queryFn: fetchConcursoRuns,
     invalidateKey: concursosKeys.all,
+    extraInvalidateKeys: NOTIFICATIONS_INVALIDATE_KEYS,
     onRunCompleted,
   });
 }
@@ -59,6 +64,23 @@ export function useUpdateConcurso(): UseMutationResult<
     mutationFn: ({ id, payload }) => updateConcurso(id, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: concursosKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
+    },
+  });
+}
+
+export function useDismissConcursoNotifications(): UseMutationResult<
+  DismissConcursoNotificationsResponse,
+  Error,
+  string[] | undefined
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation<DismissConcursoNotificationsResponse, Error, string[] | undefined>({
+    mutationFn: (ids) => dismissConcursoNotifications(ids),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: concursosKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }

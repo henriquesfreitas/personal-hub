@@ -124,6 +124,7 @@ describe('application security responses', () => {
   it('requires authentication on all protected /api resource prefixes', async () => {
     const app = createApp();
     const protectedPaths = [
+      '/api/notifications/summary',
       '/api/investments',
       '/api/investments/plan-comments',
       '/api/orders',

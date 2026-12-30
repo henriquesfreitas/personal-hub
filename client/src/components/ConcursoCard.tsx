@@ -74,10 +74,13 @@ function computeDaysUntil(iso: string | null): number | null {
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 
-function isRecentlyDiscovered(firstSeenAt: string): boolean {
-  const seen = new Date(firstSeenAt);
-  if (Number.isNaN(seen.getTime())) return false;
-  return Date.now() - seen.getTime() <= 7 * 24 * 60 * 60 * 1000;
+function hasUnreadNotification(concurso: ConcursoItem): boolean {
+  return (
+    concurso.status !== 'CLOSED' &&
+    !concurso.isDismissed &&
+    concurso.notificationAt !== null &&
+    concurso.notificationSeenAt === null
+  );
 }
 
 export function ConcursoCard({
@@ -94,7 +97,7 @@ export function ConcursoCard({
   const closedFormatted = formatIsoDate(concurso.closedAt, language);
   const foundFormatted = formatIsoDate(concurso.firstSeenAt, language);
   const daysLeft = concurso.status === 'OPEN' ? computeDaysUntil(concurso.registrationEnd) : null;
-  const isNew = concurso.status !== 'CLOSED' && isRecentlyDiscovered(concurso.firstSeenAt);
+  const isNew = hasUnreadNotification(concurso);
   const nearTubarao = concurso.locationScope === 'SANTA_CATARINA' && isNearTubarao(concurso.city);
   const safeSourceUrl = safeHttpUrl(concurso.sourceUrl);
   const safeEditalUrl = safeHttpUrl(concurso.editalUrl);

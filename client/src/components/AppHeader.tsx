@@ -9,12 +9,14 @@ import {
   type AppHeaderLanguage,
   type AppPageId,
   type InvestmentHeaderAction,
+  type NavNotificationCounts,
 } from '@/components/header/header-types';
 import { useAuth } from '@/contexts/auth-context';
 import { useLanguage } from '@/contexts/language-context';
+import { useNavNotifications } from '@/hooks/useNavNotifications';
 import { APP_ROUTES, hasPermission } from '@/routes/manifest';
 
-export type { AppHeaderLanguage, AppPageId, InvestmentHeaderAction };
+export type { AppHeaderLanguage, AppPageId, InvestmentHeaderAction, NavNotificationCounts };
 
 export interface AppHeaderProps {
   activePage: AppPageId;
@@ -24,6 +26,7 @@ export interface AppHeaderProps {
   onLanguageChange?: (language: AppHeaderLanguage) => void;
   searchSlot?: React.ReactNode;
   investmentActions?: InvestmentHeaderAction[];
+  notificationCounts?: NavNotificationCounts;
 }
 
 export function AppHeader({
@@ -34,6 +37,7 @@ export function AppHeader({
   onLanguageChange: onLanguageChangeProp,
   searchSlot,
   investmentActions = [],
+  notificationCounts: notificationCountsProp,
 }: AppHeaderProps): React.JSX.Element {
   const auth = useAuth();
   const languageContext = useLanguage();
@@ -43,9 +47,18 @@ export function AppHeader({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const copy = HEADER_COPY[language];
+  const fetchedNotificationCounts = useNavNotifications(
+    admin?.permissions,
+    notificationCountsProp === undefined,
+  );
+  const notificationCounts = notificationCountsProp ?? fetchedNotificationCounts;
 
   const visibleNavItems = APP_ROUTES.filter(
     (item) => item.id === activePage || hasPermission(admin?.permissions, item.permission),
+  );
+  const totalVisibleNotifications = visibleNavItems.reduce(
+    (sum, item) => sum + Math.max(0, notificationCounts[item.id] ?? 0),
+    0,
   );
   const userInitial = admin?.username.trim().charAt(0).toUpperCase() || 'U';
   const currentRoute = APP_ROUTES.find((route) => route.id === activePage);
@@ -78,15 +91,26 @@ export function AppHeader({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-10 w-10 shrink-0 rounded-xl bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20 hover:text-white lg:hidden"
+              className="relative h-10 w-10 shrink-0 rounded-xl bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/20 hover:text-white lg:hidden"
               onClick={() => {
                 setMobileMenuOpen(true);
               }}
-              aria-label={copy.openMenu}
+              aria-label={
+                totalVisibleNotifications > 0
+                  ? copy.menuHasNotifications(totalVisibleNotifications)
+                  : copy.openMenu
+              }
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav-drawer"
             >
               <Menu aria-hidden="true" className="h-5 w-5" />
+              {totalVisibleNotifications > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-testid="mobile-menu-notification-dot"
+                  className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-blue-700"
+                />
+              )}
             </Button>
 
             <div className="flex min-w-0 items-center gap-2.5">
@@ -120,6 +144,7 @@ export function AppHeader({
             language={language}
             visibleNavItems={visibleNavItems}
             investmentActions={investmentActions}
+            notificationCounts={notificationCounts}
           />
 
           {/* ── Right Utility Controls ─────────────────────────────────────── */}
@@ -201,6 +226,7 @@ export function AppHeader({
         language={language}
         visibleNavItems={visibleNavItems}
         investmentActions={investmentActions}
+        notificationCounts={notificationCounts}
         username={admin?.username}
         userInitial={userInitial}
         isLoggingOut={isLoggingOut}

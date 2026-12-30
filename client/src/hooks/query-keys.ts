@@ -74,3 +74,8 @@ export const streamingKeys = {
   config: ['streaming', 'config'] as const,
   runs: ['streaming', 'runs'] as const,
 };
+
+export const notificationsKeys = {
+  all: ['notifications'] as const,
+  summary: ['notifications', 'summary'] as const,
+};

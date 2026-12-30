@@ -31,8 +31,10 @@ import type {
   UpdateStreamingTitlePayload,
   WatchlistCsvImportResult,
 } from '../types/streaming';
-import { streamingKeys } from './query-keys';
+import { notificationsKeys, streamingKeys } from './query-keys';
 import { usePollingJobRuns } from './usePollingJobRuns';
+
+const NOTIFICATIONS_INVALIDATE_KEYS = [notificationsKeys.summary] as const;
 
 export { streamingKeys };
 
@@ -83,6 +85,7 @@ export function useStreamingRuns(
     queryKey: streamingKeys.runs,
     queryFn: fetchStreamingRuns,
     invalidateKey: streamingKeys.all,
+    extraInvalidateKeys: NOTIFICATIONS_INVALIDATE_KEYS,
     onRunCompleted,
   });
 }
@@ -102,6 +105,7 @@ export function useUpdateStreamingTitle(): UseMutationResult<
     mutationFn: ({ id, payload }) => updateStreamingTitle(id, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -152,6 +156,7 @@ export function useImportWatchlistCsv(): UseMutationResult<
       importWatchlistCsv(csvText, lookupAvailability ?? true),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -167,6 +172,7 @@ export function useDismissWatchlistNotifications(): UseMutationResult<
     mutationFn: (titleIds) => dismissWatchlistNotifications(titleIds),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: streamingKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }

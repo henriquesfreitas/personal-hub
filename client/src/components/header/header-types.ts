@@ -8,9 +8,15 @@ import {
 } from 'lucide-react';
 import type { AppLanguage } from '@/i18n/language';
 import type { AppRouteId } from '@/routes/manifest';
+import type { NavNotificationCounts } from '@/hooks/useNavNotifications';
 
 export type AppPageId = AppRouteId;
 export type AppHeaderLanguage = AppLanguage;
+export type { NavNotificationCounts };
+
+export function formatNavBadgeCount(count: number): string {
+  return count > 99 ? '99+' : String(count);
+}
 
 export interface InvestmentHeaderAction {
   id: string;
@@ -49,6 +55,12 @@ export const HEADER_COPY = {
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     signedInAs: 'Signed in as',
+    unreadNotifications: (count: number) =>
+      count === 1 ? '1 notification' : `${String(count)} notifications`,
+    menuHasNotifications: (count: number) =>
+      count === 1
+        ? 'Open menu (1 notification)'
+        : `Open menu (${String(count)} notifications)`,
   },
   pt: {
     appTitle: 'Finance Investment Manager',
@@ -70,5 +82,11 @@ export const HEADER_COPY = {
     signOut: 'Sair',
     signingOut: 'Saindo...',
     signedInAs: 'Conectado como',
+    unreadNotifications: (count: number) =>
+      count === 1 ? '1 notificação' : `${String(count)} notificações`,
+    menuHasNotifications: (count: number) =>
+      count === 1
+        ? 'Abrir menu (1 notificação)'
+        : `Abrir menu (${String(count)} notificações)`,
   },
 } as const;

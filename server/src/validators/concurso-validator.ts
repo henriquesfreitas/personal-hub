@@ -30,5 +30,10 @@ export const updateConcursoSchema = z
     { message: 'At least one updatable field must be provided' },
   );
 
+export const dismissConcursoNotificationsSchema = z.object({
+  ids: z.array(z.uuid()).min(1).max(200).optional(),
+});
+
 export type ListConcursosQuery = z.infer<typeof listConcursosQuerySchema>;
 export type UpdateConcursoInput = z.infer<typeof updateConcursoSchema>;
+export type DismissConcursoNotificationsInput = z.infer<typeof dismissConcursoNotificationsSchema>;

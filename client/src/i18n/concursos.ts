@@ -139,6 +139,24 @@ export const concursosCopy = {
     tubaraoRegionBadge: 'Near Tubarão / SC',
     daysRemaining: (days: number) =>
       days === 0 ? 'Closes today' : days === 1 ? '1 day left' : `${String(days)} days left`,
+    notifications: {
+      bannerAriaLabel: 'New public exam notifications',
+      bannerTitle: (count: number) =>
+        count === 1
+          ? '1 new IT public exam update'
+          : `${String(count)} new IT public exam updates`,
+      bannerSubtitle: 'Newly discovered or recently opened exams waiting for your review.',
+      dismissAll: 'Mark all as seen',
+      dismissOne: 'Mark as seen',
+      showAll: (total: number) => `Show all ${String(total)} alerts`,
+      showLess: 'Show fewer',
+      toastTitle: (count: number) =>
+        count === 1
+          ? '1 new IT public exam update'
+          : `${String(count)} new IT public exam updates`,
+      toastMore: (count: number) => `+${String(count)} more`,
+      dismissError: 'Could not dismiss exam notifications.',
+    },
   },
   pt: {
     appTitle: 'Finance Investment Manager',
@@ -266,5 +284,23 @@ export const concursosCopy = {
     tubaraoRegionBadge: 'Região de Tubarão / SC',
     daysRemaining: (days: number) =>
       days === 0 ? 'Encerra hoje' : days === 1 ? 'Falta 1 dia' : `Faltam ${String(days)} dias`,
+    notifications: {
+      bannerAriaLabel: 'Novas notificações de concursos',
+      bannerTitle: (count: number) =>
+        count === 1
+          ? '1 nova atualização de concurso de TI'
+          : `${String(count)} novas atualizações de concursos de TI`,
+      bannerSubtitle: 'Concursos recém-encontrados ou que acabaram de abrir aguardando revisão.',
+      dismissAll: 'Marcar todos como vistos',
+      dismissOne: 'Marcar como visto',
+      showAll: (total: number) => `Mostrar todos os ${String(total)} alertas`,
+      showLess: 'Mostrar menos',
+      toastTitle: (count: number) =>
+        count === 1
+          ? '1 nova atualização de concurso de TI'
+          : `${String(count)} novas atualizações de concursos de TI`,
+      toastMore: (count: number) => `+${String(count)} mais`,
+      dismissError: 'Não foi possível dispensar as notificações de concursos.',
+    },
   },
 } as const;

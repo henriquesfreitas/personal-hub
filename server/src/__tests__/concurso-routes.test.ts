@@ -13,6 +13,7 @@ function makeFakeDb() {
       groupBy: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
     concursoSearchRun: {
       findFirst: vi.fn(),
@@ -50,11 +51,15 @@ describe('concurso routes', () => {
     expect(fakeDb.concurso.findMany).not.toHaveBeenCalled();
   });
 
-  it('lists concursos with SQL groupBy summary counts and activeRun without write queries', async () => {
+  it('lists concursos with SQL groupBy summary counts, unreadNotifications, and activeRun without write queries', async () => {
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findMany.mockResolvedValueOnce([
-      { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: true, isDismissed: false },
-    ]);
+    fakeDb.concurso.findMany
+      .mockResolvedValueOnce([
+        { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: true, isDismissed: false },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'c-1', title: 'CIASC SC', status: 'OPEN', notificationAt: '2026-12-30T10:00:00.000Z', notificationSeenAt: null },
+      ]);
     fakeDb.concurso.groupBy.mockResolvedValueOnce([
       { status: 'OPEN', isFavorite: true, isDismissed: false, _count: { _all: 1 } },
       { status: 'UPCOMING', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
@@ -67,6 +72,7 @@ describe('concurso routes', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.items).toHaveLength(1);
+    expect(res.body.unreadNotifications).toHaveLength(1);
     expect(res.body.counts).toEqual({
       open: 1,
       upcoming: 1,
@@ -81,10 +87,12 @@ describe('concurso routes', () => {
 
   it('filters to both OPEN and UPCOMING when status=ACTIVE is requested', async () => {
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findMany.mockResolvedValueOnce([
-      { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: false, isDismissed: false },
-      { id: 'c-2', title: 'SERPRO', status: 'UPCOMING', isFavorite: false, isDismissed: false },
-    ]);
+    fakeDb.concurso.findMany
+      .mockResolvedValueOnce([
+        { id: 'c-1', title: 'CIASC SC', status: 'OPEN', isFavorite: false, isDismissed: false },
+        { id: 'c-2', title: 'SERPRO', status: 'UPCOMING', isFavorite: false, isDismissed: false },
+      ])
+      .mockResolvedValueOnce([]);
     fakeDb.concurso.groupBy.mockResolvedValueOnce([
       { status: 'OPEN', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
       { status: 'UPCOMING', isFavorite: false, isDismissed: false, _count: { _all: 1 } },
@@ -110,7 +118,12 @@ describe('concurso routes', () => {
   it('updates favorite, notes, and manual status via PATCH /api/concursos/:id', async () => {
     const concursoId = '00000000-0000-4000-8000-000000000001';
     const fakeDb = makeFakeDb();
-    fakeDb.concurso.findUnique.mockResolvedValueOnce({ id: concursoId, status: 'OPEN', closedAt: null });
+    fakeDb.concurso.findUnique.mockResolvedValueOnce({
+      id: concursoId,
+      status: 'OPEN',
+      closedAt: null,
+      notificationSeenAt: null,
+    });
     fakeDb.concurso.update.mockResolvedValueOnce({
       id: concursoId,
       status: 'CLOSED',
@@ -131,9 +144,48 @@ describe('concurso routes', () => {
           notes: 'Estudar redes',
           status: 'CLOSED',
           closedAt: expect.any(Date),
+          notificationSeenAt: expect.any(Date),
         }),
       }),
     );
+  });
+
+  it('dismisses unread concurso notifications via POST /api/concursos/notifications/dismiss', async () => {
+    const fakeDb = makeFakeDb();
+    const id = '00000000-0000-4000-8000-000000000002';
+    fakeDb.concurso.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 3 });
+
+    const singleRes = await request(buildApp(fakeDb))
+      .post('/api/concursos/notifications/dismiss')
+      .send({ ids: [id] });
+    expect(singleRes.status).toBe(200);
+    expect(singleRes.body).toEqual({ dismissedCount: 1 });
+    expect(fakeDb.concurso.updateMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        status: { in: ['OPEN', 'UPCOMING'] },
+        isDismissed: false,
+        notificationAt: { not: null },
+        notificationSeenAt: null,
+        id: { in: [id] },
+      },
+      data: { notificationSeenAt: expect.any(Date) },
+    });
+
+    const allRes = await request(buildApp(fakeDb))
+      .post('/api/concursos/notifications/dismiss')
+      .send({});
+    expect(allRes.status).toBe(200);
+    expect(allRes.body).toEqual({ dismissedCount: 3 });
+
+    const invalidRes = await request(buildApp(fakeDb))
+      .post('/api/concursos/notifications/dismiss')
+      .send({ ids: ['not-a-uuid'] });
+    expect(invalidRes.status).toBe(400);
+
+    const emptyIdsRes = await request(buildApp(fakeDb))
+      .post('/api/concursos/notifications/dismiss')
+      .send({ ids: [] });
+    expect(emptyIdsRes.status).toBe(400);
   });
 
   it('rejects empty PATCH body with 400', async () => {

@@ -11,19 +11,22 @@ import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConcursoCard } from '@/components/ConcursoCard';
+import { ConcursoNotificationsBanner } from '@/components/ConcursoNotificationsBanner';
 import { ConcursoSearchLogPanel } from '@/components/ConcursoSearchLogPanel';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   useConcursoRuns,
   useConcursos,
+  useDismissConcursoNotifications,
   useTriggerConcursoSearch,
   useUpdateConcurso,
 } from '@/hooks/useConcursos';
 import { useLanguage } from '@/contexts/language-context';
 import { concursosCopy } from '@/i18n/concursos';
-import type { ConcursoLocationScope, UpdateConcursoPayload } from '@/types/concurso';
+import type { ConcursoItem, ConcursoLocationScope, UpdateConcursoPayload } from '@/types/concurso';
 
 type TabKey = 'ACTIVE' | 'OPEN' | 'UPCOMING' | 'CLOSED' | 'FAVORITES' | 'DISMISSED' | 'ALL';
+const EMPTY_NOTIFICATIONS: ConcursoItem[] = [];
 
 export function ConcursosPage(): React.JSX.Element {
   const { language } = useLanguage();
@@ -69,6 +72,9 @@ export function ConcursosPage(): React.JSX.Element {
   const { data: runsData } = useConcursoRuns(handleRunCompleted);
   const updateMutation = useUpdateConcurso();
   const triggerMutation = useTriggerConcursoSearch();
+  const dismissNotificationsMutation = useDismissConcursoNotifications();
+
+  const unreadNotifications = concursosData?.unreadNotifications ?? EMPTY_NOTIFICATIONS;
 
   const runs = runsData?.runs ?? [];
   const isSearchRunning =
@@ -113,6 +119,14 @@ export function ConcursosPage(): React.JSX.Element {
       toast.success(copy.savedToast);
     } catch {
       toast.error(copy.updateError);
+    }
+  }
+
+  async function handleDismissNotifications(ids?: string[]): Promise<void> {
+    try {
+      await dismissNotificationsMutation.mutateAsync(ids);
+    } catch {
+      toast.error(copy.notifications.dismissError);
     }
   }
 
@@ -167,6 +181,15 @@ export function ConcursosPage(): React.JSX.Element {
             {isSearchRunning ? copy.searchRunning : copy.runSearchNow}
           </Button>
         </section>
+
+        {/* Unread exam notifications banner */}
+        <ConcursoNotificationsBanner
+          notifications={unreadNotifications}
+          language={language}
+          isDismissing={dismissNotificationsMutation.isPending}
+          onDismissOne={(id) => void handleDismissNotifications([id])}
+          onDismissAll={() => void handleDismissNotifications()}
+        />
 
         {/* Last search run & per-site log */}
         <ConcursoSearchLogPanel runs={runs} language={language} />

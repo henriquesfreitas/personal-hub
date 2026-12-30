@@ -52,3 +52,4 @@ Module rules for automated and on-demand detection and approval of stock/FII/ETF
 - Runs daily at **12:30 UTC (09:30 `America/Sao_Paulo`)**.
 - Follows the shared notification delivery rules in [`general.md`](general.md): notifies only when unnotified `PENDING` events exist or when a run ends in `PARTIAL` or `FAILED` status.
 - Telegram notifications (and `/show events`) render a short list containing only each stock ticker and why the event is important (using AI `importanceReason` or a concise fallback), directing the user to open the web app for full details, source links, and approval controls.
+- `PENDING` corporate events also increment the **Investments** global navigation bar badge (see [`general.md`](general.md)) until approved or dismissed.

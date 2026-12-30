@@ -22,6 +22,8 @@ interface StoredConcurso {
   closedAt: Date | null;
   notifiedOpenAt: Date | null;
   notifiedUpcomingAt: Date | null;
+  notificationAt?: Date | null;
+  notificationSeenAt?: Date | null;
   isDismissed?: boolean;
 }
 
@@ -73,6 +75,8 @@ function makeFakeDb(initialConcursos: StoredConcurso[] = []) {
           closedAt: (data['closedAt'] as Date | null) ?? null,
           notifiedOpenAt: null,
           notifiedUpcomingAt: null,
+          notificationAt: (data['notificationAt'] as Date | null) ?? null,
+          notificationSeenAt: (data['notificationSeenAt'] as Date | null) ?? null,
         };
         concursos.push(record);
         return record;
@@ -133,6 +137,8 @@ describe('runConcursoSearch', () => {
       closedAt: null,
       notifiedOpenAt: null,
       notifiedUpcomingAt: new Date('2026-12-01T12:00:00Z'),
+      notificationAt: new Date('2026-12-01T12:00:00Z'),
+      notificationSeenAt: new Date('2026-12-02T12:00:00Z'),
     };
     const expiredExisting: StoredConcurso = {
       id: 'existing-expired',
@@ -282,7 +288,13 @@ describe('runConcursoSearch', () => {
     expect(summary.reopenedOrOpenedCount).toBe(1);
     expect(summary.closedCount).toBe(1);
     expect(sourceLogsCreated).toHaveLength(1);
-    expect(concursos.find((c) => c.id === 'existing-upcoming')?.status).toBe('OPEN');
+    const transitioned = concursos.find((c) => c.id === 'existing-upcoming');
+    expect(transitioned?.status).toBe('OPEN');
+    expect(transitioned?.notificationAt).toEqual(new Date('2026-12-14T12:00:00Z'));
+    expect(transitioned?.notificationSeenAt).toBeNull();
+    const created = concursos.find((c) => c.fingerprint === 'sc:prefeitura-tubarao');
+    expect(created?.notificationAt).toEqual(new Date('2026-12-14T12:00:00Z'));
+    expect(created?.notificationSeenAt).toBeNull();
     expect(concursos.find((c) => c.id === 'existing-expired')?.status).toBe('CLOSED');
   });
 

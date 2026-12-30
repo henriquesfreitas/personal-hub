@@ -313,6 +313,8 @@ model Concurso {
   closedAt                  DateTime?
   notifiedOpenAt            DateTime?
   notifiedUpcomingAt        DateTime?
+  notificationAt            DateTime?
+  notificationSeenAt        DateTime?
   isFavorite                Boolean               @default(false)
   isDismissed               Boolean               @default(false)
   notes                     String?               @db.VarChar(2000)
@@ -320,6 +322,7 @@ model Concurso {
   updatedAt                 DateTime              @updatedAt
 
   @@index([status, isDismissed, registrationEnd])
+  @@index([status, isDismissed, notificationSeenAt])
   @@index([firstSeenAt])
   @@map("concursos")
 }

@@ -3,6 +3,7 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { prisma as defaultPrisma } from '../lib/prisma-client.js';
 import { parseOrThrow, parseUuidParam } from '../lib/validation.js';
 import {
+  dismissConcursoNotificationsSchema,
   listConcursosQuerySchema,
   updateConcursoSchema,
 } from '../validators/concurso-validator.js';
@@ -58,6 +59,15 @@ export function createConcursoRouter(deps: ConcursoRouterDeps = {}): Router {
         startedAt: reserved.startedAt,
       },
     });
+  });
+
+  router.post('/notifications/dismiss', async (req: Request, res: Response) => {
+    const body = parseOrThrow(
+      dismissConcursoNotificationsSchema,
+      req.body ?? {},
+      'Invalid notification dismiss payload',
+    );
+    res.json(await service.dismissNotifications(body.ids));
   });
 
   router.patch('/:id', async (req: Request, res: Response) => {

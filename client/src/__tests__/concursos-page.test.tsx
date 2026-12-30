@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '../contexts/language-context';
 import { ConcursosPage } from '../pages/ConcursosPage';
 import * as concursoApi from '../services/concurso-api-client';
+import * as notificationApi from '../services/notification-api-client';
 import type { ConcursoRunsResponse, ConcursosListResponse } from '../types/concurso';
 
 vi.mock('../contexts/auth-context', () => ({
@@ -66,6 +67,8 @@ const sampleListResponse: ConcursosListResponse = {
       closedAt: null,
       notifiedOpenAt: null,
       notifiedUpcomingAt: null,
+      notificationAt: '2026-12-13T12:00:00.000Z',
+      notificationSeenAt: '2026-12-13T13:00:00.000Z',
       isFavorite: false,
       isDismissed: false,
       notes: null,
@@ -81,6 +84,7 @@ const sampleListResponse: ConcursosListResponse = {
     dismissed: 0,
     totalActive: 6,
   },
+  unreadNotifications: [],
   activeRun: null,
 };
 
@@ -170,9 +174,17 @@ function renderPage(): void {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   window.localStorage.setItem('finance-manager:concursos-language', 'en');
+  vi.spyOn(notificationApi, 'fetchNavNotificationSummary').mockResolvedValue({
+    investments: 0,
+    concursos: 0,
+    promotions: 0,
+    streaming: 0,
+  });
   vi.spyOn(concursoApi, 'fetchConcursos').mockResolvedValue(sampleListResponse);
   vi.spyOn(concursoApi, 'fetchConcursoRuns').mockResolvedValue(sampleRunsResponse);
+  vi.spyOn(concursoApi, 'dismissConcursoNotifications').mockResolvedValue({ dismissedCount: 1 });
   vi.spyOn(concursoApi, 'triggerConcursoSearch').mockResolvedValue({
     run: {
       id: 'run-2',
@@ -246,5 +258,37 @@ describe('ConcursosPage', () => {
     const langSelect = screen.getByLabelText('Language');
     fireEvent.change(langSelect, { target: { value: 'pt' } });
     expect(await screen.findByText('Monitor de Concursos de TI')).toBeInTheDocument();
+  });
+
+  it('displays unread concurso notifications banner, New card badge, and dismisses one or all', async () => {
+    const unreadItem = {
+      ...sampleListResponse.items[0]!,
+      notificationAt: '2026-12-30T10:00:00.000Z',
+      notificationSeenAt: null,
+    };
+    vi.spyOn(concursoApi, 'fetchConcursos').mockResolvedValue({
+      ...sampleListResponse,
+      items: [unreadItem],
+      unreadNotifications: [unreadItem],
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('1 new IT public exam update')).toBeInTheDocument();
+    expect(screen.getByText('New')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Mark as seen: Prefeitura de Tubarão - SC — Analista de TI',
+      }),
+    );
+    await waitFor(() => {
+      expect(concursoApi.dismissConcursoNotifications).toHaveBeenCalledWith(['c-1']);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all as seen' }));
+    await waitFor(() => {
+      expect(concursoApi.dismissConcursoNotifications).toHaveBeenCalledWith(undefined);
+    });
   });
 });

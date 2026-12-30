@@ -32,6 +32,7 @@ Module rules for product price tracking, smart price-drop alerts, and coupon mat
   - Subsequent checks suppress duplicate price alerts while `currentPrice >= lastAlertedPrice`, and re-alert if price drops strictly below `lastAlertedPrice`.
   - `lastAlertedPrice` automatically clears (re-arming alerts) when price rebounds above `targetPrice`, or when the user edits `targetPrice`, edits `url`, or restores the watch.
   - `ERROR`, `BLOCKED`, and `OUT_OF_STOCK` statuses preserve `lastAlertedPrice` and never trigger price alerts.
+- **Global navigation bar badge**: `ACTIVE` watches currently at or below target price (`lastFetchStatus === 'OK'` and `currentPrice <= targetPrice`) increment the **Promotions** nav badge while the promotion remains active, clearing automatically when the price rebounds or the watch is bought, archived, or deleted (see [`general.md`](general.md)).
 
 ## Coupon discovery & eligibility
 

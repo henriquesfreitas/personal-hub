@@ -110,9 +110,13 @@ vi.mock('@/hooks/useCorporateEvents', () => ({
   useCorporateEventRuns: () => ({ data: { runs: [] }, isLoading: false, isError: false, error: null }),
 }));
 
-vi.mock('@tanstack/react-query', () => ({
-  useQueries: () => [],
-}));
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQueries: () => [],
+  };
+});
 
 function makeInvestment(overrides: Partial<InvestmentListItem> = {}): InvestmentListItem {
   return {

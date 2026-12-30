@@ -5,9 +5,11 @@ import type { AppRouteDefinition } from '@/routes/manifest';
 import {
   ACTION_ICONS,
   HEADER_COPY,
+  formatNavBadgeCount,
   type AppHeaderLanguage,
   type AppPageId,
   type InvestmentHeaderAction,
+  type NavNotificationCounts,
 } from './header-types';
 
 interface DesktopNavProps {
@@ -15,6 +17,7 @@ interface DesktopNavProps {
   language: AppHeaderLanguage;
   visibleNavItems: readonly AppRouteDefinition[];
   investmentActions: readonly InvestmentHeaderAction[];
+  notificationCounts?: NavNotificationCounts;
 }
 
 export function DesktopNav({
@@ -22,6 +25,7 @@ export function DesktopNav({
   language,
   visibleNavItems,
   investmentActions,
+  notificationCounts = {},
 }: DesktopNavProps): React.JSX.Element {
   const [investmentMenuOpen, setInvestmentMenuOpen] = useState(false);
   const investmentMenuRef = useRef<HTMLDivElement | null>(null);
@@ -69,6 +73,21 @@ export function DesktopNav({
         const Icon = item.icon;
         const label = item.labels[language];
         const isActive = item.id === activePage;
+        const badgeCount = Math.max(0, notificationCounts[item.id] ?? 0);
+        const badgeElement =
+          badgeCount > 0 ? (
+            <span
+              aria-label={copy.unreadNotifications(badgeCount)}
+              title={copy.unreadNotifications(badgeCount)}
+              className={
+                isActive
+                  ? 'ml-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-bold leading-[18px] tabular-nums text-white dark:bg-amber-400 dark:text-slate-950'
+                  : 'ml-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-[18px] tabular-nums text-slate-950'
+              }
+            >
+              {formatNavBadgeCount(badgeCount)}
+            </span>
+          ) : null;
 
         if (isActive && hasInvestmentActions) {
           return (
@@ -86,6 +105,7 @@ export function DesktopNav({
               >
                 <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 <span>{label}</span>
+                {badgeElement}
                 <ChevronDown
                   aria-hidden="true"
                   className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${investmentMenuOpen ? 'rotate-180' : ''}`}
@@ -139,6 +159,7 @@ export function DesktopNav({
             >
               <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
               <span>{label}</span>
+              {badgeElement}
             </span>
           );
         }
@@ -151,6 +172,7 @@ export function DesktopNav({
           >
             <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-85" />
             <span>{label}</span>
+            {badgeElement}
           </Link>
         );
       })}

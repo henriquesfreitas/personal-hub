@@ -35,6 +35,8 @@ export interface ConcursoItem {
   closedAt: string | null;
   notifiedOpenAt: string | null;
   notifiedUpcomingAt: string | null;
+  notificationAt: string | null;
+  notificationSeenAt: string | null;
   isFavorite: boolean;
   isDismissed: boolean;
   notes: string | null;
@@ -61,7 +63,12 @@ export interface ActiveConcursoRun {
 export interface ConcursosListResponse {
   items: ConcursoItem[];
   counts: ConcursoCounts;
+  unreadNotifications: ConcursoItem[];
   activeRun: ActiveConcursoRun | null;
+}
+
+export interface DismissConcursoNotificationsResponse {
+  dismissedCount: number;
 }
 
 export interface ConcursoSearchSourceLog {

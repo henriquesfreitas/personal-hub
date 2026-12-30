@@ -41,3 +41,13 @@ Applies to automated background alert jobs (Concursos, Promotions, Corporate Eve
 - **Delivery channels**: alerts send to Telegram with Resend email fallback (and error reporting on unexpected failures).
 - **Persist markers only after delivery succeeds**: deduplication/notification timestamps and markers (`notifiedAt`, `notifiedOpenAt`, `notifiedUpcomingAt`, `lastAlertedPrice`, `watchlistAvailableNotifiedAt`) are saved **only after** delivery succeeds, so failed deliveries retry and successful ones are not re-sent.
 - **Silent clean runs**: scheduled runs with nothing new/unnotified to alert and no errors, blocks, or limitations do not send notifications.
+
+## Global navigation notification badges
+
+- `GET /api/notifications/summary` returns lightweight numeric counts (`investments`, `concursos`, `promotions`, `streaming`) for the top navigation bar (desktop segmented nav pills, mobile drawer items, and an indicator dot on the mobile menu button).
+- **Server-side permission gating**: counts are computed **only** for modules the authenticated user holds permission for (`INVESTMENTS`, `CONCURSOS`, `PROMOTIONS`, `ADMIN`); unpermitted modules are never queried and always return `0`.
+- **Per-module triggers**:
+  - `investments`: `PENDING` corporate events.
+  - `concursos`: active (`OPEN`/`UPCOMING`), non-dismissed exams with `notificationAt !== null` and `notificationSeenAt === null`.
+  - `promotions`: `ACTIVE` watches currently at or below target price (`lastFetchStatus === 'OK'` and `currentPrice <= targetPrice`), shown only while the promotion is still on.
+  - `streaming`: unviewed watchlist titles currently available on HBO Max or Globoplay with `watchlistAvailableAt !== null` and `watchlistAvailableSeenAt === null`.

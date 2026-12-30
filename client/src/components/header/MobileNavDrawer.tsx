@@ -14,9 +14,11 @@ import type { AppRouteDefinition } from '@/routes/manifest';
 import {
   ACTION_ICONS,
   HEADER_COPY,
+  formatNavBadgeCount,
   type AppHeaderLanguage,
   type AppPageId,
   type InvestmentHeaderAction,
+  type NavNotificationCounts,
 } from './header-types';
 
 interface MobileNavDrawerProps {
@@ -27,6 +29,7 @@ interface MobileNavDrawerProps {
   language: AppHeaderLanguage;
   visibleNavItems: readonly AppRouteDefinition[];
   investmentActions: readonly InvestmentHeaderAction[];
+  notificationCounts?: NavNotificationCounts;
   username: string | undefined;
   userInitial: string;
   isLoggingOut: boolean;
@@ -42,6 +45,7 @@ export function MobileNavDrawer({
   language,
   visibleNavItems,
   investmentActions,
+  notificationCounts = {},
   username,
   userInitial,
   isLoggingOut,
@@ -101,6 +105,16 @@ export function MobileNavDrawer({
                 const Icon = item.icon;
                 const label = item.labels[language];
                 const isActive = item.id === activePage;
+                const badgeCount = Math.max(0, notificationCounts[item.id] ?? 0);
+                const badgeElement =
+                  badgeCount > 0 ? (
+                    <span
+                      aria-label={copy.unreadNotifications(badgeCount)}
+                      className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-300"
+                    >
+                      {formatNavBadgeCount(badgeCount)}
+                    </span>
+                  ) : null;
 
                 if (isActive) {
                   return (
@@ -113,6 +127,7 @@ export function MobileNavDrawer({
                         <Icon aria-hidden="true" className="h-4 w-4" />
                       </span>
                       <span className="flex-1 truncate">{label}</span>
+                      {badgeElement}
                       <span
                         aria-hidden="true"
                         className="h-2 w-2 shrink-0 rounded-full bg-primary"
@@ -134,6 +149,7 @@ export function MobileNavDrawer({
                       <Icon aria-hidden="true" className="h-4 w-4" />
                     </span>
                     <span className="flex-1 truncate">{label}</span>
+                    {badgeElement}
                   </Link>
                 );
               })}

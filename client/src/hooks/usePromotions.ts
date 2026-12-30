@@ -27,7 +27,7 @@ import type {
   PromotionWatch,
   UpdatePromotionData,
 } from '../types/promotion';
-import { promotionsKeys } from './query-keys';
+import { notificationsKeys, promotionsKeys } from './query-keys';
 
 export { promotionsKeys };
 
@@ -58,6 +58,7 @@ export function useCreatePromotion(): UseMutationResult<
     mutationFn: (data: CreatePromotionData) => createPromotion(data),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -73,6 +74,7 @@ export function useUpdatePromotion(): UseMutationResult<
       updatePromotion(id, data),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -83,6 +85,7 @@ export function useCheckPromotion(): UseMutationResult<CheckPromotionResponse, E
     mutationFn: (id: string) => checkPromotion(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -97,6 +100,7 @@ export function useCheckAllPromotions(): UseMutationResult<
     mutationFn: () => checkAllPromotions(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -111,6 +115,7 @@ export function useCheckPromotionCoupons(): UseMutationResult<
     mutationFn: () => checkPromotionCoupons(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -126,6 +131,7 @@ export function useMarkPromotionBought(): UseMutationResult<
       markPromotionBought(id, boughtPrice),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -136,6 +142,7 @@ export function useArchivePromotion(): UseMutationResult<PromotionWatch, Error, 
     mutationFn: (id: string) => archivePromotion(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -146,6 +153,7 @@ export function useRestorePromotion(): UseMutationResult<PromotionWatch, Error, 
     mutationFn: (id: string) => restorePromotion(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -159,6 +167,7 @@ export function useDeletePromotion(): UseMutationResult<undefined, Error, string
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: promotionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }

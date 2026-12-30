@@ -341,6 +341,9 @@ export async function runConcursoSearch(
             lastSeenAt: now,
             missedFullRunsCount: 0,
             closedAt: effectiveStatus === 'CLOSED' ? now : null,
+            ...(effectiveStatus === 'OPEN' || effectiveStatus === 'UPCOMING'
+              ? { notificationAt: now, notificationSeenAt: null }
+              : {}),
           },
         });
 
@@ -348,11 +351,13 @@ export async function runConcursoSearch(
           newConcursos.push(created);
         }
       } else {
-        const transitionedToOpen =
+        const becameOpenFromUpcoming =
           existing.status === 'UPCOMING' &&
           effectiveStatus === 'OPEN' &&
-          existing.notifiedOpenAt === null &&
           !existing.isDismissed;
+        const transitionedToOpen =
+          becameOpenFromUpcoming &&
+          existing.notifiedOpenAt === null;
 
         const updated = await db.concurso.update({
           where: { id: existing.id },
@@ -380,6 +385,9 @@ export async function runConcursoSearch(
             lastSeenAt: now,
             missedFullRunsCount: 0,
             closedAt: effectiveStatus === 'CLOSED' ? now : null,
+            ...(becameOpenFromUpcoming
+              ? { notificationAt: now, notificationSeenAt: null }
+              : {}),
           },
         });
 

@@ -1,10 +1,12 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppHeader, type AppHeaderLanguage, type InvestmentHeaderAction } from '@/components/AppHeader';
 import { ThemeProvider } from '@/contexts/theme-context';
+import * as notificationApi from '@/services/notification-api-client';
 
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
@@ -177,5 +179,97 @@ describe('AppHeader', () => {
 
     await user.click(within(drawer).getByRole('button', { name: 'Sair' }));
     await waitFor(() => expect(mocks.logout).toHaveBeenCalledOnce());
+  });
+
+  it('renders numeric notification badges in desktop nav, mobile drawer, and mobile menu button dot', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <AppHeader
+            activePage="investments"
+            investmentActions={[
+              { id: 'corporate-events', label: 'Corporate Events', icon: 'corporate-events', badgeCount: 2, onSelect: vi.fn() },
+            ]}
+            notificationCounts={{
+              investments: 2,
+              concursos: 1,
+              promotions: 120,
+              streaming: 3,
+            }}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const desktopNav = screen.getByRole('navigation', { name: 'Main menu' });
+    expect(within(desktopNav).getByLabelText('2 notifications')).toHaveTextContent('2');
+    expect(within(desktopNav).getByLabelText('1 notification')).toHaveTextContent('1');
+    expect(within(desktopNav).getByLabelText('120 notifications')).toHaveTextContent('99+');
+    expect(within(desktopNav).getByLabelText('3 notifications')).toHaveTextContent('3');
+
+    // Mobile hamburger shows indicator dot and total count in aria-label
+    expect(screen.getByTestId('mobile-menu-notification-dot')).toBeInTheDocument();
+    const openMenuBtn = screen.getByRole('button', { name: 'Open menu (126 notifications)' });
+    await user.click(openMenuBtn);
+
+    const drawer = screen.getByRole('dialog');
+    const mobileNav = within(drawer).getByRole('navigation', { name: 'Navigation menu' });
+    expect(within(mobileNav).getByLabelText('2 notifications')).toHaveTextContent('2');
+    expect(within(mobileNav).getByLabelText('1 notification')).toHaveTextContent('1');
+    expect(within(mobileNav).getByLabelText('120 notifications')).toHaveTextContent('99+');
+    expect(within(mobileNav).getByLabelText('3 notifications')).toHaveTextContent('3');
+  });
+
+  it('fetches live notification summary via useNavNotifications when inside QueryClientProvider and skips when user lacks notifiable permissions', async () => {
+    const fetchSpy = vi.spyOn(notificationApi, 'fetchNavNotificationSummary').mockResolvedValue({
+      investments: 1,
+      concursos: 2,
+      promotions: 3,
+      streaming: 4,
+    });
+
+    const permittedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <QueryClientProvider client={permittedClient}>
+            <AppHeader activePage="bills-control" />
+          </QueryClientProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const desktopNav = screen.getByRole('navigation', { name: 'Main menu' });
+    expect(await within(desktopNav).findByLabelText('1 notification')).toHaveTextContent('1');
+    expect(within(desktopNav).getByLabelText('2 notifications')).toHaveTextContent('2');
+    expect(within(desktopNav).getByLabelText('3 notifications')).toHaveTextContent('3');
+    expect(within(desktopNav).getByLabelText('4 notifications')).toHaveTextContent('4');
+    expect(fetchSpy).toHaveBeenCalledOnce();
+
+    unmount();
+    permittedClient.clear();
+    fetchSpy.mockClear();
+
+    // User with only BILLS_CONTROL & BUDGET should not issue a notification summary fetch
+    mocks.admin = {
+      id: 'admin-2',
+      username: 'amanda',
+      permissions: ['BILLS_CONTROL', 'BUDGET'],
+    };
+    const restrictedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <QueryClientProvider client={restrictedClient}>
+            <AppHeader activePage="bills-control" />
+          </QueryClientProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    restrictedClient.clear();
+    fetchSpy.mockRestore();
   });
 });

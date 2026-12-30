@@ -14,6 +14,8 @@ export interface UsePollingJobRunsOptions<
   queryFn: () => Promise<TData>;
   /** Query prefix to invalidate as soon as a RUNNING job transitions out of RUNNING. */
   invalidateKey?: readonly unknown[];
+  /** Additional query keys to invalidate when a RUNNING job completes. */
+  extraInvalidateKeys?: readonly (readonly unknown[])[];
   enabled?: boolean;
   staleTime?: number;
   pollIntervalMs?: number;
@@ -35,6 +37,7 @@ export function usePollingJobRuns<
   queryKey,
   queryFn,
   invalidateKey,
+  extraInvalidateKeys,
   enabled = true,
   staleTime,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
@@ -69,11 +72,16 @@ export function usePollingJobRuns<
       if (invalidateKey) {
         void queryClient.invalidateQueries({ queryKey: invalidateKey });
       }
+      if (extraInvalidateKeys) {
+        for (const extraKey of extraInvalidateKeys) {
+          void queryClient.invalidateQueries({ queryKey: extraKey });
+        }
+      }
       if (completed && onRunCompleted) {
         onRunCompleted(completed.status);
       }
     }
-  }, [query.data, queryClient, invalidateKey, onRunCompleted]);
+  }, [query.data, queryClient, invalidateKey, extraInvalidateKeys, onRunCompleted]);
 
   return query;
 }

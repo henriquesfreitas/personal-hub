@@ -16,6 +16,7 @@ import { createConcursoRouter } from './routes/concurso-routes.js';
 import { createPromotionRouter } from './routes/promotion-routes.js';
 import { createCorporateEventRouter } from './routes/corporate-event-routes.js';
 import { createStreamingRouter } from './routes/streaming-routes.js';
+import { createNotificationRouter } from './routes/notification-routes.js';
 import { createAuthService } from './services/auth-service.js';
 import { createAuthMiddleware } from './middleware/auth-middleware.js';
 import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
@@ -216,6 +217,8 @@ export function createApp(): Application {
 
   // ── Authenticated routes with router-level RBAC ─────────────────────────────
   app.use('/api', authMiddleware);
+
+  app.use('/api/notifications', createNotificationRouter());
 
   app.use('/api/investments/plan-comments', requirePermission('INVESTMENTS'), createPortfolioCommentRouter());
   app.use('/api/investments', requirePermission('INVESTMENTS'), createCommentRouter());

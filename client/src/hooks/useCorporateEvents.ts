@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import {
   useMutation,
   useQuery,
@@ -20,8 +21,16 @@ import type {
   CorporateEventsListResponse,
   CorporateEventStatus,
 } from '../types/corporate-event';
-import { commentsKeys, corporateEventsKeys, investmentsKeys, ordersKeys } from './query-keys';
+import {
+  commentsKeys,
+  corporateEventsKeys,
+  investmentsKeys,
+  notificationsKeys,
+  ordersKeys,
+} from './query-keys';
 import { usePollingJobRuns } from './usePollingJobRuns';
+
+const NOTIFICATIONS_INVALIDATE_KEYS = [notificationsKeys.summary] as const;
 
 export { corporateEventsKeys };
 export const CORPORATE_EVENTS_QUERY_KEY = corporateEventsKeys.all;
@@ -35,13 +44,30 @@ export function useCorporateEvents(
   } = {},
   enabled = true,
 ): UseQueryResult<CorporateEventsListResponse> {
-  return useQuery({
+  const qc = useQueryClient();
+  const previousActiveRunIdRef = useRef<string | null>(null);
+
+  const query = useQuery({
     queryKey: corporateEventsKeys.list(params),
     queryFn: () => fetchCorporateEvents(params),
     enabled,
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.activeRun ? 3_000 : false),
+    refetchInterval: (currentQuery) => (currentQuery.state.data?.activeRun ? 3_000 : false),
   });
+
+  useEffect(() => {
+    const activeRunId = query.data?.activeRun?.id ?? null;
+    if (activeRunId) {
+      previousActiveRunIdRef.current = activeRunId;
+      return;
+    }
+    if (previousActiveRunIdRef.current) {
+      previousActiveRunIdRef.current = null;
+      void qc.invalidateQueries({ queryKey: notificationsKeys.summary });
+    }
+  }, [query.data?.activeRun?.id, qc]);
+
+  return query;
 }
 
 export function useCorporateEventRuns(
@@ -51,6 +77,7 @@ export function useCorporateEventRuns(
     queryKey: corporateEventsKeys.runs,
     queryFn: () => fetchCorporateEventRuns(10),
     invalidateKey: corporateEventsKeys.all,
+    extraInvalidateKeys: NOTIFICATIONS_INVALIDATE_KEYS,
     enabled,
     staleTime: 10_000,
   });
@@ -81,6 +108,7 @@ export function useApproveCorporateEvent(): UseMutationResult<
       void qc.invalidateQueries({ queryKey: ordersKeys.all });
       void qc.invalidateQueries({ queryKey: commentsKeys.all });
       void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
+      void qc.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -91,6 +119,7 @@ export function useDismissCorporateEvent(): UseMutationResult<CorporateEventItem
     mutationFn: (id: string) => dismissCorporateEvent(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
+      void qc.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }
@@ -101,6 +130,7 @@ export function useReopenCorporateEvent(): UseMutationResult<CorporateEventItem,
     mutationFn: (id: string) => reopenCorporateEvent(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: corporateEventsKeys.all });
+      void qc.invalidateQueries({ queryKey: notificationsKeys.summary });
     },
   });
 }

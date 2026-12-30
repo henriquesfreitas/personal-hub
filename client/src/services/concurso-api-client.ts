@@ -3,6 +3,7 @@ import type {
   ConcursoItem,
   ConcursoRunsResponse,
   ConcursosListResponse,
+  DismissConcursoNotificationsResponse,
   ListConcursosFilters,
   TriggerConcursoRunResponse,
   UpdateConcursoPayload,
@@ -42,5 +43,14 @@ export function fetchConcursoRuns(): Promise<ConcursoRunsResponse> {
 export function triggerConcursoSearch(): Promise<TriggerConcursoRunResponse> {
   return request<TriggerConcursoRunResponse>('/api/concursos/runs', {
     method: 'POST',
+  });
+}
+
+export function dismissConcursoNotifications(
+  ids?: string[],
+): Promise<DismissConcursoNotificationsResponse> {
+  return request<DismissConcursoNotificationsResponse>('/api/concursos/notifications/dismiss', {
+    method: 'POST',
+    body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
   });
 }

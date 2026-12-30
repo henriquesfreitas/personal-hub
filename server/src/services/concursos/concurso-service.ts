@@ -19,6 +19,7 @@ export interface ConcursoCounts {
 export interface ListConcursosResult {
   items: unknown[];
   counts: ConcursoCounts;
+  unreadNotifications: unknown[];
   activeRun: {
     id: string;
     status: string;
@@ -31,6 +32,7 @@ export interface ConcursoService {
   listConcursos(query: ListConcursosQuery): Promise<ListConcursosResult>;
   listRuns(limit?: number): Promise<unknown[]>;
   updateConcurso(id: string, input: UpdateConcursoInput): Promise<unknown>;
+  dismissNotifications(ids?: string[]): Promise<{ dismissedCount: number }>;
 }
 
 /**
@@ -68,7 +70,7 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
         ];
       }
 
-      const [items, groupedCounts, rawActiveRun] = await Promise.all([
+      const [items, groupedCounts, unreadNotifications, rawActiveRun] = await Promise.all([
         db.concurso.findMany({
           where,
           orderBy: [
@@ -81,6 +83,16 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
         db.concurso.groupBy({
           by: ['status', 'isFavorite', 'isDismissed'],
           _count: { _all: true },
+        }),
+        db.concurso.findMany({
+          where: {
+            status: { in: ['OPEN', 'UPCOMING'] },
+            isDismissed: false,
+            notificationAt: { not: null },
+            notificationSeenAt: null,
+          },
+          orderBy: [{ notificationAt: 'desc' }, { firstSeenAt: 'desc' }],
+          take: 50,
         }),
         db.concursoSearchRun.findFirst({
           where: { status: 'RUNNING' },
@@ -117,7 +129,7 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
         if (group.isFavorite) counts.favorites += count;
       }
 
-      return { items, counts, activeRun };
+      return { items, counts, unreadNotifications, activeRun };
     },
 
     async listRuns(limit = 10): Promise<unknown[]> {
@@ -149,23 +161,32 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
     async updateConcurso(id: string, input: UpdateConcursoInput): Promise<unknown> {
       const existing = await db.concurso.findUnique({
         where: { id },
-        select: { id: true, status: true, closedAt: true },
+        select: { id: true, status: true, closedAt: true, notificationSeenAt: true },
       });
 
       if (!existing) {
         throw new NotFoundError('Concurso not found');
       }
 
+      const now = new Date();
       const data: Prisma.ConcursoUpdateInput = {};
       if (input.isFavorite !== undefined) data.isFavorite = input.isFavorite;
-      if (input.isDismissed !== undefined) data.isDismissed = input.isDismissed;
+      if (input.isDismissed !== undefined) {
+        data.isDismissed = input.isDismissed;
+        if (input.isDismissed && !existing.notificationSeenAt) {
+          data.notificationSeenAt = now;
+        }
+      }
       if (input.notes !== undefined) {
         data.notes = input.notes && input.notes.length > 0 ? input.notes : null;
       }
       if (input.status !== undefined) {
         data.status = input.status;
         if (input.status === 'CLOSED') {
-          data.closedAt = existing.closedAt ?? new Date();
+          data.closedAt = existing.closedAt ?? now;
+          if (!existing.notificationSeenAt) {
+            data.notificationSeenAt = now;
+          }
         } else {
           data.closedAt = null;
           data.missedFullRunsCount = 0;
@@ -173,6 +194,24 @@ export function createConcursoService(db: PrismaClient): ConcursoService {
       }
 
       return db.concurso.update({ where: { id }, data });
+    },
+
+    async dismissNotifications(ids?: string[]): Promise<{ dismissedCount: number }> {
+      const now = new Date();
+      const where: Prisma.ConcursoWhereInput = {
+        status: { in: ['OPEN', 'UPCOMING'] },
+        isDismissed: false,
+        notificationAt: { not: null },
+        notificationSeenAt: null,
+        ...(ids && ids.length > 0 ? { id: { in: ids } } : {}),
+      };
+
+      const result = await db.concurso.updateMany({
+        where,
+        data: { notificationSeenAt: now },
+      });
+
+      return { dismissedCount: result.count };
     },
   };
 }

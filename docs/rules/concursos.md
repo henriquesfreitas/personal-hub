@@ -31,3 +31,4 @@ Module rules for discovering, verifying, and tracking Brazilian IT public exams 
   - unnotified active non-dismissed items from prior manual runs or failed deliveries,
   - `UPCOMING` → `OPEN` status transitions, and
   - runs ending with errors or limitations (`PARTIAL` / `FAILED`).
+- **In-app notifications & nav badge**: independently of Telegram delivery, newly discovered active (`OPEN`/`UPCOMING`) concursos and non-dismissed `UPCOMING` → `OPEN` transitions record `notificationAt` with `notificationSeenAt = null`. Unread active exams increment the **Public Exams** global navigation bar badge (see [`general.md`](general.md)), render a `"New"` card badge, and display a toast + persistent dismissible banner on `/concursos` until dismissed via `POST /api/concursos/notifications/dismiss`, dismissed individually (`isDismissed = true`), or closed (`status = CLOSED`).
