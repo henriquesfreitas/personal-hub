@@ -277,7 +277,12 @@ describe('CorporateEventsBanner and InvestmentTable row badge', () => {
     );
 
     expect(screen.getByText('1 pending corporate event awaiting review')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'WEGE3' }));
+    const wegeBtn = screen.getByRole('button', { name: 'WEGE3' });
+    expect(wegeBtn).toHaveAttribute(
+      'title',
+      'Includes an event requiring action or serious attention',
+    );
+    await user.click(wegeBtn);
     expect(onSelectTicker).toHaveBeenCalledWith('inv-1');
   });
 
@@ -389,7 +394,9 @@ describe('CorporateEventReviewDialog', () => {
 
     const approveBtn = screen.getByRole('button', { name: /Approve & Apply/i });
     expect(approveBtn).toBeDisabled();
-    expect(screen.getByText(/IRPF attributed unit cost/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/IRPF attributed unit cost \(> 0\) is required/i),
+    ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Attributed unit cost (R$)'), '18.5');
     expect(approveBtn).toBeEnabled();
@@ -475,6 +482,87 @@ describe('CorporateEventReviewDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Show fewer updates' }));
     expect(screen.queryByText('Lançamento inicial da oferta pública de ações.')).not.toBeInTheDocument();
+  });
+
+  it('renders severity-coded action/concern callouts for HIGH (red), MEDIUM (amber), and LOW (neutral) events', () => {
+    mockEventsItems = [
+      makeEvent({
+        id: 'evt-high',
+        type: 'BONUS',
+        title: 'Bonificação 10% — WEGE3',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          applyOrder: true,
+          orderType: 'BONUS',
+          bonusRatio: 0.1,
+          bonusQuantity: 10,
+          bonusUnitCost: null,
+          actionSeverity: 'HIGH',
+          actionSummary: 'Ação necessária: aprove a bonificação e preencha o custo IRPF.',
+        },
+      }),
+      makeEvent({
+        id: 'evt-med',
+        type: 'VOTING',
+        title: 'AGE — Reforma estatutária',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          applyOrder: false,
+          orderType: null,
+          adjustTargets: false,
+          targetFactor: null,
+          renameTicker: false,
+          actionSeverity: 'MEDIUM',
+          actionSummary: 'Atenção: confira a pauta antes da assembleia.',
+        },
+      }),
+      makeEvent({
+        id: 'evt-low-legacy',
+        type: 'MATERIAL_FACT',
+        title: 'Prorrogação das concessões por 30 anos',
+        summary: 'Evento positivo de longo prazo, exigindo apenas monitoramento.',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          applyOrder: false,
+          orderType: null,
+          adjustTargets: false,
+          targetFactor: null,
+          renameTicker: false,
+          actionSeverity: null,
+          actionSummary: null,
+        },
+      }),
+    ];
+
+    render(
+      <CorporateEventReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        language="en"
+        filterInvestmentId={null}
+        onClearFilter={vi.fn()}
+        isChecking={false}
+        onCheckNow={vi.fn()}
+        onOpenRunHistory={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const highCallout = dialog.querySelector('[data-severity="HIGH"]');
+    const medCallout = dialog.querySelector('[data-severity="MEDIUM"]');
+    const lowCallout = dialog.querySelector('[data-severity="LOW"]');
+
+    expect(highCallout).toBeInTheDocument();
+    expect(highCallout).toHaveTextContent('Action required / Serious alert:');
+    expect(highCallout).toHaveTextContent('Ação necessária: aprove a bonificação e preencha o custo IRPF.');
+
+    expect(medCallout).toBeInTheDocument();
+    expect(medCallout).toHaveTextContent('Attention:');
+    expect(medCallout).toHaveTextContent('Atenção: confira a pauta antes da assembleia.');
+
+    expect(lowCallout).toBeInTheDocument();
+    expect(lowCallout).toHaveTextContent('Monitoring only:');
+    expect(lowCallout).toHaveTextContent('No action required right now');
   });
 });
 

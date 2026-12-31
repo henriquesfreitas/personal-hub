@@ -5,6 +5,7 @@ export interface CorporateEventsCopy {
   headerAction: string;
   bannerTitle: (count: number) => string;
   bannerRunning: string;
+  bannerHighSeverityPillTitle: string;
   reviewSuggestions: string;
   checkNow: string;
   checking: string;
@@ -37,6 +38,29 @@ export interface CorporateEventsCopy {
   duplicateOrderWarning: (summary: string) => string;
   missingBonusCostNotice: string;
   archivedNotice: string;
+  actionCallout: {
+    labels: {
+      HIGH: string;
+      MEDIUM: string;
+      LOW: string;
+    };
+    fallbacks: {
+      mutationAction: (parts: string[]) => string;
+      mutationOrderSplit: string;
+      mutationOrderBonus: string;
+      mutationOrderBonusMissingCost: string;
+      mutationTargets: string;
+      mutationRename: (newTicker: string) => string;
+      alreadyApplied: string;
+      highOpaDelisting: string;
+      highTermsCheck: string;
+      highRisk: string;
+      mediumVoting: string;
+      mediumSubscription: string;
+      mediumGeneric: string;
+      lowMonitoring: string;
+    };
+  };
   controls: {
     applyOrder: string;
     orderType: string;
@@ -124,6 +148,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
         ? '1 pending corporate event awaiting review'
         : `${String(count)} pending corporate events awaiting review`,
     bannerRunning: 'Checking corporate events across Yahoo Finance, B3, CVM, and Fundos.NET…',
+    bannerHighSeverityPillTitle: 'Includes an event requiring action or serious attention',
     reviewSuggestions: 'Review Suggestions',
     checkNow: 'Check Now',
     checking: 'Checking…',
@@ -173,6 +198,38 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     missingBonusCostNotice:
       'IRPF attributed unit cost (> 0) is required to create a BONUS order. Enter the unit cost below or uncheck order creation to approve comment-only.',
     archivedNotice: 'This investment is archived and cannot be mutated via event approval.',
+    actionCallout: {
+      labels: {
+        HIGH: 'Action required / Serious alert',
+        MEDIUM: 'Attention',
+        LOW: 'Monitoring only',
+      },
+      fallbacks: {
+        mutationAction: (parts) =>
+          `Review and approve the suggested portfolio adjustments (${parts.join(', ')}).`,
+        mutationOrderSplit: 'create SPLIT order',
+        mutationOrderBonus: 'create BONUS order',
+        mutationOrderBonusMissingCost: 'create BONUS order — fill IRPF attributed unit cost',
+        mutationTargets: 'scale target prices & planned quantities',
+        mutationRename: (newTicker) => `rename ticker to ${newTicker}`,
+        alreadyApplied:
+          'A similar order already exists within ±5 days — confirm it is already recorded before approving or dismissing.',
+        highOpaDelisting:
+          'OPA, delisting, or fund liquidation event — check deadlines, terms, and impact on your position.',
+        highTermsCheck:
+          'Verify official terms (factor, attributed cost, or new ticker) in the source document to update your portfolio.',
+        highRisk:
+          'High-risk event or important investor deadline — review the source document and evaluate your position.',
+        mediumVoting:
+          'Check the assembly/formal consultation agenda and date to decide whether to vote.',
+        mediumSubscription:
+          'Review deadline, emission price, and preference rights to decide whether to participate.',
+        mediumGeneric:
+          'Review the source document details to evaluate potential impacts on your thesis.',
+        lowMonitoring:
+          'No action required right now — monitoring only (save the comment if desired).',
+      },
+    },
     controls: {
       applyOrder: 'Create adjustment order',
       orderType: 'Order type',
@@ -263,6 +320,7 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
         ? '1 evento corporativo pendente de revisão'
         : `${String(count)} eventos corporativos pendentes de revisão`,
     bannerRunning: 'Verificando eventos corporativos no Yahoo Finance, B3, CVM e Fundos.NET…',
+    bannerHighSeverityPillTitle: 'Inclui evento que exige ação ou atenção grave',
     reviewSuggestions: 'Revisar Sugestões',
     checkNow: 'Verificar Agora',
     checking: 'Verificando…',
@@ -312,6 +370,38 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
     missingBonusCostNotice:
       'O custo atribuído IRPF (> 0) é obrigatório para lançar uma ordem de BONIFICAÇÃO. Preencha o custo unitário abaixo ou desmarque a ordem para aprovar apenas o comentário.',
     archivedNotice: 'Este investimento está arquivado e não pode ser alterado pela aprovação.',
+    actionCallout: {
+      labels: {
+        HIGH: 'Ação necessária / Alerta grave',
+        MEDIUM: 'Atenção',
+        LOW: 'Apenas acompanhamento',
+      },
+      fallbacks: {
+        mutationAction: (parts) =>
+          `Revise e aprove os ajustes sugeridos na carteira (${parts.join(', ')}).`,
+        mutationOrderSplit: 'criar ordem de SPLIT',
+        mutationOrderBonus: 'criar ordem de BONIFICAÇÃO',
+        mutationOrderBonusMissingCost: 'criar ordem de BONIFICAÇÃO — preencha o custo atribuído IRPF',
+        mutationTargets: 'ajustar preços-alvo e quantidades planejadas',
+        mutationRename: (newTicker) => `renomear ticker para ${newTicker}`,
+        alreadyApplied:
+          'Já existe uma ordem semelhante em ±5 dias — confirme se o ajuste já foi lançado antes de aprovar ou dispensar.',
+        highOpaDelisting:
+          'Evento de OPA, deslistagem ou liquidação — verifique prazos, condições e impacto na sua posição.',
+        highTermsCheck:
+          'Confira os termos oficiais (fator, custo atribuído ou novo ticker) no documento fonte para ajustar a carteira.',
+        highRisk:
+          'Evento de alto risco ou com prazo/decisão relevante — revise o documento fonte e avalie sua posição.',
+        mediumVoting:
+          'Confira a pauta e a data da assembleia/consulta formal para decidir se deseja votar.',
+        mediumSubscription:
+          'Verifique prazo, preço de emissão e direito de preferência para decidir se participa da subscrição.',
+        mediumGeneric:
+          'Verifique os detalhes no documento fonte para avaliar possíveis impactos na sua tese.',
+        lowMonitoring:
+          'Nenhuma ação necessária no momento — apenas acompanhamento (salve o comentário se desejar).',
+      },
+    },
     controls: {
       applyOrder: 'Criar ordem de ajuste',
       orderType: 'Tipo de ordem',

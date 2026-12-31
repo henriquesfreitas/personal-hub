@@ -20,12 +20,17 @@ import {
   mergeSuggestedActions,
   pickLatestIsoDate,
   pickLatestIsoTimestamp,
+  pickMostSpecificEventType,
   seedInitialUpdateEntry,
 } from './corporate-event-grouping.js';
 import {
   consolidatePendingEventsWithGemini,
   type AnalyzeCorporateEventsOptions,
 } from './gemini-corporate-event-analyzer.js';
+import {
+  hasSuggestedPortfolioMutation,
+  isCriticalSeverityEventType,
+} from './action-guidance.js';
 import type { prefilterAndDeduplicateCandidates } from './event-prefilter.js';
 
 export interface ExistingCorporateEventRow {
@@ -183,8 +188,16 @@ export function selectCandidatesToAnalyze(
     const isSecondaryFingerprint = existing.fingerprint !== candidate.fingerprint;
     const isAlreadyGrouped = absorbedCount > 1 || parsedUpdates.length > 1;
     if (isSecondaryFingerprint || isAlreadyGrouped) return false;
-    if (existing.notifiedAt !== null && existing.aiConfidence !== 'KEYWORD_ONLY') {
-      return false;
+    if (existing.aiConfidence && existing.aiConfidence !== 'KEYWORD_ONLY') {
+      if (existing.notifiedAt !== null) {
+        return false;
+      }
+      // Informational LOW/MEDIUM events intentionally keep notifiedAt = null so they
+      // stay silent on Telegram; skip re-analyzing them once actionSeverity is recorded.
+      const parsedAction = parseCorporateEventSuggestedAction(existing.suggestedAction);
+      if (parsedAction?.actionSeverity) {
+        return false;
+      }
     }
     return true;
   });
@@ -305,12 +318,16 @@ export async function persistConsolidatedCorporateEvents(
         mergedSources,
         latestSourceUrl,
       );
+      const mergedType = mergeTarget.type
+        ? pickMostSpecificEventType(mergeTarget.type, grouped.type)
+        : grouped.type;
       const mergedSuggestedAction = mergeSuggestedActions(
         parseCorporateEventSuggestedAction(mergeTarget.suggestedAction),
         grouped.suggestedAction,
         {
           incomingIsStructured: grouped.isStructured,
           updatedComment,
+          mergedType,
         },
       );
 
@@ -320,7 +337,7 @@ export async function persistConsolidatedCorporateEvents(
         data: {
           themeKey: nextThemeKey,
           sourceFingerprints: mergedFingerprints,
-          type: grouped.type,
+          type: mergedType,
           title: grouped.title,
           summary: grouped.summary,
           eventDate: isoDateToUtcNoonOrNull(latestEventDateIso),
@@ -340,7 +357,7 @@ export async function persistConsolidatedCorporateEvents(
       }
       mergeTarget.themeKey = nextThemeKey;
       mergeTarget.sourceFingerprints = mergedFingerprints;
-      mergeTarget.type = grouped.type;
+      mergeTarget.type = mergedType;
       mergeTarget.title = grouped.title;
       mergeTarget.summary = grouped.summary;
       mergeTarget.eventDate = isoDateToUtcNoonOrNull(latestEventDateIso);
@@ -602,16 +619,40 @@ export async function consolidateLegacyPendingEvents(
       );
 
       let mergedAction = survivor.suggestedAction ?? latestItem.suggestedAction;
+      const mergedLegacyType = sorted.reduce<CorporateEventType>(
+        (acc, item) => pickMostSpecificEventType(acc, item.type),
+        survivor.type,
+      );
       for (const item of sorted) {
         if (item === survivor || !item.suggestedAction) continue;
         mergedAction = mergeSuggestedActions(mergedAction, item.suggestedAction, {
           incomingIsStructured: item.aiConfidence === 'DETERMINISTIC',
           updatedComment,
+          mergedType: mergedLegacyType,
         });
       }
       if (mergedAction) {
         const decReason = latestDecision?.importanceReason.trim() ?? '';
         const existingReason = mergedAction.importanceReason?.trim() ?? '';
+        const decActionSummary = latestDecision?.actionSummary.trim() ?? '';
+        const existingActionSummary = mergedAction.actionSummary?.trim() ?? '';
+        const hasMutation = hasSuggestedPortfolioMutation(mergedAction);
+        const isCritical = isCriticalSeverityEventType(
+          mergedLegacyType,
+          Boolean(mergedAction.alreadyAppliedOrderId),
+        );
+        const mergedSeverity =
+          hasMutation || isCritical
+            ? 'HIGH'
+            : (latestDecision?.actionSeverity ?? mergedAction.actionSeverity ?? null);
+        // Gemini pending-consolidation input omits suggestedAction, so preserve any
+        // existing mutation/HIGH actionSummary instead of replacing it with an uninformed one.
+        const preserveExistingSummary =
+          existingActionSummary.length > 0 &&
+          (hasMutation ||
+            (mergedSeverity === 'HIGH' &&
+              mergedAction.actionSeverity === 'HIGH' &&
+              latestDecision?.actionSeverity !== 'HIGH'));
         mergedAction = {
           ...mergedAction,
           suggestedComment: updatedComment,
@@ -620,6 +661,14 @@ export async function consolidateLegacyPendingEvents(
               ? decReason
               : existingReason.length > 0
                 ? existingReason
+                : null,
+          actionSeverity: mergedSeverity,
+          actionSummary: preserveExistingSummary
+            ? existingActionSummary
+            : decActionSummary.length > 0
+              ? decActionSummary
+              : existingActionSummary.length > 0
+                ? existingActionSummary
                 : null,
         };
       }

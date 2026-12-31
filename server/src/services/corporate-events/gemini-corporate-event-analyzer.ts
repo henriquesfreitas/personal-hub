@@ -5,15 +5,24 @@ import {
   runGeminiBatches,
 } from '../../lib/gemini-client.js';
 import { nullableIsoDateTransform } from '../../lib/validation.js';
-import { CORPORATE_EVENT_TYPES } from '../../validators/corporate-event-validator.js';
+import {
+  CORPORATE_EVENT_ACTION_SEVERITIES,
+  CORPORATE_EVENT_TYPES,
+} from '../../validators/corporate-event-validator.js';
 import { stockTickerSchema } from '../../validators/investment-validator.js';
 import type {
+  CorporateEventActionSeverity,
   CorporateEventAiStatus,
   CorporateEventSuggestedAction,
   CorporateEventType,
   ExistingPendingCorporateEventContext,
   MonitoredInvestmentTarget,
 } from '../../types/corporate-event.js';
+import {
+  buildDeterministicActionSummary,
+  inferDeterministicActionSeverity,
+  isCriticalSeverityEventType,
+} from './action-guidance.js';
 import {
   inferDeterministicThemeKey,
   normalizeThemeKey,
@@ -63,10 +72,25 @@ const aiSuggestedActionSchema = z.object({
   suggestedComment: z.string().trim().max(10000).optional().default(''),
 });
 
+const optionalActionSeverityOrNull = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+  z.enum(CORPORATE_EVENT_ACTION_SEVERITIES).nullable().optional().default(null),
+);
+
+const optionalActionSummary = z
+  .string()
+  .trim()
+  .max(500)
+  .nullable()
+  .optional()
+  .transform((value) => value ?? '');
+
 const aiDecisionItemSchema = z.object({
   fingerprint: z.string().min(1),
   importanceReason: z.string().trim().max(500).optional().default(''),
   isImportant: z.boolean(),
+  actionSeverity: optionalActionSeverityOrNull,
+  actionSummary: optionalActionSummary,
   type: z.enum(CORPORATE_EVENT_TYPES),
   confidence: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
   title: z.string().trim().min(1).max(300),
@@ -91,6 +115,8 @@ const pendingGroupingItemSchema = z.object({
   consolidatedTitle: z.string().trim().max(300).optional().default(''),
   consolidatedSummary: z.string().trim().max(2000).optional().default(''),
   importanceReason: z.string().trim().max(500).optional().default(''),
+  actionSeverity: optionalActionSeverityOrNull,
+  actionSummary: optionalActionSummary,
 });
 
 const geminiPendingGroupingEnvelopeSchema = z.object({
@@ -150,6 +176,8 @@ export interface PendingEventGroupingDecision {
   consolidatedTitle: string;
   consolidatedSummary: string;
   importanceReason: string;
+  actionSeverity: CorporateEventActionSeverity | null;
+  actionSummary: string;
 }
 
 export interface PendingEventsGroupingResult {
@@ -277,6 +305,49 @@ export function finalizeSuggestedAction(
       ? rawAction.importanceReason.trim().slice(0, 500)
       : null;
 
+  const hasPortfolioMutation = shouldSuggestOrder || shouldSuggestTargets || shouldRename;
+  const inferredSeverity = inferDeterministicActionSeverity({
+    type,
+    title: meta.title,
+    summary: meta.summary,
+    hasPosition,
+    alreadyApplied: alreadyApplied !== null,
+    hasPortfolioMutation,
+  });
+
+  const isAlreadyAppliedOrder =
+    alreadyApplied !== null && !hasPortfolioMutation && orderType !== null;
+
+  let actionSeverity: CorporateEventActionSeverity;
+  if (hasPortfolioMutation) {
+    actionSeverity = 'HIGH';
+  } else if (isAlreadyAppliedOrder) {
+    actionSeverity = 'MEDIUM';
+  } else if (
+    isCriticalSeverityEventType(type, alreadyApplied !== null) ||
+    ((type === 'SPLIT' || type === 'BONUS') && hasPosition)
+  ) {
+    actionSeverity = 'HIGH';
+  } else {
+    actionSeverity = rawAction.actionSeverity ?? inferredSeverity;
+  }
+
+  const rawActionSummary = rawAction.actionSummary?.trim() ?? '';
+  const actionSummary =
+    !isAlreadyAppliedOrder && rawActionSummary.length > 0
+      ? rawActionSummary.slice(0, 500)
+      : buildDeterministicActionSummary({
+          type,
+          severity: actionSeverity,
+          applyOrder: shouldSuggestOrder,
+          orderType,
+          bonusUnitCost,
+          adjustTargets: shouldSuggestTargets,
+          renameTicker: shouldRename,
+          newTicker,
+          alreadyApplied: alreadyApplied !== null,
+        });
+
   return {
     applyOrder: shouldSuggestOrder,
     orderType,
@@ -291,6 +362,8 @@ export function finalizeSuggestedAction(
     newTicker,
     suggestedComment,
     importanceReason,
+    actionSeverity,
+    actionSummary,
     alreadyAppliedOrderId: alreadyApplied?.orderId ?? null,
     alreadyAppliedOrderSummary: alreadyApplied?.summary ?? null,
   };
@@ -472,16 +545,21 @@ export function buildCorporateEventSystemInstruction(todayIso: string): string {
     '   - BONUS: preencha orderType="BONUS", bonusRatio (ex: 0.10 para 10%), bonusQuantity = heldQuantity * bonusRatio (se heldQuantity > 0), bonusUnitCost (custo atribuído IRPF em R$, ou null se não informado no documento — NUNCA invente), targetFactor = 1 + bonusRatio.',
     '   - INCORPORATION / TICKER_CHANGE: se houver novo ticker conhecido, preencha renameTicker=true e newTicker em maiúsculas; se houver relação de troca diferente de 1, preencha splitFactor.',
     '   - VOTING / MATERIAL_FACT / SUBSCRIPTION / SPIN_OFF / OPA_DELISTING / AMORTIZATION / OTHER: applyOrder=false, orderType=null, adjustTargets=false, renameTicker=false.',
-    '4. Escreva "title" e "summary" em português do Brasil com detalhes concretos e úteis para decisão do investidor (use até ~1.600 caracteres quando houver informação no documento; evite respostas vagas de 1 frase que apenas parafraseiam o título):',
+    '4. Nível de gravidade / ação para o investidor (actionSeverity e actionSummary):',
+    '   - Sempre preencha "actionSeverity" ("HIGH", "MEDIUM" ou "LOW") e "actionSummary" (uma frase curta e direta em português do Brasil, máx. ~220 chars, dizendo se o investidor precisa agir ou se preocupar):',
+    '     • "HIGH" (alerta vermelho — também dispara notificação no Telegram): exige ajuste na carteira (ordem de desdobramento/grupamento/bonificação, ajuste de alvos ou mudança de ticker), OU exige decisão/prazo urgente do investidor (OPA/fechamento de capital/deslistagem, liquidação de fundo, subscrição com prazo/diluição relevante, direito de recesso, votação crítica de fusão/cisão), OU representa risco grave para a tese (recuperação judicial/falência, inadimplência relevante, perda grave de ativos/concessão, mudança desfavorável crítica na gestão/taxas de FII).',
+    '     • "MEDIUM" (atenção — amarelo, sem alerta automático no Telegram): merece atenção ou conferência do investidor sem urgência crítica (assembleia/votação para avaliar pauta, oferta/reorganização em etapa preliminar sem prazo imediato, ou documento fonte incompleto que exige conferência manual).',
+    '     • "LOW" (monitoramento — neutro, sem alerta automático no Telegram): informativo ou positivo de longo prazo, sem nenhuma ação necessária e sem risco grave (ex: renovação positiva de concessão, reorganização interna de subsidiária integral sem diluição nem troca de ticker).',
+    '5. Escreva "title" e "summary" em português do Brasil com detalhes concretos e úteis para decisão do investidor (use até ~1.600 caracteres quando houver informação no documento; evite respostas vagas de 1 frase que apenas parafraseiam o título):',
     '   - Sempre use as informações concretas de "documentExcerpt" (quando disponível) e "rawDetails" — NUNCA invente números, nomes, datas ou condições que não constem nos dados fornecidos.',
     '   - Estruture "summary" de forma clara e escaneável em 2 a 3 linhas/tópicos curtos (separados por quebra de linha):',
     '     • O que aconteceu / detalhes: empresas, subsidiárias, SPEs ou ativos envolvidos, o que está sendo proposto ou aprovado, números relevantes (valores em R$, percentuais, relação de troca, preço de emissão/subscrição, fator) e datas-chave (data-com, data-ex, data da assembleia, prazo de adesão/recesso).',
     '     • O que pode mudar e impactos: explique objetivamente se e como isso afeta o acionista/cotista — alteração na quantidade de ações/cotas, preço médio, ticker/classe, diluição societária, direito de preferência, direito de recesso ou impacto patrimonial/estratégico. Se o documento confirmar que é reorganização interna de subsidiária integral/SPE sem emissão de novas ações, sem diluição e sem troca de ticker, deixe isso explícito.',
     '     • O que verificar / fazer: indique se exige ação (votar, subscrever, ajustar ordem/preço-alvo na carteira) ou apenas acompanhamento. Se "documentExcerpt" estiver ausente ou não trouxer os termos completos, NÃO se limite a repetir o título: diga explicitamente quais detalhes não estão no resumo disponível e o que especificamente conferir no documento da fonte (ex.: qual entidade será incorporada, se há emissão de ações/diluição, relação de troca e eventual direito de recesso).',
-    '5. Escreva "suggestedComment" em português do Brasil pronto para ser salvo no histórico de comentários do ativo, contendo data, fatos principais, o que muda / impactos para o investidor e a fonte.',
+    '6. Escreva "suggestedComment" em português do Brasil pronto para ser salvo no histórico de comentários do ativo, contendo data, fatos principais, o que muda / impactos para o investidor e a fonte.',
     '',
     'Responda ESTRITAMENTE com JSON válido no formato:',
-    '{"events":[{"fingerprint":"...","importanceReason":"...","isImportant":true,"type":"SPLIT|REVERSE_SPLIT|BONUS|INCORPORATION|TICKER_CHANGE|VOTING|MATERIAL_FACT|SUBSCRIPTION|SPIN_OFF|OPA_DELISTING|AMORTIZATION|OTHER","confidence":"HIGH|MEDIUM|LOW","title":"...","summary":"...","eventDate":"YYYY-MM-DD ou null","themeKey":"slug-do-tema ou null","mergeIntoEventId":"eventId existente ou null","updateSummary":"apenas o que mudou neste documento","hasNewUpdate":true,"suggestedAction":{"applyOrder":true,"orderType":"SPLIT|BONUS|null","splitFactor":null,"bonusRatio":null,"bonusQuantity":null,"bonusUnitCost":null,"orderDate":null,"adjustTargets":false,"targetFactor":null,"renameTicker":false,"newTicker":null,"suggestedComment":"..."}}]}',
+    '{"events":[{"fingerprint":"...","importanceReason":"...","isImportant":true,"actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"frase direta dizendo se exige ação ou preocupação","type":"SPLIT|REVERSE_SPLIT|BONUS|INCORPORATION|TICKER_CHANGE|VOTING|MATERIAL_FACT|SUBSCRIPTION|SPIN_OFF|OPA_DELISTING|AMORTIZATION|OTHER","confidence":"HIGH|MEDIUM|LOW","title":"...","summary":"...","eventDate":"YYYY-MM-DD ou null","themeKey":"slug-do-tema ou null","mergeIntoEventId":"eventId existente ou null","updateSummary":"apenas o que mudou neste documento","hasNewUpdate":true,"suggestedAction":{"applyOrder":true,"orderType":"SPLIT|BONUS|null","splitFactor":null,"bonusRatio":null,"bonusQuantity":null,"bonusUnitCost":null,"orderDate":null,"adjustTargets":false,"targetFactor":null,"renameTicker":false,"newTicker":null,"suggestedComment":"..."}}]}',
   ].join('\n');
 }
 
@@ -737,6 +815,8 @@ export async function analyzeCorporateEventsWithGemini(
         ...(original.isStructured ? { targetFactor: null, bonusQuantity: null } : {}),
         newTicker: resolvedNewTicker,
         importanceReason: decision.importanceReason || null,
+        actionSeverity: decision.actionSeverity ?? null,
+        actionSummary: decision.actionSummary || null,
         orderDate: original.isStructured
           ? (resolvedEventDate ?? decision.suggestedAction?.orderDate ?? null)
           : (decision.suggestedAction?.orderDate ?? resolvedEventDate),
@@ -830,9 +910,9 @@ function buildPendingGroupingSystemInstruction(todayIso: string): string {
     '- Atribua a CADA evento um "themeKey" curto em kebab-case ASCII (ex: "oferta-publica-acoes", "incorporacao-empresa-x", "desdobramento-2026").',
     '- Eventos sobre o MESMO tema do mesmo ativo DEVEM receber EXATAMENTE o mesmo "themeKey". Eventos sobre temas distintos DEVEM receber "themeKey" diferentes.',
     '- Para cada evento, escreva "updateSummary" em português do Brasil (máx. ~200 chars) descrevendo APENAS o que aconteceu/mudou naquela etapa específica. Se o evento for apenas uma duplicata/aviso complementar sem novidade relevante em relação a outro do mesmo tema, marque "hasNewUpdate": false e deixe "updateSummary": "".',
-    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo claro preservando fatos concretos, valores/datas, o que pode mudar e os impactos para o acionista/cotista, focado no estado mais recente) e "importanceReason" (frase curta <= 120 chars para Telegram).',
+    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo claro preservando fatos concretos, valores/datas, o que pode mudar e os impactos para o acionista/cotista, focado no estado mais recente), "importanceReason" (frase curta <= 120 chars para Telegram), "actionSeverity" ("HIGH", "MEDIUM" ou "LOW") e "actionSummary" (frase curta <= 220 chars dizendo se exige ação ou preocupação do investidor).',
     'Responda ESTRITAMENTE com JSON válido no formato:',
-    '{"events":[{"eventId":"...","themeKey":"slug-do-tema","updateSummary":"apenas o que mudou nesta etapa","hasNewUpdate":true,"consolidatedTitle":"...","consolidatedSummary":"...","importanceReason":"..."}]}',
+    '{"events":[{"eventId":"...","themeKey":"slug-do-tema","updateSummary":"apenas o que mudou nesta etapa","hasNewUpdate":true,"consolidatedTitle":"...","consolidatedSummary":"...","importanceReason":"...","actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"..."}]}',
   ].join('\n');
 }
 
@@ -851,6 +931,8 @@ function buildDeterministicPendingGroupingDecisions(
       consolidatedTitle: event.title.slice(0, 300),
       consolidatedSummary: event.summary.slice(0, 2000),
       importanceReason: event.suggestedAction?.importanceReason ?? '',
+      actionSeverity: event.suggestedAction?.actionSeverity ?? null,
+      actionSummary: event.suggestedAction?.actionSummary ?? '',
     };
   });
 }
@@ -943,6 +1025,10 @@ export async function consolidatePendingEventsWithGemini(
         consolidatedTitle: item.consolidatedTitle.trim().slice(0, 300),
         consolidatedSummary: item.consolidatedSummary.trim().slice(0, 2000),
         importanceReason: item.importanceReason.trim().slice(0, 500),
+        actionSeverity: item.actionSeverity ?? original.suggestedAction?.actionSeverity ?? null,
+        actionSummary:
+          item.actionSummary.trim().slice(0, 500) ||
+          (original.suggestedAction?.actionSummary ?? ''),
       });
     }
   }

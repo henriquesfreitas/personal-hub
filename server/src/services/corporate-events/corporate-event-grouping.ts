@@ -1,9 +1,15 @@
 import type {
+  CorporateEventActionSeverity,
   CorporateEventSuggestedAction,
   CorporateEventType,
   CorporateEventUpdateEntry,
   ExistingPendingCorporateEventContext,
 } from '../../types/corporate-event.js';
+import {
+  getHigherSeverity,
+  hasSuggestedPortfolioMutation,
+  isCriticalSeverityEventType,
+} from './action-guidance.js';
 import { calendarDaysDiff, normalizeText } from './event-prefilter.js';
 
 const MAX_EVENT_UPDATES = 20;
@@ -340,6 +346,7 @@ export function mergeSuggestedActions(
   options: {
     incomingIsStructured: boolean;
     updatedComment: string;
+    mergedType?: CorporateEventType;
   },
 ): CorporateEventSuggestedAction {
   if (!existing) {
@@ -362,7 +369,7 @@ export function mergeSuggestedActions(
   const incomingHasRename = incoming.renameTicker && incoming.newTicker !== null;
   const preferExistingRename = existingHasRename && !incomingHasRename;
 
-  return {
+  const merged: CorporateEventSuggestedAction = {
     applyOrder: preferExistingOrder ? existing.applyOrder : incoming.applyOrder,
     orderType: preferExistingOrder ? existing.orderType : incoming.orderType,
     splitFactor: preferExistingOrder
@@ -388,10 +395,45 @@ export function mergeSuggestedActions(
     newTicker: preferExistingRename ? existing.newTicker : (incoming.newTicker ?? existing.newTicker),
     suggestedComment: options.updatedComment || incoming.suggestedComment || existing.suggestedComment,
     importanceReason: incoming.importanceReason ?? existing.importanceReason ?? null,
+    actionSeverity: null,
+    actionSummary: null,
     alreadyAppliedOrderId: incoming.alreadyAppliedOrderId ?? existing.alreadyAppliedOrderId,
     alreadyAppliedOrderSummary:
       incoming.alreadyAppliedOrderSummary ?? existing.alreadyAppliedOrderSummary,
   };
+
+  const mergedHasMutation = hasSuggestedPortfolioMutation(merged);
+  const isCriticalMergedType = options.mergedType
+    ? isCriticalSeverityEventType(options.mergedType, Boolean(merged.alreadyAppliedOrderId))
+    : false;
+
+  let resolvedSeverity: CorporateEventActionSeverity | null =
+    mergedHasMutation || isCriticalMergedType
+      ? 'HIGH'
+      : (incoming.actionSeverity ?? existing.actionSeverity ?? null);
+  if (
+    !mergedHasMutation &&
+    !isCriticalMergedType &&
+    (preferExistingOrder || preferExistingTargets || preferExistingRename)
+  ) {
+    resolvedSeverity = getHigherSeverity(existing.actionSeverity, incoming.actionSeverity);
+  }
+
+  const incomingSummary = incoming.actionSummary?.trim() ?? '';
+  const existingSummary = existing.actionSummary?.trim() ?? '';
+  const preferExistingSummary =
+    existingSummary.length > 0 &&
+    ((mergedHasMutation && !hasSuggestedPortfolioMutation(incoming)) ||
+      (resolvedSeverity === 'HIGH' &&
+        existing.actionSeverity === 'HIGH' &&
+        incoming.actionSeverity !== 'HIGH'));
+
+  merged.actionSeverity = resolvedSeverity;
+  merged.actionSummary = preferExistingSummary
+    ? existingSummary
+    : incomingSummary || existingSummary || null;
+
+  return merged;
 }
 
 export interface GroupableAnalyzedEvent {
@@ -468,7 +510,7 @@ const SPECIFIC_TYPE_PRIORITY: Readonly<Record<CorporateEventType, number>> = {
   OTHER: 1,
 };
 
-function pickMostSpecificEventType(
+export function pickMostSpecificEventType(
   current: CorporateEventType,
   candidate: CorporateEventType,
 ): CorporateEventType {
@@ -644,11 +686,21 @@ export function consolidateAnalyzedEvents(
       ? structuredFirst.suggestedAction
       : headline.suggestedAction;
 
+    // Only merge substantive updates (or items carrying mutations) so redundant
+    // companion filings (hasNewUpdate === false) never downgrade actionSeverity/summary.
+    const mergeCandidates = meaningfulUpdates.length > 0 ? meaningfulUpdates : sorted;
     for (const item of sorted) {
       if (item === structuredFirst) continue;
+      if (
+        !mergeCandidates.includes(item) &&
+        !hasSuggestedPortfolioMutation(item.suggestedAction)
+      ) {
+        continue;
+      }
       mergedAction = mergeSuggestedActions(mergedAction, item.suggestedAction, {
         incomingIsStructured: item.isStructured === true,
         updatedComment: item.suggestedAction.suggestedComment,
+        mergedType,
       });
     }
 
@@ -663,9 +715,16 @@ export function consolidateAnalyzedEvents(
           )
         : headline.suggestedAction.suggestedComment;
 
+    const enforcedSeverity =
+      hasSuggestedPortfolioMutation(mergedAction) ||
+      isCriticalSeverityEventType(mergedType, Boolean(mergedAction.alreadyAppliedOrderId))
+        ? 'HIGH'
+        : (mergedAction.actionSeverity ?? headline.suggestedAction.actionSeverity ?? null);
+
     mergedAction = {
       ...mergedAction,
       importanceReason: headline.suggestedAction.importanceReason ?? mergedAction.importanceReason ?? null,
+      actionSeverity: enforcedSeverity,
       suggestedComment: updatedComment,
     };
 

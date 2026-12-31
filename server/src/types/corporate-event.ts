@@ -24,6 +24,8 @@ export type CorporateEventAiStatus = 'OK' | 'PARTIAL' | 'FAILED' | 'SKIPPED';
 
 export type CorporateEventSourceStatus = 'OK' | 'WARNING' | 'ERROR';
 
+export type CorporateEventActionSeverity = 'HIGH' | 'MEDIUM' | 'LOW';
+
 export interface CorporateEventSuggestedAction {
   applyOrder: boolean;
   orderType: 'SPLIT' | 'BONUS' | null;
@@ -38,6 +40,8 @@ export interface CorporateEventSuggestedAction {
   newTicker: string | null;
   suggestedComment: string;
   importanceReason?: string | null;
+  actionSeverity?: CorporateEventActionSeverity | null;
+  actionSummary?: string | null;
   alreadyAppliedOrderId: string | null;
   alreadyAppliedOrderSummary: string | null;
 }

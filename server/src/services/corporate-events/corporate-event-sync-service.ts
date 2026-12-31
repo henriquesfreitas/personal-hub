@@ -33,6 +33,7 @@ import {
 } from './filing-document-fetcher.js';
 import {
   deliverCorporateEventNotifications,
+  filterTelegramNotifiableEvents,
   type DeliverCorporateEventNotificationsOptions,
   type NotifiableCorporateEvent,
 } from './corporate-event-notification-service.js';
@@ -295,7 +296,7 @@ export async function runCorporateEventCheck(
         orderBy: [{ eventDate: 'asc' }, { createdAt: 'asc' }],
       });
 
-      const notifiableEvents: NotifiableCorporateEvent[] = unnotifiedPending.map((row) => ({
+      const allUnnotifiedEvents: NotifiableCorporateEvent[] = unnotifiedPending.map((row) => ({
         id: row.id,
         ticker: row.investment.ticker,
         type: row.type,
@@ -307,6 +308,10 @@ export async function runCorporateEventCheck(
         updates: parseCorporateEventUpdates(row.updates),
         suggestedAction: parseCorporateEventSuggestedAction(row.suggestedAction),
       }));
+
+      // Only alert via Telegram for portfolio-mutation suggestions or HIGH-severity events.
+      // Informational LOW/MEDIUM events stay visible in the app and keep notifiedAt = null.
+      const notifiableEvents = filterTelegramNotifiableEvents(allUnnotifiedEvents);
 
       const delivery = await deliverCorporateEventNotifications(
         {

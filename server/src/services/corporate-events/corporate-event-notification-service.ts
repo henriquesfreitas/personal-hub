@@ -15,6 +15,19 @@ import {
   type SendTelegramOptions,
 } from '../../lib/notifications.js';
 import { escapeHtml, normalizeSearchText } from '../../lib/text.js';
+import {
+  formatTelegramActionTags,
+  getSeverityRank,
+  hasSuggestedPortfolioMutation,
+  isTelegramNotifiableCorporateEvent,
+  resolveEffectiveActionSeverity,
+} from './action-guidance.js';
+
+export {
+  hasSuggestedPortfolioMutation,
+  isTelegramNotifiableCorporateEvent,
+  resolveEffectiveActionSeverity,
+};
 
 export interface NotifiableCorporateEvent {
   id: string;
@@ -95,11 +108,17 @@ function describeSuggestedAction(action: CorporateEventSuggestedAction | null): 
   return parts.length > 0 ? parts.join(' + ') : 'Salvar comentário no ativo';
 }
 
+export function filterTelegramNotifiableEvents<T extends NotifiableCorporateEvent>(
+  events: readonly T[],
+): T[] {
+  return events.filter((event) => isTelegramNotifiableCorporateEvent(event));
+}
+
 export function shouldSendCorporateEventNotification(
   payload: CorporateEventNotificationPayload,
 ): boolean {
   return (
-    payload.pendingEvents.length > 0 ||
+    filterTelegramNotifiableEvents(payload.pendingEvents).length > 0 ||
     payload.runStatus === 'FAILED' ||
     payload.runStatus === 'PARTIAL'
   );
@@ -151,11 +170,29 @@ export function formatShortImportanceReason(event: NotifiableCorporateEvent): st
   return `${typeLabel}: ${compactTitle}`;
 }
 
+function formatTelegramEventLine(event: NotifiableCorporateEvent): string {
+  const severity = resolveEffectiveActionSeverity(event);
+  const reason = formatShortImportanceReason(event);
+
+  if (severity === 'HIGH') {
+    const tags = formatTelegramActionTags(event);
+    const tagSuffix = tags.length > 0 ? ` [${tags.join(', ')}]` : '';
+    return `• 🔴 ${event.ticker}${tagSuffix} — ${reason}`;
+  }
+
+  if (severity === 'MEDIUM') {
+    return `• 🟡 ${event.ticker} — ${reason}`;
+  }
+
+  return `• ${event.ticker} — ${reason}`;
+}
+
 export function buildCorporateEventNotificationText(
   payload: CorporateEventNotificationPayload,
 ): string {
   const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
   const domain = (payload.domain ?? process.env['DOMAIN'] ?? '').trim();
+  const alertableEvents = filterTelegramNotifiableEvents(payload.pendingEvents);
 
   const lines: string[] = [];
   if (payload.runStatus === 'FAILED') {
@@ -166,10 +203,10 @@ export function buildCorporateEventNotificationText(
     lines.push(`📢 Eventos Corporativos (${checkedAt})`);
   }
 
-  if (payload.pendingEvents.length > 0) {
+  if (alertableEvents.length > 0) {
     lines.push('');
-    for (const event of payload.pendingEvents) {
-      lines.push(`• ${event.ticker} — ${formatShortImportanceReason(event)}`);
+    for (const event of alertableEvents) {
+      lines.push(formatTelegramEventLine(event));
     }
 
     if (domain) {
@@ -199,12 +236,17 @@ export function buildCorporateEventFallbackHtml(
 ): string {
   const checkedAt = formatBrasiliaTimestamp(payload.checkedAt ?? new Date());
   const domain = (payload.domain ?? process.env['DOMAIN'] ?? '').trim();
+  const alertableEvents = filterTelegramNotifiableEvents(payload.pendingEvents);
 
-  const rows = payload.pendingEvents
+  const rows = alertableEvents
     .map((event) => {
       const typeLabel = EVENT_TYPE_LABELS_PT[event.type];
       const dateLabel = formatDatePtBr(event.eventDate) ?? '—';
       const actionDesc = describeSuggestedAction(event.suggestedAction) ?? '—';
+      const actionSummaryText = event.suggestedAction?.actionSummary?.trim() ?? '';
+      const actionSummaryHtml = actionSummaryText
+        ? `<div style="font-size:12px;color:#b91c1c;font-weight:bold;margin-top:4px">${escapeHtml(actionSummaryText)}</div>`
+        : '';
       const sourceCell = event.sourceUrl
         ? `<a href="${escapeHtml(event.sourceUrl)}">${escapeHtml(event.sourceName)}</a>`
         : escapeHtml(event.sourceName);
@@ -225,6 +267,7 @@ export function buildCorporateEventFallbackHtml(
         <td style="padding:8px;border-bottom:1px solid #e5e7eb">
           <div><strong>${escapeHtml(event.title)}</strong></div>
           <div style="font-size:13px;color:#4b5563">${escapeHtml(event.summary.slice(0, 300))}</div>
+          ${actionSummaryHtml}
           ${updatesHtml}
           <div style="font-size:12px;color:#1d4ed8;margin-top:4px">${escapeHtml(actionDesc)}</div>
           <div style="font-size:12px;color:#6b7280">${sourceCell}</div>
@@ -387,13 +430,26 @@ export function formatPendingCorporateEventsStdout(
     return lines.join('\n');
   }
 
-  lines.push('', `🔔 Pendentes (${String(pendingEvents.length)}):`);
-  for (const event of pendingEvents.slice(0, 15)) {
-    lines.push(`• ${event.ticker} — ${formatShortImportanceReason(event)}`);
+  const sortedEvents = [...pendingEvents].sort(
+    (a, b) =>
+      getSeverityRank(resolveEffectiveActionSeverity(b)) -
+      getSeverityRank(resolveEffectiveActionSeverity(a)),
+  );
+  const actionableCount = sortedEvents.filter(isTelegramNotifiableCorporateEvent).length;
+  const headerSuffix =
+    actionableCount > 0
+      ? actionableCount === 1
+        ? ' — 1 requer ação/atenção grave'
+        : ` — ${String(actionableCount)} requerem ação/atenção grave`
+      : '';
+
+  lines.push('', `🔔 Pendentes (${String(sortedEvents.length)}${headerSuffix}):`);
+  for (const event of sortedEvents.slice(0, 15)) {
+    lines.push(formatTelegramEventLine(event));
   }
 
-  if (pendingEvents.length > 15) {
-    lines.push(`... e mais ${String(pendingEvents.length - 15)} evento(s) no app.`);
+  if (sortedEvents.length > 15) {
+    lines.push(`... e mais ${String(sortedEvents.length - 15)} evento(s) no app.`);
   }
 
   lines.push('', '👉 Acesse o app para ver detalhes e aprovar.');

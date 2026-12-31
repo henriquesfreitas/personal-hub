@@ -3,6 +3,7 @@ import { BellRing, History, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { AppLanguage } from '@/i18n/language';
 import { corporateEventsCopy } from '@/i18n/corporate-events';
+import { resolveClientActionGuidance } from '@/features/corporate-events/action-guidance';
 import type { CorporateEventItem } from '@/types/corporate-event';
 
 export interface CorporateEventsBannerProps {
@@ -30,16 +31,22 @@ export function CorporateEventsBanner({
 
   const copy = corporateEventsCopy[language];
 
-  const tickerCounts = new Map<string, { investmentId: string; ticker: string; count: number }>();
+  const tickerCounts = new Map<
+    string,
+    { investmentId: string; ticker: string; count: number; hasHighSeverity: boolean }
+  >();
   for (const event of pendingEvents) {
+    const isHigh = resolveClientActionGuidance(event, language).severity === 'HIGH';
     const existing = tickerCounts.get(event.investmentId);
     if (existing) {
       existing.count += 1;
+      if (isHigh) existing.hasHighSeverity = true;
     } else {
       tickerCounts.set(event.investmentId, {
         investmentId: event.investmentId,
         ticker: event.investment.ticker,
         count: 1,
+        hasHighSeverity: isHigh,
       });
     }
   }
@@ -77,14 +84,29 @@ export function CorporateEventsBanner({
                   <button
                     key={entry.investmentId}
                     type="button"
+                    title={entry.hasHighSeverity ? copy.bannerHighSeverityPillTitle : undefined}
                     onClick={() => {
                       onSelectTicker(entry.investmentId);
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-600/35 bg-white/80 px-2.5 py-0.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 dark:border-amber-400/30 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70"
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                      entry.hasHighSeverity
+                        ? 'border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/15 focus-visible:ring-destructive'
+                        : 'border-amber-600/35 bg-white/80 text-amber-900 hover:bg-amber-100 focus-visible:ring-amber-600 dark:border-amber-400/30 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70'
+                    }`}
                   >
+                    {entry.hasHighSeverity && (
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full bg-destructive"
+                      />
+                    )}
                     <span>{entry.ticker}</span>
                     {entry.count > 1 && (
-                      <span className="rounded-full bg-amber-600/20 px-1.5 text-[10px]">
+                      <span
+                        className={`rounded-full px-1.5 text-[10px] ${
+                          entry.hasHighSeverity ? 'bg-destructive/15' : 'bg-amber-600/20'
+                        }`}
+                      >
                         {entry.count}
                       </span>
                     )}

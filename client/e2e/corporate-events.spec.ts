@@ -62,6 +62,7 @@ test('reviews and approves a pending SPLIT corporate event and updates portfolio
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('WEGE3');
+  await expect(dialog.locator('[data-severity="HIGH"]')).toBeVisible();
 
   // Approve event
   await dialog.getByRole('button', { name: /Approve & Apply/i }).click();

@@ -289,7 +289,7 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
     suggestedAction: null,
   };
 
-  it('formats Telegram notifications and /show output as a short list with only ticker and importance reason', () => {
+  it('formats Telegram notifications for actionable/HIGH events and lists all pending in /show events with HIGH first', () => {
     const mergerEvent: NotifiableCorporateEvent = {
       id: 'evt-merger',
       ticker: 'ITUB3',
@@ -313,6 +313,37 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
         newTicker: null,
         suggestedComment: 'AGE de fusão',
         importanceReason: 'Votação de fusão e incorporação societária',
+        actionSeverity: 'HIGH',
+        actionSummary: 'Atenção grave: votação de fusão — avalie relação de troca e recesso.',
+        alreadyAppliedOrderId: null,
+        alreadyAppliedOrderSummary: null,
+      },
+    };
+    const infoMaterialFact: NotifiableCorporateEvent = {
+      id: 'evt-cmig',
+      ticker: 'CMIG3',
+      type: 'MATERIAL_FACT',
+      title: 'Prorrogação das concessões — CMIG3',
+      summary: 'Renovação de concessões por 30 anos sem diluição.',
+      eventDate: new Date('2026-12-21T12:00:00.000Z'),
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: 'https://www.rad.cvm.gov.br/doc/cmig',
+      suggestedAction: {
+        applyOrder: false,
+        orderType: null,
+        splitFactor: null,
+        bonusRatio: null,
+        bonusQuantity: null,
+        bonusUnitCost: null,
+        orderDate: '2026-12-21',
+        adjustTargets: false,
+        targetFactor: null,
+        renameTicker: false,
+        newTicker: null,
+        suggestedComment: 'Concessões renovadas',
+        importanceReason: 'Prorrogação das concessões por 30 anos',
+        actionSeverity: 'LOW',
+        actionSummary: 'Nenhuma ação necessária — apenas acompanhamento.',
         alreadyAppliedOrderId: null,
         alreadyAppliedOrderSummary: null,
       },
@@ -326,23 +357,28 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
 
     const telegramText = buildCorporateEventNotificationText({
       runStatus: 'SUCCESS',
-      pendingEvents: [mergerEvent, splitEventWithoutReason],
+      pendingEvents: [infoMaterialFact, mergerEvent, splitEventWithoutReason],
       limitations: [],
       errorMessage: null,
       domain: 'finance.example.com',
     });
 
-    expect(telegramText).toContain('• ITUB3 — Incorporação: Votação de fusão e incorporação societária');
-    expect(telegramText).toContain('• WEGE3 — Desdobramento 2:1');
+    expect(telegramText).toContain('• 🔴 ITUB3 [Alerta grave] — Incorporação: Votação de fusão e incorporação societária');
+    expect(telegramText).toContain('• 🔴 WEGE3 [Alerta grave] — Desdobramento 2:1');
+    expect(telegramText).not.toContain('CMIG3');
     expect(telegramText).toContain('https://finance.example.com/');
     expect(telegramText).not.toContain('Resumo longo com detalhes completos');
     expect(telegramText).not.toContain('Sugestão:');
     expect(telegramText).not.toContain('https://www.rad.cvm.gov.br/doc/merger');
     expect(telegramText).not.toContain('https://finance.yahoo.com/quote/WEGE3.SA/');
 
-    const stdoutText = formatPendingCorporateEventsStdout([mergerEvent, splitEventWithoutReason], null);
-    expect(stdoutText).toContain('• ITUB3 — Incorporação: Votação de fusão e incorporação societária');
-    expect(stdoutText).toContain('• WEGE3 — Desdobramento 2:1');
+    const stdoutText = formatPendingCorporateEventsStdout(
+      [infoMaterialFact, mergerEvent, splitEventWithoutReason],
+      null,
+    );
+    expect(stdoutText).toContain('• 🔴 ITUB3 [Alerta grave] — Incorporação: Votação de fusão e incorporação societária');
+    expect(stdoutText).toContain('• 🔴 WEGE3 [Alerta grave] — Desdobramento 2:1');
+    expect(stdoutText).toContain('• CMIG3 — Fato Relevante: Prorrogação das concessões por 30 anos');
     expect(stdoutText).toContain('Acesse o app para ver detalhes');
     expect(stdoutText).not.toContain('Sugestão:');
   });
@@ -1170,6 +1206,8 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
             consolidatedTitle: 'Oferta Pública de Ações',
             consolidatedSummary: 'Lançamento da oferta.',
             importanceReason: '',
+            actionSeverity: null,
+            actionSummary: '',
           },
           {
             eventId: 'evt-legacy-2',
@@ -1179,6 +1217,8 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
             consolidatedTitle: 'Oferta Pública de Ações — Precificação',
             consolidatedSummary: 'Precificação da oferta definida em R$ 28,50.',
             importanceReason: 'Atualização da oferta pública: precificação em R$ 28,50',
+            actionSeverity: 'MEDIUM',
+            actionSummary: 'Atenção: verifique o preço da oferta e eventual diluição.',
           },
         ],
       }),
@@ -1231,7 +1271,24 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
           recordedAt: '2026-12-23T12:00:00.000Z',
         },
       ],
-      suggestedAction: null,
+      suggestedAction: {
+        applyOrder: false,
+        orderType: null,
+        splitFactor: null,
+        bonusRatio: null,
+        bonusQuantity: null,
+        bonusUnitCost: null,
+        orderDate: null,
+        adjustTargets: false,
+        targetFactor: null,
+        renameTicker: false,
+        newTicker: null,
+        suggestedComment: '',
+        actionSeverity: 'HIGH',
+        actionSummary: 'Atenção grave: oferta com diluição relevante.',
+        alreadyAppliedOrderId: null,
+        alreadyAppliedOrderSummary: null,
+      },
     };
 
     const text = buildCorporateEventNotificationText({
@@ -1241,7 +1298,142 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
       errorMessage: null,
     });
     expect(text).toContain(
-      '• SANB11 — Fato Relevante (Atualização): Precificação definida em R$ 28,50 por unit',
+      '• 🔴 SANB11 [Alerta grave] — Fato Relevante (Atualização): Precificação definida em R$ 28,50 por unit',
     );
+  });
+
+  it('skips Telegram notification and avoids re-analyzing already-classified LOW informational events', async () => {
+    const updateManyEvents = vi.fn().mockResolvedValue({ count: 0 });
+    const analyzeMock = vi.fn();
+    const tgFetch = vi.fn();
+
+    const lowEventRow = {
+      id: 'evt-cmig-low',
+      investmentId: 'inv-cmig',
+      fingerprint: 'corp:inv-cmig:cvm_ipe:prot-concession',
+      themeKey: 'concessoes-uhe',
+      sourceFingerprints: ['corp:inv-cmig:cvm_ipe:prot-concession'],
+      type: 'MATERIAL_FACT',
+      status: 'PENDING',
+      title: 'Prorrogação das concessões por 30 anos',
+      summary: 'Evento positivo de longo prazo, exigindo apenas monitoramento.',
+      eventDate: new Date('2026-12-21T12:00:00.000Z'),
+      announcedAt: null,
+      sourceName: 'CVM Dados Abertos (IPE)',
+      sourceUrl: 'https://www.rad.cvm.gov.br/doc/cmig',
+      aiConfidence: 'HIGH',
+      updates: [],
+      suggestedAction: {
+        applyOrder: false,
+        orderType: null,
+        splitFactor: null,
+        bonusRatio: null,
+        bonusQuantity: null,
+        bonusUnitCost: null,
+        orderDate: '2026-12-21',
+        adjustTargets: false,
+        targetFactor: null,
+        renameTicker: false,
+        newTicker: null,
+        suggestedComment: 'Concessões renovadas',
+        importanceReason: 'Prorrogação das concessões',
+        actionSeverity: 'LOW',
+        actionSummary: 'Nenhuma ação necessária — apenas acompanhamento.',
+        alreadyAppliedOrderId: null,
+        alreadyAppliedOrderSummary: null,
+      },
+      notifiedAt: null,
+      createdAt: new Date('2026-12-21T12:00:00.000Z'),
+      investment: { ticker: 'CMIG3' },
+    };
+
+    const fakeDb = {
+      corporateEventCheckRun: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'run-silent', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'inv-cmig',
+            ticker: 'CMIG3',
+            type: 'STOCK',
+            sector: 'Energia',
+            cvmCode: '2453',
+            cnpj: '17155730000164',
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [],
+          },
+        ]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue([lowEventRow]),
+        updateMany: updateManyEvents,
+      },
+    } as unknown as PrismaClient;
+
+    const summary = await runCorporateEventCheck(fakeDb, {
+      trigger: 'SCHEDULED',
+      notifyTelegram: true,
+      allowEmailFallback: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 1,
+          eventsMatched: 1,
+          durationMs: 25,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [
+            {
+              investmentId: 'inv-cmig',
+              ticker: 'CMIG3',
+              sourceKey: 'cvm_ipe',
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: 'https://www.rad.cvm.gov.br/doc/cmig',
+              typeHint: 'MATERIAL_FACT',
+              isStructured: false,
+              category: 'Fato Relevante',
+              title: 'Prorrogação das concessões por 30 anos',
+              rawDetails: 'Prorrogação das concessões.',
+              eventDate: '2026-12-21',
+              announcedAt: null,
+              splitFactorHint: null,
+              bonusRatioHint: null,
+              bonusUnitCostHint: null,
+              newTickerHint: null,
+              externalProtocolId: 'prot-concession',
+            },
+          ],
+        },
+      ]),
+      analyzeEventsImpl: analyzeMock,
+      notificationOptions: {
+        botToken: 'tok',
+        chatId: '123',
+        fetchImpl: tgFetch as unknown as typeof fetch,
+      },
+    });
+
+    // Already analyzed with actionSeverity -> skipped from Gemini re-analysis
+    expect(analyzeMock).not.toHaveBeenCalled();
+    // Informational LOW event -> silent on Telegram and keeps notifiedAt = null
+    expect(summary.telegramNotified).toBe(false);
+    expect(tgFetch).not.toHaveBeenCalled();
+    expect(updateManyEvents).not.toHaveBeenCalled();
   });
 });

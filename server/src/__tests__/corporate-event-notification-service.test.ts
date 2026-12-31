@@ -5,6 +5,7 @@ import {
   deliverCorporateEventNotifications,
   formatPendingCorporateEventsStdout,
   formatShortImportanceReason,
+  isTelegramNotifiableCorporateEvent,
   shouldSendCorporateEventNotification,
   type CorporateEventNotificationPayload,
   type NotifiableCorporateEvent,
@@ -21,19 +22,58 @@ function makeEvent(overrides: Partial<NotifiableCorporateEvent> = {}): Notifiabl
     sourceName: 'B3',
     sourceUrl: 'https://example.com/b3/evt-1',
     suggestedAction: {
+      applyOrder: true,
       orderType: 'SPLIT',
       splitFactor: 2,
+      bonusRatio: null,
       bonusQuantity: null,
       bonusUnitCost: null,
+      orderDate: '2026-06-15',
       adjustTargets: true,
-      targetFactor: 0.5,
+      targetFactor: 2,
       renameTicker: false,
       newTicker: null,
+      suggestedComment: 'Desdobramento 2:1',
       alreadyAppliedOrderId: null,
+      alreadyAppliedOrderSummary: null,
       importanceReason: 'Ações serão multiplicadas por 2x em 15/06.',
+      actionSeverity: 'HIGH',
+      actionSummary: 'Ação necessária: aprove a ordem de SPLIT e ajuste os alvos.',
     },
     ...overrides,
   };
+}
+
+function makeInformationalEvent(
+  overrides: Partial<NotifiableCorporateEvent> = {},
+): NotifiableCorporateEvent {
+  return makeEvent({
+    id: 'evt-info',
+    ticker: 'CMIG3',
+    type: 'MATERIAL_FACT',
+    title: 'Prorrogação das concessões por 30 anos',
+    summary: 'Evento positivo de longo prazo, exigindo apenas monitoramento.',
+    suggestedAction: {
+      applyOrder: false,
+      orderType: null,
+      splitFactor: null,
+      bonusRatio: null,
+      bonusQuantity: null,
+      bonusUnitCost: null,
+      orderDate: '2026-12-21',
+      adjustTargets: false,
+      targetFactor: null,
+      renameTicker: false,
+      newTicker: null,
+      suggestedComment: 'Prorrogação de concessões',
+      alreadyAppliedOrderId: null,
+      alreadyAppliedOrderSummary: null,
+      importanceReason: 'Prorrogação das concessões por 30 anos',
+      actionSeverity: 'LOW',
+      actionSummary: 'Nenhuma ação necessária — apenas acompanhamento.',
+    },
+    ...overrides,
+  });
 }
 
 describe('corporate-event-notification-service', () => {
@@ -60,6 +100,38 @@ describe('corporate-event-notification-service', () => {
       shouldSendCorporateEventNotification({
         runStatus: 'SUCCESS',
         pendingEvents: [makeEvent()],
+        limitations: [],
+        errorMessage: null,
+      }),
+    ).toBe(true);
+
+    // Informational LOW/MEDIUM events without portfolio mutations stay silent on Telegram.
+    expect(
+      shouldSendCorporateEventNotification({
+        runStatus: 'SUCCESS',
+        pendingEvents: [makeInformationalEvent()],
+        limitations: [],
+        errorMessage: null,
+      }),
+    ).toBe(false);
+
+    // HIGH-severity risk event without portfolio mutation still triggers Telegram.
+    const highRiskEvent = makeInformationalEvent({
+      id: 'evt-rj',
+      ticker: 'OIBR3',
+      title: 'Pedido de Recuperação Judicial',
+      suggestedAction: {
+        ...makeInformationalEvent().suggestedAction!,
+        actionSeverity: 'HIGH',
+        actionSummary: 'Atenção grave: recuperação judicial.',
+        importanceReason: 'Pedido de recuperação judicial',
+      },
+    });
+    expect(isTelegramNotifiableCorporateEvent(highRiskEvent)).toBe(true);
+    expect(
+      shouldSendCorporateEventNotification({
+        runStatus: 'SUCCESS',
+        pendingEvents: [highRiskEvent],
         limitations: [],
         errorMessage: null,
       }),
@@ -96,14 +168,15 @@ describe('corporate-event-notification-service', () => {
   it('builds Telegram notification text for SUCCESS, PARTIAL, and FAILED runs', () => {
     const successText = buildCorporateEventNotificationText({
       runStatus: 'SUCCESS',
-      pendingEvents: [makeEvent()],
+      pendingEvents: [makeEvent(), makeInformationalEvent()],
       limitations: [],
       errorMessage: null,
       checkedAt: new Date('2026-06-10T12:00:00.000Z'),
       domain: 'finance.example.com',
     });
     expect(successText).toContain('📢 Eventos Corporativos');
-    expect(successText).toContain('• WEGE3 — Desdobramento:');
+    expect(successText).toContain('• 🔴 WEGE3 [Ordem, Alvos] — Desdobramento:');
+    expect(successText).not.toContain('CMIG3');
     expect(successText).toContain('https://finance.example.com/');
 
     const failedText = buildCorporateEventNotificationText({
@@ -128,16 +201,23 @@ describe('corporate-event-notification-service', () => {
             type: 'BONUS',
             ticker: 'ITUB<3>',
             suggestedAction: {
+              applyOrder: true,
               orderType: 'BONUS',
               splitFactor: null,
+              bonusRatio: 0.1,
               bonusQuantity: 10,
               bonusUnitCost: 22.5,
+              orderDate: '2026-06-15',
               adjustTargets: false,
               targetFactor: null,
               renameTicker: true,
               newTicker: 'ITUB4',
+              suggestedComment: 'Bonificação',
               alreadyAppliedOrderId: 'ord-1',
+              alreadyAppliedOrderSummary: null,
               importanceReason: null,
+              actionSeverity: 'HIGH',
+              actionSummary: 'Ação necessária: aprove a bonificação e renomeie para ITUB4.',
             },
             updates: [
               { date: '2026-06-10', title: 'Update 2', summary: 'Detalhes finais', sourceName: 'B3', sourceUrl: null },
@@ -233,5 +313,31 @@ describe('corporate-event-notification-service', () => {
     expect(fullOut).toContain('⚠️ PARTIAL');
     expect(fullOut).toContain('Avisos: B3 slow');
     expect(fullOut).toContain('... e mais 2 evento(s) no app.');
+
+    // /show events lists ALL pending events, sorting HIGH (🔴) ahead of MEDIUM (🟡) and LOW (•).
+    const mixedOut = formatPendingCorporateEventsStdout(
+      [
+        makeInformationalEvent(),
+        makeInformationalEvent({
+          id: 'evt-med',
+          ticker: 'PETR4',
+          type: 'VOTING',
+          suggestedAction: {
+            ...makeInformationalEvent().suggestedAction!,
+            actionSeverity: 'MEDIUM',
+            importanceReason: 'AGE sobre reforma estatutária',
+          },
+        }),
+        makeEvent(),
+      ],
+      null,
+    );
+    expect(mixedOut).toContain('🔔 Pendentes (3 — 1 requer ação/atenção grave):');
+    const wegeIdx = mixedOut.indexOf('• 🔴 WEGE3 [Ordem, Alvos]');
+    const petrIdx = mixedOut.indexOf('• 🟡 PETR4');
+    const cmigIdx = mixedOut.indexOf('• CMIG3');
+    expect(wegeIdx).toBeGreaterThan(-1);
+    expect(petrIdx).toBeGreaterThan(wegeIdx);
+    expect(cmigIdx).toBeGreaterThan(petrIdx);
   });
 });

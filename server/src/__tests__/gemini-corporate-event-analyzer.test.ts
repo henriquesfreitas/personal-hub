@@ -645,4 +645,254 @@ describe('analyzeCorporateEventsWithGemini', () => {
     expect(fallbackResult.events[0]?.summary).toContain('SPE Projeto Alfa');
     expect(fallbackResult.events[0]?.summary).toContain('Verifique no link da fonte');
   });
+
+  it('populates actionSeverity and actionSummary with HIGH floor for mutations and MEDIUM cap for already-applied orders', async () => {
+    const instruction = buildCorporateEventSystemInstruction('2026-12-30');
+    expect(instruction).toContain('actionSeverity');
+    expect(instruction).toContain('actionSummary');
+
+    const targetWithExistingSplit = makeTarget({
+      existingOrders: [
+        { id: 'ord-split', type: 'SPLIT', quantity: 2, price: 0, orderDate: '2026-12-14' },
+      ],
+    });
+    const splitCandidate = makeCandidate();
+    const infoCandidate = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:concession',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'MATERIAL_FACT',
+      isStructured: false,
+      category: 'Fato Relevante',
+      splitFactorHint: null,
+      title: 'Fato Relevante — Prorrogação de concessões por 30 anos',
+      rawDetails: 'Renovação de concessões sem alteração no capital social ou ticker.',
+    });
+    const riskCandidate = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:rj',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'MATERIAL_FACT',
+      isStructured: false,
+      category: 'Fato Relevante',
+      splitFactorHint: null,
+      title: 'Fato Relevante — Pedido de Recuperação Judicial',
+      rawDetails: 'Companhia ajuizou pedido de recuperação judicial.',
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          fingerprint: splitCandidate.fingerprint,
+          importanceReason: 'Desdobramento 2:1',
+          isImportant: true,
+          actionSeverity: 'HIGH',
+          actionSummary: 'Ação necessária: aprove a ordem de SPLIT 2:1.',
+          type: 'SPLIT',
+          confidence: 'HIGH',
+          title: 'Desdobramento 2:1',
+          summary: 'Split 2:1.',
+          eventDate: '2026-12-15',
+          suggestedAction: {
+            applyOrder: true,
+            orderType: 'SPLIT',
+            splitFactor: 2,
+            adjustTargets: true,
+            targetFactor: 2,
+          },
+        },
+        {
+          fingerprint: infoCandidate.fingerprint,
+          importanceReason: 'Prorrogação de concessões por 30 anos',
+          isImportant: true,
+          actionSeverity: 'LOW',
+          actionSummary: 'Nenhuma ação necessária — evento positivo de longo prazo.',
+          type: 'MATERIAL_FACT',
+          confidence: 'HIGH',
+          title: 'Prorrogação das concessões por 30 anos',
+          summary: 'Continuidade operacional garantida sem diluição.',
+          eventDate: '2026-12-21',
+          suggestedAction: { applyOrder: false, adjustTargets: false, renameTicker: false },
+        },
+        {
+          fingerprint: riskCandidate.fingerprint,
+          importanceReason: 'Pedido de recuperação judicial',
+          isImportant: true,
+          actionSeverity: 'HIGH',
+          actionSummary: 'Atenção grave: recuperação judicial — reavalie a posição.',
+          type: 'MATERIAL_FACT',
+          confidence: 'HIGH',
+          title: 'Pedido de Recuperação Judicial',
+          summary: 'Companhia entrou em recuperação judicial.',
+          eventDate: '2026-12-22',
+          suggestedAction: { applyOrder: false, adjustTargets: false, renameTicker: false },
+        },
+      ]),
+    );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [splitCandidate, infoCandidate, riskCandidate],
+      new Map([['inv-1', targetWithExistingSplit]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    const splitEvt = result.events.find((e) => e.fingerprint === splitCandidate.fingerprint);
+    // Because an identical SPLIT order already exists within ±5 days, applyOrder & adjustTargets are unchecked
+    // and severity is capped at MEDIUM with a duplicate-order guidance message.
+    expect(splitEvt?.suggestedAction.applyOrder).toBe(false);
+    expect(splitEvt?.suggestedAction.actionSeverity).toBe('MEDIUM');
+    expect(splitEvt?.suggestedAction.actionSummary).toContain('±5 dias');
+
+    const infoEvt = result.events.find((e) => e.fingerprint === infoCandidate.fingerprint);
+    expect(infoEvt?.suggestedAction.actionSeverity).toBe('LOW');
+    expect(infoEvt?.suggestedAction.actionSummary).toContain('Nenhuma ação necessária');
+
+    const riskEvt = result.events.find((e) => e.fingerprint === riskCandidate.fingerprint);
+    expect(riskEvt?.suggestedAction.actionSeverity).toBe('HIGH');
+    expect(riskEvt?.suggestedAction.actionSummary).toContain('recuperação judicial');
+
+    // Verify deterministic fallback sets HIGH for structured BONUS with active position
+    const bonusTarget = makeTarget();
+    const bonusCandidate = makeCandidate({
+      fingerprint: 'corp:inv-1:BONUS:2026-12-20:0.1000',
+      typeHint: 'BONUS',
+      isStructured: true,
+      splitFactorHint: null,
+      bonusRatioHint: 0.1,
+      bonusUnitCostHint: null,
+      title: 'Bonificação 10%',
+    });
+    const fallbackRes = await analyzeCorporateEventsWithGemini(
+      [bonusCandidate],
+      new Map([['inv-1', bonusTarget]]),
+      { apiKey: '' },
+    );
+    expect(fallbackRes.events[0]?.suggestedAction.applyOrder).toBe(true);
+    expect(fallbackRes.events[0]?.suggestedAction.actionSeverity).toBe('HIGH');
+    expect(fallbackRes.events[0]?.suggestedAction.actionSummary).toContain('custo atribuído IRPF');
+  });
+
+  it('tolerates null or empty-string actionSeverity/actionSummary in Gemini responses without failing the batch', async () => {
+    const target = makeTarget();
+    const routineCandidate = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:routine-nulls',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'VOTING',
+      isStructured: false,
+      category: 'Assembleia',
+      splitFactorHint: null,
+      title: 'AGO — Aprovação de contas',
+      rawDetails: 'AGO anual rotineira.',
+    });
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          fingerprint: routineCandidate.fingerprint,
+          importanceReason: 'AGO rotineira',
+          isImportant: false,
+          actionSeverity: null,
+          actionSummary: null,
+          type: 'VOTING',
+          confidence: 'HIGH',
+          title: 'AGO rotineira',
+          summary: 'Aprovação anual de contas.',
+          eventDate: '2026-12-20',
+        },
+      ]),
+    );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [routineCandidate],
+      new Map([['inv-1', target]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(result.aiStatus).toBe('OK');
+    expect(result.events[0]?.isImportant).toBe(false);
+
+    // Also verify consolidatePendingEventsWithGemini tolerates "" and null on non-latest items
+    const pendingGroup: ExistingPendingCorporateEventContext[] = [
+      {
+        id: 'evt-1',
+        investmentId: 'inv-1',
+        ticker: 'ITUB3',
+        fingerprint: 'fp-1',
+        themeKey: null,
+        sourceFingerprints: ['fp-1'],
+        type: 'MATERIAL_FACT',
+        title: 'Lançamento',
+        summary: 'Lançamento da oferta.',
+        eventDate: '2026-12-20',
+        announcedAt: null,
+        sourceName: 'CVM',
+        sourceUrl: null,
+        aiConfidence: 'HIGH',
+        updates: [],
+        suggestedAction: null,
+        notifiedAt: null,
+      },
+      {
+        id: 'evt-2',
+        investmentId: 'inv-1',
+        ticker: 'ITUB3',
+        fingerprint: 'fp-2',
+        themeKey: null,
+        sourceFingerprints: ['fp-2'],
+        type: 'MATERIAL_FACT',
+        title: 'Precificação',
+        summary: 'Precificação definida.',
+        eventDate: '2026-12-22',
+        announcedAt: null,
+        sourceName: 'CVM',
+        sourceUrl: null,
+        aiConfidence: 'HIGH',
+        updates: [],
+        suggestedAction: null,
+        notifiedAt: null,
+      },
+    ];
+    const groupFetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          eventId: 'evt-1',
+          themeKey: 'oferta-publica',
+          updateSummary: 'Lançamento',
+          hasNewUpdate: true,
+          actionSeverity: '',
+          actionSummary: null,
+        },
+        {
+          eventId: 'evt-2',
+          themeKey: 'oferta-publica',
+          updateSummary: 'Precificação',
+          hasNewUpdate: true,
+          consolidatedTitle: 'Oferta Pública',
+          consolidatedSummary: 'Precificação definida.',
+          importanceReason: 'Precificação da oferta',
+          actionSeverity: 'MEDIUM',
+          actionSummary: 'Atenção: verifique o preço da oferta.',
+        },
+      ]),
+    );
+    const grouped = await consolidatePendingEventsWithGemini([pendingGroup], {
+      apiKey: 'secret-key-123',
+      interBatchDelayMs: 0,
+      fetchImpl: groupFetchMock as unknown as typeof fetch,
+      sleepImpl: vi.fn().mockResolvedValue(undefined),
+    });
+    expect(grouped.limitations).toHaveLength(0);
+    expect(grouped.decisions.find((d) => d.eventId === 'evt-1')?.actionSeverity).toBeNull();
+    expect(grouped.decisions.find((d) => d.eventId === 'evt-2')?.actionSeverity).toBe('MEDIUM');
+  });
 });

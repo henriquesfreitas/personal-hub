@@ -23,6 +23,7 @@ import type {
 } from '@/types/corporate-event';
 import { computeApprovalPreview, parsePositiveInput } from './approval-preview';
 import { ApprovalPreviewTable } from './ApprovalPreviewTable';
+import { CorporateEventActionCallout } from './CorporateEventActionCallout';
 
 export function CorporateEventCard({
   event,
@@ -240,6 +241,8 @@ export function CorporateEventCard({
       <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
         {event.summary}
       </p>
+
+      <CorporateEventActionCallout event={event} language={language} />
 
       {hasMultipleUpdates && (
         <div className="mt-3 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs">

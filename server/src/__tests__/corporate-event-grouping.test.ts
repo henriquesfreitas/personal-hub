@@ -215,12 +215,129 @@ describe('consolidateAnalyzedEvents', () => {
     expect(sameBatchResult.groupedEvents[0]?.type).toBe('SPLIT');
     expect(sameBatchResult.groupedEvents[0]?.suggestedAction.applyOrder).toBe(true);
     expect(sameBatchResult.groupedEvents[0]?.suggestedAction.splitFactor).toBe(2);
+    expect(sameBatchResult.groupedEvents[0]?.suggestedAction.actionSeverity).toBe('HIGH');
 
     const followupOnlyResult = consolidateAnalyzedEvents([cvmFollowup], {
       existingPendingByInvestment: new Map([['inv-wege', [existingPending]]]),
     });
     expect(followupOnlyResult.groupedEvents).toHaveLength(1);
     expect(followupOnlyResult.groupedEvents[0]?.mergeTargetEventId).toBe('evt-split-1');
+  });
+
+  it('preserves HIGH severity and actionSummary when an unstructured LOW follow-up merges with a structured mutation', () => {
+    const structuredBonus = makeAnalyzed({
+      fingerprint: 'corp:inv-itub:BONUS:2026-12-20:0.1000',
+      investmentId: 'inv-itub',
+      isStructured: true,
+      type: 'BONUS',
+      themeKey: 'bonificacao',
+      title: 'Bonificação 10% — ITUB3',
+      eventDate: '2026-12-20',
+      suggestedAction: makeSuggestedAction({
+        applyOrder: true,
+        orderType: 'BONUS',
+        bonusRatio: 0.1,
+        bonusQuantity: 10,
+        adjustTargets: true,
+        targetFactor: 1.1,
+        actionSeverity: 'HIGH',
+        actionSummary: 'Ação necessária: aprove a bonificação e preencha o custo IRPF.',
+      }),
+    });
+    const infoFollowup = makeAnalyzed({
+      fingerprint: 'corp:inv-itub:cvm_ipe:prot-bonus-note',
+      investmentId: 'inv-itub',
+      isStructured: false,
+      type: 'MATERIAL_FACT',
+      themeKey: 'bonificacao',
+      eventDate: '2026-12-21',
+      title: 'Aviso aos Acionistas — Frações de Bonificação',
+      updateSummary: 'Detalhes sobre leilão de frações publicados.',
+      suggestedAction: makeSuggestedAction({
+        applyOrder: false,
+        actionSeverity: 'LOW',
+        actionSummary: 'Apenas acompanhamento sobre frações.',
+      }),
+    });
+
+    const result = consolidateAnalyzedEvents([structuredBonus, infoFollowup]);
+    expect(result.groupedEvents).toHaveLength(1);
+    expect(result.groupedEvents[0]?.suggestedAction.applyOrder).toBe(true);
+    expect(result.groupedEvents[0]?.suggestedAction.actionSeverity).toBe('HIGH');
+    expect(result.groupedEvents[0]?.suggestedAction.actionSummary).toContain('custo IRPF');
+  });
+
+  it('prevents redundant hasNewUpdate=false companions and LOW follow-ups from downgrading HIGH/OPA events', () => {
+    const highRisk = makeAnalyzed({
+      fingerprint: 'corp:inv-oibr:cvm_ipe:prot-rj-1',
+      investmentId: 'inv-oibr',
+      type: 'MATERIAL_FACT',
+      themeKey: 'recuperacao-judicial',
+      eventDate: '2026-12-20',
+      announcedAt: '2026-12-20T10:00:00.000Z',
+      title: 'Fato Relevante — Pedido de Recuperação Judicial',
+      hasNewUpdate: true,
+      suggestedAction: makeSuggestedAction({
+        actionSeverity: 'HIGH',
+        actionSummary: 'Atenção grave: recuperação judicial em curso.',
+      }),
+    });
+    const redundantCompanion = makeAnalyzed({
+      fingerprint: 'corp:inv-oibr:cvm_ipe:prot-rj-2',
+      investmentId: 'inv-oibr',
+      type: 'MATERIAL_FACT',
+      themeKey: 'recuperacao-judicial',
+      eventDate: '2026-12-20',
+      announcedAt: '2026-12-20T11:00:00.000Z',
+      title: 'Comunicado complementar — Recuperação Judicial',
+      hasNewUpdate: false,
+      updateSummary: '',
+      suggestedAction: makeSuggestedAction({
+        actionSeverity: 'LOW',
+        actionSummary: 'Nenhuma ação necessária.',
+      }),
+    });
+
+    const companionResult = consolidateAnalyzedEvents([highRisk, redundantCompanion]);
+    expect(companionResult.groupedEvents).toHaveLength(1);
+    expect(companionResult.groupedEvents[0]?.suggestedAction.actionSeverity).toBe('HIGH');
+    expect(companionResult.groupedEvents[0]?.suggestedAction.actionSummary).toContain(
+      'recuperação judicial',
+    );
+
+    const opaMain = makeAnalyzed({
+      fingerprint: 'corp:inv-opa:cvm_ipe:prot-opa-1',
+      investmentId: 'inv-opa',
+      type: 'OPA_DELISTING',
+      themeKey: 'opa-deslistagem',
+      eventDate: '2026-12-20',
+      title: 'Fato Relevante — OPA para fechamento de capital',
+      hasNewUpdate: true,
+      suggestedAction: makeSuggestedAction({
+        actionSeverity: 'HIGH',
+        actionSummary: 'Atenção grave: OPA — verifique prazo de adesão.',
+      }),
+    });
+    const opaLowFollowup = makeAnalyzed({
+      fingerprint: 'corp:inv-opa:cvm_ipe:prot-opa-2',
+      investmentId: 'inv-opa',
+      type: 'MATERIAL_FACT',
+      themeKey: 'opa-deslistagem',
+      eventDate: '2026-12-22',
+      title: 'Comunicado — Esclarecimento operacional sobre a OPA',
+      updateSummary: 'Esclarecimento operacional publicado.',
+      hasNewUpdate: true,
+      suggestedAction: makeSuggestedAction({
+        actionSeverity: 'LOW',
+        actionSummary: 'Apenas acompanhamento.',
+      }),
+    });
+
+    const opaResult = consolidateAnalyzedEvents([opaMain, opaLowFollowup]);
+    expect(opaResult.groupedEvents).toHaveLength(1);
+    expect(opaResult.groupedEvents[0]?.type).toBe('OPA_DELISTING');
+    expect(opaResult.groupedEvents[0]?.suggestedAction.actionSeverity).toBe('HIGH');
+    expect(opaResult.groupedEvents[0]?.suggestedAction.actionSummary).toContain('OPA');
   });
 
   it('deduplicates identical date+summary entries when merging update timelines', () => {
