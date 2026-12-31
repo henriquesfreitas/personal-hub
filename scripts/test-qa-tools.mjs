@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { inspectFileContent, runQaCheck, stripCommentsAndStrings } from './qa-check.mjs';
-import { analyzeGitCommand, detectGitAction, evaluateToolCall, markDiffReviewed } from './qa-gate.mjs';
+import {
+  analyzeGitCommand,
+  detectGitAction,
+  evaluateToolCall,
+  markDiffReviewed,
+  pushTargetsProtectedBranch,
+} from './qa-gate.mjs';
 
 test('qa-check detects architecture, type, security, and reliability blockers', () => {
   const routeFindings = inspectFileContent(
@@ -112,11 +118,26 @@ test('qa-gate analyzeGitCommand and detectGitAction handle flags, staging, and c
   assert.deepEqual(commitPlain.actions, ['commit']);
   assert.equal(commitPlain.stagesWorkingTree, false);
 
-  const compound = analyzeGitCommand('git commit --allow-empty -m "bump"; git push origin master');
+  const compound = analyzeGitCommand('git commit --allow-empty -m "bump"; git push origin feat/demo');
   assert.deepEqual(compound.actions, ['commit', 'push']);
+
+  assert.equal(pushTargetsProtectedBranch(['origin', 'master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['origin', 'HEAD:master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['origin', 'feat/demo:refs/heads/master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch([], 'master'), true);
+  assert.equal(pushTargetsProtectedBranch(['--all'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['--branches'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['--force-with-lease', 'origin', 'master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['--signed', 'origin', 'master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['origin', '--delete', 'master'], 'feat/demo'), true);
+  assert.equal(pushTargetsProtectedBranch(['-u', 'origin', 'feat/demo'], 'feat/demo'), false);
+  assert.equal(pushTargetsProtectedBranch(['--force-with-lease', 'origin', 'feat/demo'], 'feat/demo'), false);
+  assert.equal(pushTargetsProtectedBranch([], 'feat/demo'), false);
+  assert.equal(pushTargetsProtectedBranch(['origin', '--delete', 'feat/demo'], 'master'), false);
+  assert.equal(pushTargetsProtectedBranch(['origin', ':feat/demo'], 'master'), false);
 });
 
-test('qa-gate enforces Layer-1 + review sign-off and blocks bypass patterns', () => {
+test('qa-gate enforces protected master branch, Layer-1 + review sign-off, and blocks bypass patterns', () => {
   const root = mkdtempSync(join(tmpdir(), 'qa-gate-test-'));
   const repoDir = join(root, 'work');
 
@@ -136,6 +157,62 @@ test('qa-gate enforces Layer-1 + review sign-off and blocks bypass patterns', ()
       cwd: repoDir,
       stdio: 'ignore',
     });
+
+    // 0. Direct commit or push on protected master branch is blocked (including quote/flag/ordering bypasses)
+    const blockedMasterCommit = evaluateToolCall({ commandLine: 'git commit -m "direct"', cwd: repoDir });
+    assert.equal(blockedMasterCommit.decision, 'deny');
+    assert.match(blockedMasterCommit.reason, /protected branch `master`/);
+
+    const blockedPostCommitBranch = evaluateToolCall({
+      commandLine: 'git commit -m "direct"; git checkout -b feat/after',
+      cwd: repoDir,
+    });
+    assert.equal(blockedPostCommitBranch.decision, 'deny');
+    assert.match(blockedPostCommitBranch.reason, /protected branch `master`/);
+
+    const blockedMasterPush = evaluateToolCall({ commandLine: 'git push origin master', cwd: repoDir });
+    assert.equal(blockedMasterPush.decision, 'deny');
+    assert.match(blockedMasterPush.reason, /protected branch/);
+
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git push origin "master"', cwd: repoDir }).decision,
+      'deny',
+    );
+    assert.equal(
+      evaluateToolCall({ commandLine: "git push origin 'HEAD:master'", cwd: repoDir }).decision,
+      'deny',
+    );
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git push --force-with-lease origin master', cwd: repoDir }).decision,
+      'deny',
+    );
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git push --signed origin master', cwd: repoDir }).decision,
+      'deny',
+    );
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git push --branches', cwd: repoDir }).decision,
+      'deny',
+    );
+
+    // Remote feature-branch deletion while on master is allowed
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git push origin --delete feat/merged', cwd: repoDir }).decision,
+      'allow',
+    );
+
+    // Switch to a feature branch for normal PR workflow tests
+    execFileSync('git', ['checkout', '-b', 'feat/demo'], { cwd: repoDir, stdio: 'ignore' });
+
+    // Switching back to master inside a compound command is blocked
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git checkout master; git commit -m "direct"', cwd: repoDir }).decision,
+      'deny',
+    );
+    assert.equal(
+      evaluateToolCall({ commandLine: 'git switch master; git push', cwd: repoDir }).decision,
+      'deny',
+    );
 
     // 1. Layer-1 blocker in unstaged file caught when using `git commit -am`
     writeFileSync(join(routesDir, 'ok-routes.ts'), 'export const bad = () => prisma.user.findMany();\n');
@@ -161,24 +238,26 @@ test('qa-gate enforces Layer-1 + review sign-off and blocks bypass patterns', ()
     assert.equal(bypassAddCommit.decision, 'deny');
     assert.match(bypassAddCommit.reason, /qa-review/);
 
-    // 4. Sign off full diff -> commit allowed, and subsequent push allowed automatically (CRLF->LF safe)
+    // 4. Sign off full diff -> commit allowed, feature branch push allowed automatically (CRLF->LF safe),
+    //    but direct push to master from feature branch is still blocked
     execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' });
     assert.equal(markDiffReviewed(repoDir).ok, true);
     assert.equal(evaluateToolCall({ commandLine: 'git commit -m "good"', cwd: repoDir }).decision, 'allow');
 
     execFileSync('git', ['commit', '-m', 'good'], { cwd: repoDir, stdio: 'ignore' });
-    assert.equal(evaluateToolCall({ commandLine: 'git push origin master', cwd: repoDir }).decision, 'allow');
+    assert.equal(evaluateToolCall({ commandLine: 'git push -u origin feat/demo', cwd: repoDir }).decision, 'allow');
+    assert.equal(evaluateToolCall({ commandLine: 'git push origin HEAD:master', cwd: repoDir }).decision, 'deny');
 
     // 5. Add an unreviewed commit -> both plain `git push` AND compound `git commit --allow-empty; git push` denied
     writeFileSync(join(routesDir, 'ok-routes.ts'), 'export const ok = 3;\n');
     execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' });
     execFileSync('git', ['commit', '-m', 'unreviewed'], { cwd: repoDir, stdio: 'ignore' });
 
-    const deniedPush = evaluateToolCall({ commandLine: 'git push origin master', cwd: repoDir });
+    const deniedPush = evaluateToolCall({ commandLine: 'git push -u origin feat/demo', cwd: repoDir });
     assert.equal(deniedPush.decision, 'deny');
 
     const deniedCompound = evaluateToolCall({
-      commandLine: 'git commit --allow-empty -m "noop"; git push origin master',
+      commandLine: 'git commit --allow-empty -m "noop"; git push -u origin feat/demo',
       cwd: repoDir,
     });
     assert.equal(deniedCompound.decision, 'deny');
