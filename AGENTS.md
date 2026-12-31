@@ -63,7 +63,18 @@ Keep markdown documentation accurate and modular in the same change as code edit
 - **After completing code modifications (and before committing/pushing)**:
   - Run `node scripts/qa-check.mjs --diff` (fast Sonar-style static checks for architecture boundaries, type safety, security hotspots, complexity/length smells, and public-repo privacy) and fix all `ERROR` blockers plus any newly introduced maintainability regressions.
   - For non-trivial code changes (new features, refactors, security/performance changes, or before committing/pushing), run the `qa-review` skill ([`.agents/skills/qa-review/SKILL.md`](.agents/skills/qa-review/SKILL.md)) so a fresh read-only subagent audits the diff against [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) and the affected `docs/rules/<module>.md` files, then sign off via `node scripts/qa-gate.mjs --mark-reviewed`.
-  - [`.agents/hooks.json`](.agents/hooks.json) enforces both Layer-1 checks and `qa-review` sign-off automatically via `PreToolUse` on `git commit` and `git push`.
+  - [`.agents/hooks.json`](.agents/hooks.json) enforces protected `master` branch checks, Layer-1 static checks, and `qa-review` sign-off automatically via `PreToolUse` on `git commit` and `git push`.
+
+## Git & Pull Request delivery workflow
+
+`master` is protected. Never commit directly to `master` and never run `git push origin master`. Follow the `pr-delivery` skill ([`.agents/skills/pr-delivery/SKILL.md`](.agents/skills/pr-delivery/SKILL.md)) whenever shipping changes:
+
+1. **Create a feature branch** from `origin/master` (e.g. `feat/<slug>`, `fix/<slug>`, `chore/<slug>`) before committing.
+2. **Verify locally & pass `qa-review`**: run applicable lint/build/unit/integration/E2E/script checks, `node scripts/qa-check.mjs --diff`, the `qa-review` skill, and `node scripts/qa-gate.mjs --mark-reviewed`.
+3. **Commit & push the feature branch** (`git push -u origin <branch>`).
+4. **Open a Pull Request into `master`** (`gh pr create --base master --head <branch>`). If `gh` is not installed or authenticated, report the pushed branch and compare URL clearly instead of bypassing the PR flow.
+5. **Watch GitHub Actions CI & fix failures automatically**: run `gh pr checks --watch`. If any required check (`server`, `client`, `ops-scripts`, `server-integration`, `e2e`) fails, inspect `gh run view <run-id> --log-failed`, fix the issue locally, re-run `qa-review` + `--mark-reviewed`, push to the same PR branch, and re-watch until all checks pass.
+6. **Merge only when CI is green**: merge with `gh pr merge --squash --delete-branch` (when the user asked to push/merge/deploy) and sync local `master` (`git checkout master` + `git pull --ff-only origin master`). Production image publishing (`docker-images.yml`) and VPS auto-deploy are additionally gated on `ci.yml` passing on `master`.
 
 ## Sources of truth
 

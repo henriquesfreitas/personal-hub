@@ -1,39 +1,92 @@
 name: Build & Publish Docker Images
 
 on:
-  push:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
     branches: [master]
-    paths:
-      - 'server/**'
-      - 'client/**'
-      - '.github/workflows/docker-images.yml'
-      - '!server/src/__tests__/**'
-      - '!server/**/*.test.*'
-      - '!server/**/*.spec.*'
-      - '!server/vitest.config.ts'
-      - '!server/eslint.config.mjs'
-      - '!server/.prettierrc'
-      - '!client/src/__tests__/**'
-      - '!client/**/*.test.*'
-      - '!client/**/*.spec.*'
-      - '!client/e2e/**'
-      - '!client/playwright*.config.ts'
-      - '!client/vitest.config.ts'
-      - '!client/eslint.config.mjs'
-      - '!client/.prettierrc'
   workflow_dispatch:
 
 concurrency:
-  group: docker-images-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-images-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  check:
+    name: Determine if Docker images need publishing
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'master' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.detect.outputs.should_build }}
+      target_sha: ${{ steps.detect.outputs.target_sha }}
+    steps:
+      - name: Resolve target commit SHA
+        id: meta
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.target_sha }}
+          fetch-depth: 2
+
+      - name: Detect non-test server/client changes
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ steps.meta.outputs.target_sha }}
+        run: |
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git rev-parse --verify "${TARGET_SHA}^1" >/dev/null 2>&1; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "${TARGET_SHA}^1" "${TARGET_SHA}" -- \
+            server client .github/workflows/docker-images.yml \
+            ':(exclude)server/src/__tests__' \
+            ':(exclude)server/**/*.test.*' \
+            ':(exclude)server/**/*.spec.*' \
+            ':(exclude)server/vitest.config.ts' \
+            ':(exclude)server/eslint.config.mjs' \
+            ':(exclude)server/.prettierrc' \
+            ':(exclude)client/src/__tests__' \
+            ':(exclude)client/**/*.test.*' \
+            ':(exclude)client/**/*.spec.*' \
+            ':(exclude)client/e2e' \
+            ':(exclude)client/playwright*.config.ts' \
+            ':(exclude)client/vitest.config.ts' \
+            ':(exclude)client/eslint.config.mjs' \
+            ':(exclude)client/.prettierrc')"
+
+          if [ -n "$CHANGED" ]; then
+            echo "Detected runtime image changes:"
+            echo "$CHANGED"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No runtime server/client changes in ${TARGET_SHA}; skipping Docker image build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build ${{ matrix.service }} (${{ matrix.target.arch }})
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ${{ matrix.target.runner }}
     strategy:
       fail-fast: true
@@ -48,6 +101,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.target_sha }}
 
       - name: Compute lowercase GHCR image name
         id: meta
@@ -76,7 +131,7 @@ jobs:
             VITE_API_BASE_URL=
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.check.outputs.target_sha }}
           outputs: type=image,name=${{ steps.meta.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.target.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.target.arch }}
@@ -98,7 +153,8 @@ jobs:
 
   merge:
     name: Publish multi-arch ${{ matrix.service }} manifest
-    needs: build
+    needs: [check, build]
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -124,6 +180,7 @@ jobs:
       - name: Create and push multi-arch manifest
         env:
           SERVICE: ${{ matrix.service }}
+          TARGET_SHA: ${{ needs.check.outputs.target_sha }}
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/${SERVICE}"
           DIGESTS=()
@@ -132,8 +189,8 @@ jobs:
           done
           docker buildx imagetools create \
             --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
-            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
-            -t "${IMAGE}:sha-${GITHUB_SHA}" \
+            --annotation "index:org.opencontainers.image.revision=${TARGET_SHA}" \
+            -t "${IMAGE}:sha-${TARGET_SHA}" \
             -t "${IMAGE}:latest" \
             "${DIGESTS[@]}"
-          docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${TARGET_SHA}"

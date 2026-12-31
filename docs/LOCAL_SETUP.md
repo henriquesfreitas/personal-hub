@@ -6,6 +6,7 @@ This guide sets up Finance Manager on a developer machine with PostgreSQL in Doc
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (for PostgreSQL)
 - [Node.js 24.22.1](https://nodejs.org/) (the repository pins this patched LTS release in `.nvmrc`; Node 22.23.4 or newer also meets the package engine requirement)
+- [GitHub CLI (`gh`)](https://cli.github.com/) *(optional, recommended for PR-based delivery and watching CI checks: install via `winget install GitHub.cli` on Windows and run `gh auth login`)*
 - **Windows users**: run all commands in **Command Prompt (cmd)**, not PowerShell. PowerShell may block npm scripts due to execution policy. Open cmd with `Win + R → cmd`.
 
 ## Set up the local development environment

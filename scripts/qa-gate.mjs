@@ -310,25 +310,262 @@ function commitArgsStageWorkingTree(args) {
   return false;
 }
 
+const PROTECTED_BRANCHES = new Set(['master', 'main']);
+
+function getCurrentBranch(repoRoot) {
+  return runGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], repoRoot, true).trim();
+}
+
+function normalizeBranchRef(ref) {
+  const cleaned = ref.replace(/^\+/, '');
+  if (cleaned.startsWith('refs/heads/')) {
+    return cleaned.slice('refs/heads/'.length);
+  }
+  return cleaned;
+}
+
+const PUSH_VALUE_FLAGS = new Set([
+  '--repo',
+  '--receive-pack',
+  '--exec',
+  '-o',
+  '--push-option',
+]);
+
+function splitShellSegments(commandLine) {
+  const segments = [];
+  let current = '';
+  let quote = null;
+
+  for (let i = 0; i < commandLine.length; i += 1) {
+    const ch = commandLine[i];
+    const next = commandLine[i + 1];
+
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && next !== undefined) {
+        current += ch + next;
+        i += 1;
+        continue;
+      }
+      current += ch;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if ((ch === '&' && next === '&') || (ch === '|' && next === '|')) {
+      segments.push(current);
+      current = '';
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '|' || ch === '\n' || ch === '\r') {
+      segments.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current) {
+    segments.push(current);
+  }
+  return segments;
+}
+
+function tokenizeShellSegment(segment) {
+  const tokens = [];
+  let current = '';
+  let hasToken = false;
+  let quote = null;
+
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i];
+    const next = segment[i + 1];
+
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && next !== undefined && (next === '"' || next === '\\')) {
+        current += next;
+        i += 1;
+      } else if (ch === '"') {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  if (hasToken) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function parsePushArgs(args) {
+  let hasAllOrMirror = false;
+  let isDelete = false;
+  const positional = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (afterDoubleDash) {
+      positional.push(token);
+      continue;
+    }
+    if (token === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (token === '--all' || token === '--mirror' || token === '--branches') {
+      hasAllOrMirror = true;
+      continue;
+    }
+    if (token === '-d' || token === '--delete') {
+      isDelete = true;
+      continue;
+    }
+    if (PUSH_VALUE_FLAGS.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      continue;
+    }
+    positional.push(token);
+  }
+
+  return {
+    hasAllOrMirror,
+    isDelete,
+    refspecs: positional.slice(1),
+  };
+}
+
+export function pushTargetsProtectedBranch(args, currentBranch) {
+  const { hasAllOrMirror, isDelete, refspecs } = parsePushArgs(args);
+  if (hasAllOrMirror) {
+    return true;
+  }
+  if (refspecs.length === 0) {
+    return PROTECTED_BRANCHES.has(currentBranch);
+  }
+  for (const rawSpec of refspecs) {
+    if (isDelete) {
+      if (PROTECTED_BRANCHES.has(normalizeBranchRef(rawSpec))) {
+        return true;
+      }
+      continue;
+    }
+    const colonIdx = rawSpec.indexOf(':');
+    const targetRef = colonIdx >= 0 ? rawSpec.slice(colonIdx + 1) : rawSpec;
+    if (!targetRef || targetRef === 'HEAD') {
+      if (PROTECTED_BRANCHES.has(currentBranch)) {
+        return true;
+      }
+      continue;
+    }
+    if (PROTECTED_BRANCHES.has(normalizeBranchRef(targetRef))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRemoteDeleteOnlyPush(args) {
+  const { hasAllOrMirror, isDelete, refspecs } = parsePushArgs(args);
+  if (hasAllOrMirror || refspecs.length === 0) {
+    return false;
+  }
+  if (isDelete) {
+    return true;
+  }
+  return refspecs.every((spec) => spec.startsWith(':') && spec.length > 1);
+}
+
+const CHECKOUT_VALUE_FLAGS = new Set([
+  '--conflict',
+  '--orphan',
+  '--pathspec-from-file',
+  '-U',
+  '--unified',
+]);
+
+function extractTargetBranchFromSwitch(subcommand, rest) {
+  const createFlags =
+    subcommand === 'checkout' ? new Set(['-b', '-B']) : new Set(['-c', '-C']);
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i];
+    if (token === '--') break;
+    if (createFlags.has(token) && rest[i + 1]) {
+      return normalizeBranchRef(rest[i + 1]);
+    }
+  }
+
+  // Plain `git checkout <branch>` or `git switch <branch>` (tokens after `--` are pathspecs)
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i];
+    if (token === '--') return null;
+    if (CHECKOUT_VALUE_FLAGS.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      continue;
+    }
+    return normalizeBranchRef(token);
+  }
+  return null;
+}
+
 /**
- * Parses a shell command string to detect all `git commit` / `git push` invocations
- * and whether the command stages working-tree files (`git add`, `git commit -a/-am/--all`,
- * or explicit commit pathspecs).
+ * Parses a shell command string to detect all `git commit` / `git push` invocations,
+ * whether the command stages working-tree files (`git add`, `git commit -a/-am/--all`,
+ * or explicit commit pathspecs), and the simulated branch active at each commit/push.
  */
 export function analyzeGitCommand(commandLine) {
   if (typeof commandLine !== 'string' || !commandLine.trim()) {
-    return { actions: [], stagesWorkingTree: false };
+    return { actions: [], stagesWorkingTree: false, commitEntries: [], pushEntries: [] };
   }
 
-  // Strip quoted strings so commit messages / grep arguments mentioning "git push" don't false-trigger.
-  const unquoted = commandLine
-    .replace(/"(?:\\.|[^"\\])*"/g, '""')
-    .replace(/'[^']*'/g, "''");
-
-  const segments = unquoted.split(/(?:&&|\|\||[;\r\n|])/);
+  const segments = splitShellSegments(commandLine);
   const actions = [];
   const seenActions = new Set();
+  const commitEntries = [];
+  const pushEntries = [];
   let stagesWorkingTree = false;
+  let branchOverride = null;
 
   for (const rawSegment of segments) {
     const cleaned = rawSegment
@@ -339,7 +576,7 @@ export function analyzeGitCommand(commandLine) {
       .trim();
     if (!cleaned) continue;
 
-    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    const tokens = tokenizeShellSegment(cleaned);
     if (!/^git(?:\.exe)?$/i.test(tokens[0] ?? '')) continue;
 
     // Walk past global git flags before the subcommand.
@@ -360,7 +597,12 @@ export function analyzeGitCommand(commandLine) {
     const subcommand = (tokens[idx] ?? '').toLowerCase();
     const rest = tokens.slice(idx + 1);
 
-    if (subcommand === 'add') {
+    if (subcommand === 'checkout' || subcommand === 'switch') {
+      const branchName = extractTargetBranchFromSwitch(subcommand, rest);
+      if (branchName) {
+        branchOverride = branchName;
+      }
+    } else if (subcommand === 'add') {
       stagesWorkingTree = true;
     } else if (subcommand === 'commit') {
       if (!seenActions.has('commit')) {
@@ -370,15 +612,17 @@ export function analyzeGitCommand(commandLine) {
       if (commitArgsStageWorkingTree(rest)) {
         stagesWorkingTree = true;
       }
+      commitEntries.push({ branchOverride });
     } else if (subcommand === 'push') {
       if (!seenActions.has('push')) {
         seenActions.add('push');
         actions.push('push');
       }
+      pushEntries.push({ args: rest, branchOverride });
     }
   }
 
-  return { actions, stagesWorkingTree };
+  return { actions, stagesWorkingTree, commitEntries, pushEntries };
 }
 
 /** Backwards-compatible single-action helper returning the first matched git action or null. */
@@ -403,17 +647,29 @@ function formatBlockerSummary(qa) {
  * Exported for unit testing.
  */
 export function evaluateToolCall({ commandLine, cwd = DEFAULT_REPO_ROOT }) {
-  const { actions, stagesWorkingTree } = analyzeGitCommand(commandLine);
+  const { actions, stagesWorkingTree, commitEntries, pushEntries } = analyzeGitCommand(commandLine);
   if (actions.length === 0) {
     return {};
   }
 
   const repoRoot = resolveRepoRoot(cwd);
+  const currentBranch = getCurrentBranch(repoRoot);
   const digests = computeDiffDigests(repoRoot);
   const marker = readReviewMarker(repoRoot);
 
   // 1. Evaluate commit gate if `git commit` is present.
   if (actions.includes('commit')) {
+    const blockedCommit = commitEntries.find((entry) =>
+      PROTECTED_BRANCHES.has(entry.branchOverride ?? currentBranch),
+    );
+    if (blockedCommit) {
+      const targetBranch = blockedCommit.branchOverride ?? currentBranch;
+      return {
+        decision: 'deny',
+        reason: `QA gate blocked \`git commit\` on protected branch \`${targetBranch}\`. Create a feature branch first (\`git checkout -b feat/<slug>\`), run \`qa-review\`, commit and push the branch, open a PR (\`gh pr create\`), wait for CI (\`gh pr checks --watch\`), and merge via PR (\`gh pr merge\`).`,
+      };
+    }
+
     const qaMode = stagesWorkingTree ? 'diff' : 'staged';
     const qa = runQaCheck({ mode: qaMode, cwd: repoRoot });
     if (!qa.ok) {
@@ -448,35 +704,52 @@ export function evaluateToolCall({ commandLine, cwd = DEFAULT_REPO_ROOT }) {
 
   // 2. Evaluate push gate if `git push` is present (including compound `git commit; git push`).
   if (actions.includes('push')) {
-    const qa = runQaCheck({ mode: 'diff', cwd: repoRoot });
-    if (!qa.ok) {
+    if (
+      pushEntries.some((entry) =>
+        pushTargetsProtectedBranch(entry.args, entry.branchOverride ?? currentBranch),
+      )
+    ) {
       return {
         decision: 'deny',
-        reason: `QA gate blocked \`git push\` due to ${String(qa.errors.length)} Layer-1 static check error(s):\n${formatBlockerSummary(qa)}\nFix these issues and re-run \`node scripts/qa-check.mjs --diff\`.`,
+        reason:
+          'QA gate blocked direct `git push` to protected branch `master`/`main`. Push a feature branch (`git push -u origin <branch>`), open a PR (`gh pr create`), wait for all CI checks (`gh pr checks --watch`), and merge via PR (`gh pr merge`).',
       };
     }
 
-    const willHaveCommitsToPush =
-      digests.hasUnpushedCommits ||
-      (actions.includes('commit') && (digests.hasWorkingChanges || digests.hasStagedChanges));
+    const deleteOnlyPush =
+      pushEntries.length > 0 && pushEntries.every((entry) => isRemoteDeleteOnlyPush(entry.args));
 
-    if (willHaveCommitsToPush) {
-      const expectedDigest =
-        actions.includes('commit') && (digests.hasWorkingChanges || digests.hasStagedChanges)
-          ? digests.branchWorkingDigest
-          : digests.branchCommittedDigest;
-
-      const matchesPush =
-        marker !== null &&
-        (marker.branchCommittedDigest === expectedDigest ||
-          marker.branchWorkingDigest === expectedDigest);
-
-      if (!matchesPush) {
+    if (!deleteOnlyPush) {
+      const qa = runQaCheck({ mode: 'diff', cwd: repoRoot });
+      if (!qa.ok) {
         return {
           decision: 'deny',
-          reason:
-            'QA gate blocked `git push`: unpushed commit(s) have not been signed off by the `qa-review` skill. Run `qa-review` on `origin/master...HEAD` and execute `node scripts/qa-gate.mjs --mark-reviewed` on PASS before pushing.',
+          reason: `QA gate blocked \`git push\` due to ${String(qa.errors.length)} Layer-1 static check error(s):\n${formatBlockerSummary(qa)}\nFix these issues and re-run \`node scripts/qa-check.mjs --diff\`.`,
         };
+      }
+
+      const willHaveCommitsToPush =
+        digests.hasUnpushedCommits ||
+        (actions.includes('commit') && (digests.hasWorkingChanges || digests.hasStagedChanges));
+
+      if (willHaveCommitsToPush) {
+        const expectedDigest =
+          actions.includes('commit') && (digests.hasWorkingChanges || digests.hasStagedChanges)
+            ? digests.branchWorkingDigest
+            : digests.branchCommittedDigest;
+
+        const matchesPush =
+          marker !== null &&
+          (marker.branchCommittedDigest === expectedDigest ||
+            marker.branchWorkingDigest === expectedDigest);
+
+        if (!matchesPush) {
+          return {
+            decision: 'deny',
+            reason:
+              'QA gate blocked `git push`: unpushed commit(s) have not been signed off by the `qa-review` skill. Run `qa-review` on `origin/master...HEAD` and execute `node scripts/qa-gate.mjs --mark-reviewed` on PASS before pushing.',
+          };
+        }
       }
     }
   }

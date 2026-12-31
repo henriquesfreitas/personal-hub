@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import sys
 import uuid
 import importlib.util
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 BOT_PATH = Path(__file__).with_name("telegram-update-bot.py")
 BOT_SPEC = importlib.util.spec_from_file_location("telegram_update_bot", BOT_PATH)
@@ -19,6 +22,7 @@ BOT_MODULE = importlib.util.module_from_spec(BOT_SPEC)
 sys.modules[BOT_SPEC.name] = BOT_MODULE
 BOT_SPEC.loader.exec_module(BOT_MODULE)
 BotConfig = BOT_MODULE.BotConfig
+GitMonitor = BOT_MODULE.GitMonitor
 TelegramUpdateBot = BOT_MODULE.TelegramUpdateBot
 
 
@@ -199,6 +203,8 @@ class FakeGitMonitor:
         self.remote_sha = remote_sha if remote_sha is not None else head_sha
         self.fetch_sequence: list[str | None] = []
         self.summaries: list[str] = ["bbbbbbb feat: update ui"]
+        self.ci_state: tuple[str, str] = ("success", "")
+        self.ci_sequence: list[tuple[str, str]] = []
 
     def current_head(self) -> str | None:
         return self.head_sha
@@ -210,6 +216,11 @@ class FakeGitMonitor:
 
     def commit_summaries(self, base_sha: str | None, target_sha: str | None, limit: int = 5) -> list[str]:
         return list(self.summaries[:limit])
+
+    def ci_status(self, sha: str) -> tuple[str, str]:
+        if self.ci_sequence:
+            return self.ci_sequence.pop(0)
+        return self.ci_state
 
 
 SHA_A = "a" * 40
@@ -577,16 +588,19 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.assertTrue(loaded.auto_deploy_enabled)
         self.assertEqual(loaded.auto_deploy_poll_seconds, 60)
         self.assertFalse(loaded.auto_deploy_run_tests)
+        self.assertTrue(loaded.auto_deploy_require_ci)
 
         env_file.write_text(
             "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
-            "AUTO_DEPLOY_ENABLED=false\nAUTO_DEPLOY_POLL_SECONDS=30\nAUTO_DEPLOY_RUN_TESTS=true\n",
+            "AUTO_DEPLOY_ENABLED=false\nAUTO_DEPLOY_POLL_SECONDS=30\nAUTO_DEPLOY_RUN_TESTS=true\n"
+            "AUTO_DEPLOY_REQUIRE_CI=false\n",
             encoding="utf-8",
         )
         loaded = BotConfig.load(env_dir)
         self.assertFalse(loaded.auto_deploy_enabled)
         self.assertEqual(loaded.auto_deploy_poll_seconds, 30)
         self.assertTrue(loaded.auto_deploy_run_tests)
+        self.assertFalse(loaded.auto_deploy_require_ci)
 
         env_file.write_text(
             "TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=1\nTELEGRAM_ALLOWED_USER_ID=2\n"
@@ -808,6 +822,150 @@ class TelegramUpdateBotTests(unittest.TestCase):
             self.bot._step_label("both", "pull_images"),
             "Pulling prebuilt server and client image(s)",
         )
+
+    def test_auto_deploy_waits_for_ci_success_before_deploying(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+        self.git_monitor.ci_sequence = [
+            ("none", ""),
+            ("running", "https://github.com/example/repo/actions/runs/1"),
+            ("success", "https://github.com/example/repo/actions/runs/1"),
+        ]
+
+        # Still pending/running -> defer without deploying or recording as attempted
+        self.assertFalse(self.bot.poll_git_once())
+        self.assertFalse(self.bot.poll_git_once())
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_A)
+        self.assertEqual(state["last_attempted_sha"], SHA_A)
+
+        # Once CI succeeds -> auto-deploy starts and finishes
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
+
+    def test_auto_deploy_skips_and_alerts_when_ci_fails(self) -> None:
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+        self.git_monitor.ci_state = ("failed", "https://github.com/example/repo/actions/runs/99")
+
+        self.assertFalse(self.bot.poll_git_once())
+        messages = self.message_snapshot()
+        self.assertTrue(
+            any("Auto-deploy skipped" in m and "GitHub Actions CI failed" in m for m in messages)
+        )
+        self.assertTrue(any("actions/runs/99" in m for m in messages))
+
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_A)
+        self.assertEqual(state["last_attempted_sha"], SHA_B)
+
+        # Repeated poll does not spam the failure alert
+        self.api.messages.clear()
+        self.assertFalse(self.bot.poll_git_once())
+        self.assertEqual(self.message_snapshot(), [])
+
+    def test_auto_deploy_bypasses_ci_gate_when_disabled(self) -> None:
+        self.config = BotConfig(
+            token="test-token-secret",
+            chat_id=123456,
+            allowed_user_id=123456,
+            project_dir=self.root,
+            update_script=self.root / "scripts" / "update-prod.sh",
+            offset_path=self.offset_path,
+            auto_deploy_run_tests=False,
+            auto_deploy_require_ci=False,
+        )
+        self.bot = self.make_bot()
+        os.environ["TEST_AUTO_SCENARIO"] = "client"
+        os.environ["TEST_AUTO_TARGET_SHA"] = SHA_B
+        self.git_monitor.remote_sha = SHA_B
+        self.git_monitor.ci_state = ("failed", "https://github.com/example/repo/actions/runs/99")
+
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
+
+    def test_git_monitor_github_repo_slug_parses_supported_remotes(self) -> None:
+        monitor = GitMonitor(self.root)
+        cases = [
+            ("git@github.com:example-org/sample-repo.git", "example-org/sample-repo"),
+            ("ssh://git@github.com/example-org/sample-repo.git", "example-org/sample-repo"),
+            ("https://github.com/example-org/sample-repo.git", "example-org/sample-repo"),
+            ("https://github.com/example-org/sample-repo/", "example-org/sample-repo"),
+            ("https://gitlab.example.com/example-org/sample-repo.git", None),
+        ]
+        for remote_url, expected in cases:
+            with self.subTest(remote_url=remote_url):
+                completed = subprocess.CompletedProcess(
+                    args=["git"], returncode=0, stdout=f"{remote_url}\n", stderr=""
+                )
+                with mock.patch.object(monitor, "_run_git", return_value=completed):
+                    self.assertEqual(monitor.github_repo_slug(), expected)
+
+    def test_git_monitor_ci_status_handles_states_and_errors(self) -> None:
+        monitor = GitMonitor(self.root)
+
+        class FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self, _limit: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "FakeResponse":
+                return self
+
+            def __exit__(self, *_args: Any) -> bool:
+                return False
+
+        cases: list[tuple[bytes, tuple[str, str]]] = [
+            (
+                json.dumps(
+                    {"workflow_runs": [{"status": "completed", "conclusion": "success", "html_url": "https://example.com/1"}]}
+                ).encode("utf-8"),
+                ("success", "https://example.com/1"),
+            ),
+            (
+                json.dumps(
+                    {"workflow_runs": [{"status": "in_progress", "conclusion": None, "html_url": "https://example.com/2"}]}
+                ).encode("utf-8"),
+                ("running", "https://example.com/2"),
+            ),
+            (
+                json.dumps(
+                    {"workflow_runs": [{"status": "completed", "conclusion": "failure", "html_url": "https://example.com/3"}]}
+                ).encode("utf-8"),
+                ("failed", "https://example.com/3"),
+            ),
+            (
+                json.dumps(
+                    {"workflow_runs": [{"status": "completed", "conclusion": "cancelled", "html_url": "https://example.com/4"}]}
+                ).encode("utf-8"),
+                ("cancelled", "https://example.com/4"),
+            ),
+            (json.dumps({"workflow_runs": []}).encode("utf-8"), ("none", "")),
+            (json.dumps(["unexpected-list"]).encode("utf-8"), ("unknown", "")),
+        ]
+
+        with mock.patch.object(monitor, "github_repo_slug", return_value="example-org/sample-repo"):
+            for raw_body, expected in cases:
+                with mock.patch.object(BOT_MODULE.urllib.request, "urlopen", return_value=FakeResponse(raw_body)):
+                    self.assertEqual(monitor.ci_status(SHA_B), expected)
+
+            with mock.patch.object(
+                BOT_MODULE.urllib.request,
+                "urlopen",
+                side_effect=urllib.error.URLError("offline"),
+            ):
+                self.assertEqual(monitor.ci_status(SHA_B), ("unknown", ""))
+
+        with mock.patch.object(monitor, "github_repo_slug", return_value=None):
+            self.assertEqual(monitor.ci_status(SHA_B), ("not_github", ""))
 
 
 if __name__ == "__main__":

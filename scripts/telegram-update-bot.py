@@ -23,7 +23,12 @@ from typing import Any
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SERVICE_NAME = "finance-manager-telegram-update-bot"
 REQUIRED_ENV_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USER_ID")
-OPTIONAL_ENV_KEYS = ("AUTO_DEPLOY_ENABLED", "AUTO_DEPLOY_POLL_SECONDS", "AUTO_DEPLOY_RUN_TESTS")
+OPTIONAL_ENV_KEYS = (
+    "AUTO_DEPLOY_ENABLED",
+    "AUTO_DEPLOY_POLL_SECONDS",
+    "AUTO_DEPLOY_RUN_TESTS",
+    "AUTO_DEPLOY_REQUIRE_CI",
+)
 ENV_KEYS = REQUIRED_ENV_KEYS + OPTIONAL_ENV_KEYS
 DEFAULT_AUTO_DEPLOY_POLL_SECONDS = 60
 MIN_AUTO_DEPLOY_POLL_SECONDS = 10
@@ -143,6 +148,7 @@ class BotConfig:
     auto_deploy_enabled: bool = True
     auto_deploy_poll_seconds: int = DEFAULT_AUTO_DEPLOY_POLL_SECONDS
     auto_deploy_run_tests: bool = False
+    auto_deploy_require_ci: bool = True
 
     @property
     def deploy_state_path(self) -> Path:
@@ -171,6 +177,11 @@ class BotConfig:
             default=False,
             key_name="AUTO_DEPLOY_RUN_TESTS",
         )
+        auto_deploy_require_ci = _parse_bool(
+            values["AUTO_DEPLOY_REQUIRE_CI"],
+            default=True,
+            key_name="AUTO_DEPLOY_REQUIRE_CI",
+        )
         raw_poll_seconds = values["AUTO_DEPLOY_POLL_SECONDS"]
         if not raw_poll_seconds:
             auto_deploy_poll_seconds = DEFAULT_AUTO_DEPLOY_POLL_SECONDS
@@ -197,6 +208,7 @@ class BotConfig:
             auto_deploy_enabled=auto_deploy_enabled,
             auto_deploy_poll_seconds=auto_deploy_poll_seconds,
             auto_deploy_run_tests=auto_deploy_run_tests,
+            auto_deploy_require_ci=auto_deploy_require_ci,
         )
 
 
@@ -258,6 +270,72 @@ class GitMonitor:
         if result.returncode != 0:
             return []
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def github_repo_slug(self) -> str | None:
+        result = self._run_git("remote", "get-url", "origin", timeout=10)
+        if result.returncode != 0:
+            return None
+        remote_url = result.stdout.strip()
+        slug: str | None = None
+        for prefix in ("git@github.com:", "ssh://git@github.com/", "https://github.com/", "http://github.com/"):
+            if remote_url.startswith(prefix):
+                slug = remote_url[len(prefix) :]
+                break
+        if not slug:
+            return None
+        if slug.endswith(".git"):
+            slug = slug[:-4]
+        slug = slug.rstrip("/")
+        return slug if re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", slug) else None
+
+    def ci_status(self, sha: str) -> tuple[str, str]:
+        """Return (state, html_url) for GitHub Actions ci.yml on a push commit."""
+        if not _is_git_sha(sha):
+            return ("unknown", "")
+        slug = self.github_repo_slug()
+        if not slug:
+            return ("not_github", "")
+        url = (
+            f"https://api.github.com/repos/{slug}/actions/workflows/"
+            f"ci.yml/runs?head_sha={sha}&event=push&per_page=5"
+        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "finance-manager-vps-deploy",
+        }
+        gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if gh_token:
+            headers["Authorization"] = f"Bearer {gh_token}"
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                payload = json.loads(response.read(512 * 1024).decode("utf-8", errors="replace"))
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return ("unknown", "")
+
+        if not isinstance(payload, dict):
+            return ("unknown", "")
+
+        runs = payload.get("workflow_runs")
+        if not isinstance(runs, list) or not runs:
+            return ("none", "")
+
+        latest = runs[0]
+        if not isinstance(latest, dict):
+            return ("unknown", "")
+        status = str(latest.get("status") or "").lower()
+        conclusion = str(latest.get("conclusion") or "").lower()
+        html_url = str(latest.get("html_url") or "")
+
+        if status in {"queued", "in_progress", "waiting", "requested", "pending"}:
+            return ("running", html_url)
+        if conclusion == "success":
+            return ("success", html_url)
+        if conclusion in {"failure", "timed_out", "startup_failure", "action_required"}:
+            return ("failed", html_url)
+        if conclusion == "cancelled":
+            return ("cancelled", html_url)
+        return ("unknown", html_url)
 
 
 class TelegramApi:
@@ -361,6 +439,7 @@ class TelegramUpdateBot:
         self._busy = False
         self._stop_event = threading.Event()
         self._poll_wakeup = threading.Event()
+        self._waiting_ci_sha: str | None = None
 
     def notify(self, text: str) -> None:
         try:
@@ -1141,6 +1220,27 @@ class TelegramUpdateBot:
             return False
         if remote_sha == state["last_deployed_sha"] or remote_sha == state["last_attempted_sha"]:
             return False
+        if self.config.auto_deploy_require_ci and hasattr(self.git_monitor, "ci_status"):
+            ci_state, ci_url = self.git_monitor.ci_status(remote_sha)
+            if ci_state in {"failed", "cancelled"}:
+                self._waiting_ci_sha = None
+                self._record_deploy_state(last_attempted_sha=remote_sha)
+                url_suffix = f"\nRun: {ci_url}" if ci_url else ""
+                self.notify(
+                    f"⛔ Auto-deploy skipped ({remote_sha[:7]}): GitHub Actions CI {ci_state}. "
+                    f"Production was not updated.{url_suffix}"
+                )
+                return False
+            if ci_state not in {"success", "not_github"}:
+                if self._waiting_ci_sha != remote_sha:
+                    LOG.info(
+                        "Deferring auto-deploy for %s until GitHub Actions CI passes (current state: %s)",
+                        remote_sha[:7],
+                        ci_state,
+                    )
+                    self._waiting_ci_sha = remote_sha
+                return False
+            self._waiting_ci_sha = None
         return self.start_auto_deploy(
             manual=False,
             base_sha=state["last_deployed_sha"],

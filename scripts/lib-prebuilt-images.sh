@@ -154,16 +154,18 @@ resolve_prebuilt_image_sha() {
 }
 
 # Prints "<state>|<html_url>" where state is one of:
-#   running, success, failed, cancelled, none, unknown
-check_gha_image_run_status() {
+#   running, success, failed, cancelled, skipped, none, unknown
+check_gha_workflow_run_status() {
   local repo_slug="$1"
   local target_sha="$2"
-  if [[ -z "$repo_slug" || -z "$target_sha" ]] || ! command -v python3 >/dev/null 2>&1; then
+  local workflow_file="$3"
+  local event_filter="${4:-}"
+  if [[ -z "$repo_slug" || -z "$target_sha" || -z "$workflow_file" ]] || ! command -v python3 >/dev/null 2>&1; then
     printf 'unknown|\n'
     return 0
   fi
 
-  GHA_REPO="$repo_slug" GHA_SHA="$target_sha" python3 - <<'PY'
+  GHA_REPO="$repo_slug" GHA_SHA="$target_sha" GHA_WORKFLOW="$workflow_file" GHA_EVENT="$event_filter" python3 - <<'PY'
 import json
 import os
 import urllib.error
@@ -171,21 +173,29 @@ import urllib.request
 
 repo = os.environ["GHA_REPO"]
 sha = os.environ["GHA_SHA"]
-url = (
-    f"https://api.github.com/repos/{repo}/actions/workflows/"
-    f"docker-images.yml/runs?head_sha={sha}&per_page=5"
-)
-req = urllib.request.Request(
-    url,
-    headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "finance-manager-vps-deploy",
-    },
-)
+workflow = os.environ["GHA_WORKFLOW"]
+event_filter = os.environ.get("GHA_EVENT", "").strip()
+query = f"head_sha={sha}&per_page=10"
+if event_filter:
+    query = f"{query}&event={event_filter}"
+url = f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?{query}"
+headers = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "finance-manager-vps-deploy",
+}
+gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+if gh_token:
+    headers["Authorization"] = f"Bearer {gh_token}"
+
+req = urllib.request.Request(url, headers=headers)
 try:
     with urllib.request.urlopen(req, timeout=10) as resp:
-        payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        payload = json.loads(resp.read(512 * 1024).decode("utf-8", errors="replace"))
 except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+    print("unknown|")
+    raise SystemExit(0)
+
+if not isinstance(payload, dict):
     print("unknown|")
     raise SystemExit(0)
 
@@ -194,10 +204,20 @@ if not isinstance(runs, list) or not runs:
     print("none|")
     raise SystemExit(0)
 
-latest = runs[0]
-status = str(latest.get("status") or "").lower()
-conclusion = str(latest.get("conclusion") or "").lower()
-html_url = str(latest.get("html_url") or "")
+valid_runs = [r for r in runs if isinstance(r, dict)]
+if not valid_runs:
+    print("unknown|")
+    raise SystemExit(0)
+
+# Prefer a non-skipped run when multiple runs exist for the same head_sha
+# (e.g. a skipped daily schedule run alongside a push-triggered run).
+selected = next(
+    (r for r in valid_runs if str(r.get("conclusion") or "").lower() != "skipped"),
+    valid_runs[0],
+)
+status = str(selected.get("status") or "").lower()
+conclusion = str(selected.get("conclusion") or "").lower()
+html_url = str(selected.get("html_url") or "")
 
 if status in {"queued", "in_progress", "waiting", "requested", "pending"}:
     print(f"running|{html_url}")
@@ -207,9 +227,19 @@ elif conclusion in {"failure", "timed_out", "startup_failure", "action_required"
     print(f"failed|{html_url}")
 elif conclusion == "cancelled":
     print(f"cancelled|{html_url}")
+elif conclusion == "skipped":
+    print(f"skipped|{html_url}")
 else:
     print(f"unknown|{html_url}")
 PY
+}
+
+check_gha_image_run_status() {
+  check_gha_workflow_run_status "$1" "$2" "docker-images.yml"
+}
+
+check_gha_ci_run_status() {
+  check_gha_workflow_run_status "$1" "$2" "ci.yml" "push"
 }
 
 prune_old_prebuilt_tags() {
@@ -232,7 +262,8 @@ wait_and_pull_prebuilt_service() {
   local target_sha="$2"
   local registry repo_slug image_repo image_ref local_tag
   local wait_seconds poll_seconds elapsed=0 last_log_elapsed=-30
-  local inspect_err gha_info gha_state gha_url
+  local gha_poll_interval=30 last_gha_check_elapsed=-30 no_run_elapsed=0
+  local inspect_err gha_info gha_state="" gha_url="" ci_info ci_state="" ci_url=""
 
   if service_has_local_changes "$service"; then
     echo "→ Local uncommitted changes detected in ${service}/; using local Docker build."
@@ -279,33 +310,55 @@ wait_and_pull_prebuilt_service() {
       return 1
     fi
 
-    gha_info="$(check_gha_image_run_status "$repo_slug" "$target_sha")"
-    gha_state="${gha_info%%|*}"
-    gha_url="${gha_info#*|}"
+    # Throttle GitHub API status calls to stay well within the unauthenticated
+    # 60 req/hr per-IP limit while still polling docker manifest inspect quickly.
+    if ((elapsed - last_gha_check_elapsed >= gha_poll_interval)); then
+      gha_info="$(check_gha_image_run_status "$repo_slug" "$target_sha")"
+      gha_state="${gha_info%%|*}"
+      gha_url="${gha_info#*|}"
+      last_gha_check_elapsed=$elapsed
 
-    case "$gha_state" in
-      failed)
-        echo "ERROR: GitHub Actions Docker image build failed for ${target_sha:0:7}${gha_url:+ ($gha_url)}." >&2
-        return 2
-        ;;
-      cancelled)
-        echo "→ GitHub Actions Docker build for ${target_sha:0:7} was cancelled${gha_url:+ ($gha_url)}."
-        return 1
-        ;;
-      none)
-        if ((elapsed >= 45)); then
-          echo "→ No GitHub Actions Docker build run found for ${target_sha:0:7} after ${elapsed}s."
+      case "$gha_state" in
+        failed)
+          echo "ERROR: GitHub Actions Docker image build failed for ${target_sha:0:7}${gha_url:+ ($gha_url)}." >&2
+          return 2
+          ;;
+        cancelled)
+          echo "→ GitHub Actions Docker build for ${target_sha:0:7} was cancelled${gha_url:+ ($gha_url)}."
           return 1
-        fi
-        ;;
-      success)
-        if ((elapsed >= 30)); then
-          echo "⚠ GitHub Actions reported success for ${target_sha:0:7}, but ${image_ref} is not pullable." >&2
-          echo "  Hint: Verify the GHCR package is Public or log in with 'docker login ghcr.io'." >&2
-          return 1
-        fi
-        ;;
-    esac
+          ;;
+        none|skipped)
+          ci_info="$(check_gha_ci_run_status "$repo_slug" "$target_sha")"
+          ci_state="${ci_info%%|*}"
+          ci_url="${ci_info#*|}"
+          if [[ "$ci_state" == "failed" ]]; then
+            echo "ERROR: GitHub Actions CI failed for ${target_sha:0:7}${ci_url:+ ($ci_url)}; Docker images will not be published." >&2
+            return 2
+          fi
+          if [[ "$ci_state" == "running" ]]; then
+            # Reset the post-CI wait counter while CI is still active so we don't
+            # abort during the brief window between CI success and workflow_run queuing.
+            no_run_elapsed=0
+          elif [[ "$gha_state" == "skipped" && "$ci_state" == "success" ]]; then
+            echo "→ GitHub Actions Docker build was skipped for ${target_sha:0:7} after CI passed${gha_url:+ ($gha_url)}."
+            return 1
+          else
+            no_run_elapsed=$((no_run_elapsed + gha_poll_interval))
+            if ((no_run_elapsed >= 90)); then
+              echo "→ No GitHub Actions Docker build run found for ${target_sha:0:7} after ${elapsed}s."
+              return 1
+            fi
+          fi
+          ;;
+        success)
+          if ((elapsed >= 30)); then
+            echo "⚠ GitHub Actions reported success for ${target_sha:0:7}, but ${image_ref} is not pullable." >&2
+            echo "  Hint: Verify the GHCR package is Public or log in with 'docker login ghcr.io'." >&2
+            return 1
+          fi
+          ;;
+      esac
+    fi
 
     if ((elapsed >= wait_seconds)); then
       echo "⚠ Timed out after ${wait_seconds}s waiting for prebuilt image ${image_ref}." >&2
@@ -315,6 +368,8 @@ wait_and_pull_prebuilt_service() {
     if ((elapsed - last_log_elapsed >= 30)); then
       if [[ "$gha_state" == "running" ]]; then
         echo "→ Waiting for GitHub Actions to finish publishing ${service} (${target_sha:0:7}, ${elapsed}s/${wait_seconds}s)..."
+      elif [[ ("$gha_state" == "none" || "$gha_state" == "skipped") && "${ci_state:-}" == "running" ]]; then
+        echo "→ Waiting for GitHub Actions CI to finish before ${service} image publish (${target_sha:0:7}, ${elapsed}s/${wait_seconds}s)..."
       else
         echo "→ Waiting for prebuilt ${service} image (${target_sha:0:7}, ${elapsed}s/${wait_seconds}s)..."
       fi
@@ -339,7 +394,7 @@ prepare_service_image() {
     fi
 
     if [[ "$rc" -eq 2 ]]; then
-      echo "ERROR: Refusing to compile locally after CI Docker build failure. Fix the build or re-run with --local-build." >&2
+      echo "ERROR: Refusing to compile locally after GitHub Actions CI or Docker build failure. Fix the failure or re-run with --local-build." >&2
       return 1
     fi
 
