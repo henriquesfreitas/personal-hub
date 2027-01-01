@@ -25,7 +25,10 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 ENV_FILE="${ENV_FILE:-$PROJECT_DIR/.env}"
-LOCK_FILE="/tmp/finance-manager-docker-update.lock"
+# Keep the lock file inside the private project directory rather than /tmp so
+# Linux fs.protected_regular=2 never prevents root's os-security-update.sh from
+# inspecting it and predictable /tmp paths are avoided.
+LOCK_FILE="$PROJECT_DIR/.docker-update.lock"
 MAX_DISK_PCT="${DOCKER_UPDATE_MAX_DISK_PCT:-85}"
 DRY_RUN=0
 
@@ -191,7 +194,7 @@ OUTPUT_FILE="$(mktemp)"
 trap 'rm -f "$OUTPUT_FILE"' EXIT
 
 echo "[docker-updates] Pulling postgres:16-alpine and nginx:alpine..."
-if ! "${COMPOSE[@]}" pull --quiet postgres nginx >"$OUTPUT_FILE" 2>&1; then
+if ! timeout 300 "${COMPOSE[@]}" pull --quiet postgres nginx >"$OUTPUT_FILE" 2>&1; then
   alert_failure "Failed to pull postgres/nginx images" "$(cat "$OUTPUT_FILE")"
   exit 1
 fi
@@ -199,7 +202,7 @@ fi
 certbot_updated=0
 if [[ -n "$old_certbot_id" ]] || compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "[docker-updates] Pulling certbot/certbot:latest..."
-  if ! docker pull -q certbot/certbot:latest >"$OUTPUT_FILE" 2>&1; then
+  if ! timeout 300 docker pull -q certbot/certbot:latest >"$OUTPUT_FILE" 2>&1; then
     alert_failure "Failed to pull certbot/certbot:latest" "$(cat "$OUTPUT_FILE")"
     exit 1
   fi
@@ -218,7 +221,7 @@ failed=0
 # ── Update PostgreSQL (16.x patch releases only) ─────────────────────────────
 if [[ -n "$old_pg_id" && -n "$new_pg_id" && "$new_pg_id" != "$old_pg_id" ]]; then
   echo "[docker-updates] New postgres:16-alpine image detected; verifying major version..."
-  pg_ver="$(docker run --rm "$new_pg_id" postgres --version 2>&1 || true)"
+  pg_ver="$(timeout 60 docker run --rm "$new_pg_id" postgres --version 2>&1 || true)"
   if [[ "$pg_ver" != *" 16."* ]]; then
     docker tag "$old_pg_id" postgres:16-alpine >/dev/null 2>&1 || true
     alert_failure "Refused unexpected PostgreSQL version ($pg_ver)" \
@@ -226,13 +229,13 @@ if [[ -n "$old_pg_id" && -n "$new_pg_id" && "$new_pg_id" != "$old_pg_id" ]]; the
     failed=1
   else
     # Never restart postgres while a backup is actively running.
-    if [[ -e "$PROJECT_DIR/backups/.backup.lock" ]] && command -v flock >/dev/null 2>&1; then
-      flock -w 120 "$PROJECT_DIR/backups/.backup.lock" true 2>/dev/null || true
+    if [[ -f "$PROJECT_DIR/backups/.backup.lock" && ! -L "$PROJECT_DIR/backups/.backup.lock" ]] && command -v flock >/dev/null 2>&1; then
+      { flock -s -w 120 8; } 2>/dev/null 8<"$PROJECT_DIR/backups/.backup.lock" || true
     fi
 
     echo "[docker-updates] Recreating finance-db ($pg_ver)..."
-    if "${COMPOSE[@]}" up -d --no-deps --wait postgres >"$OUTPUT_FILE" 2>&1 \
-      && "${COMPOSE[@]}" exec -T postgres pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null 2>&1 \
+    if timeout 180 "${COMPOSE[@]}" up -d --no-deps --wait postgres >"$OUTPUT_FILE" 2>&1 \
+      && timeout 30 "${COMPOSE[@]}" exec -T postgres pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null 2>&1 \
       && health_endpoint_ok; then
       echo "[docker-updates] finance-db updated cleanly to $pg_ver."
       updated_items+=("postgres ($pg_ver)")
@@ -240,7 +243,7 @@ if [[ -n "$old_pg_id" && -n "$new_pg_id" && "$new_pg_id" != "$old_pg_id" ]]; the
       err_out="$(cat "$OUTPUT_FILE")"
       echo "[docker-updates] finance-db failed healthcheck; rolling back to previous image..." >&2
       docker tag "$old_pg_id" postgres:16-alpine >/dev/null 2>&1 || true
-      "${COMPOSE[@]}" up -d --no-deps --wait postgres >/dev/null 2>&1 || true
+      timeout 180 "${COMPOSE[@]}" up -d --no-deps --wait postgres >/dev/null 2>&1 || true
       alert_failure "PostgreSQL update failed healthcheck (rolled back)" "$err_out"
       failed=1
     fi
@@ -260,22 +263,22 @@ if [[ -n "$old_nginx_id" && -n "$new_nginx_id" && "$new_nginx_id" != "$old_nginx
   nginx_net="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' finance-nginx 2>/dev/null | awk '{print $1}' || true)"
   [[ -n "$nginx_net" ]] && nginx_run_args+=(--network "$nginx_net")
 
-  if ! docker run --rm "${nginx_run_args[@]}" "$new_nginx_id" nginx -t >"$OUTPUT_FILE" 2>&1; then
+  if ! timeout 60 docker run --rm "${nginx_run_args[@]}" "$new_nginx_id" nginx -t >"$OUTPUT_FILE" 2>&1; then
     err_out="$(cat "$OUTPUT_FILE")"
     docker tag "$old_nginx_id" nginx:alpine >/dev/null 2>&1 || true
     alert_failure "New nginx:alpine failed pre-flight nginx -t (live container untouched)" "$err_out"
     failed=1
   else
-    nginx_ver="$(docker run --rm "$new_nginx_id" nginx -v 2>&1 | tr -d '\r' || echo 'nginx:alpine')"
+    nginx_ver="$(timeout 60 docker run --rm "$new_nginx_id" nginx -v 2>&1 | tr -d '\r' || echo 'nginx:alpine')"
     echo "[docker-updates] Pre-flight nginx -t passed ($nginx_ver). Recreating finance-nginx..."
-    if "${COMPOSE[@]}" up -d --no-deps --wait nginx >"$OUTPUT_FILE" 2>&1 && health_endpoint_ok; then
+    if timeout 180 "${COMPOSE[@]}" up -d --no-deps --wait nginx >"$OUTPUT_FILE" 2>&1 && health_endpoint_ok; then
       echo "[docker-updates] finance-nginx updated cleanly ($nginx_ver)."
       updated_items+=("$nginx_ver")
     else
       err_out="$(cat "$OUTPUT_FILE")"
       echo "[docker-updates] finance-nginx failed post-update healthcheck; rolling back..." >&2
       docker tag "$old_nginx_id" nginx:alpine >/dev/null 2>&1 || true
-      "${COMPOSE[@]}" up -d --no-deps --wait nginx >/dev/null 2>&1 || true
+      timeout 180 "${COMPOSE[@]}" up -d --no-deps --wait nginx >/dev/null 2>&1 || true
       alert_failure "Nginx update failed post-swap healthcheck (rolled back)" "$err_out"
       failed=1
     fi
