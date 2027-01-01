@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  createGeminiEnvelopeSchema,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
   parseGeminiRateLimitError,
@@ -85,24 +86,24 @@ const decisionItemSchema = z.object({
   summary: z.string().trim().max(2000).default(''),
 });
 
-const geminiResponseEnvelopeSchema = z.object({
-  decisions: z.array(decisionItemSchema),
-});
+const geminiResponseEnvelopeSchema = createGeminiEnvelopeSchema(
+  'decisions',
+  decisionItemSchema,
+);
 
-const legacyConsolidationEnvelopeSchema = z.object({
-  groupings: z.array(
-    z.object({
-      concursoId: z.string().min(1),
-      canonicalKey: z
-        .string()
-        .trim()
-        .max(160)
-        .nullable()
-        .optional()
-        .transform((v) => normalizeConcursoCanonicalKey(v)),
-    }),
-  ),
-});
+const legacyConsolidationEnvelopeSchema = createGeminiEnvelopeSchema(
+  'groupings',
+  z.object({
+    concursoId: z.string().min(1),
+    canonicalKey: z
+      .string()
+      .trim()
+      .max(160)
+      .nullable()
+      .optional()
+      .transform((v) => normalizeConcursoCanonicalKey(v)),
+  }),
+);
 
 /** Deterministic fallback used when GEMINI_API_KEY is unset or Gemini fails. */
 export function evaluateCandidateWithKeywords(

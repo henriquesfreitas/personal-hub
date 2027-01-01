@@ -10,7 +10,12 @@ import {
   hasSuggestedPortfolioMutation,
   isCriticalSeverityEventType,
 } from './action-guidance.js';
-import { calendarDaysDiff, normalizeText } from './event-prefilter.js';
+import {
+  calendarDaysDiff,
+  hasBonusShareKeyword,
+  hasFundOrCompanyLiquidationKeyword,
+  normalizeText,
+} from './event-prefilter.js';
 
 const MAX_EVENT_UPDATES = 20;
 const THEME_MERGE_WINDOW_DAYS = 60;
@@ -104,7 +109,7 @@ export function inferDeterministicThemeKey(
     return 'grupamento';
   }
 
-  if (type === 'BONUS' || /\bbonificacao\b/.test(combined)) {
+  if (type === 'BONUS' || hasBonusShareKeyword(combined)) {
     return 'bonificacao';
   }
 
@@ -138,7 +143,7 @@ export function inferDeterministicThemeKey(
     return 'recuperacao-judicial';
   }
 
-  if (/\bliquidacao\b|\bencerramento do fundo\b/.test(combined)) {
+  if (hasFundOrCompanyLiquidationKeyword(combined)) {
     return 'liquidacao-fundo';
   }
 

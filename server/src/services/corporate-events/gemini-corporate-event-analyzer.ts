@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  createGeminiEnvelopeSchema,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
   runGeminiBatches,
@@ -40,12 +41,40 @@ export const DEFAULT_CORPORATE_EVENT_BATCH_SIZE = 6;
 export const DEFAULT_CORPORATE_EVENT_INTER_BATCH_DELAY_MS = 5_000;
 export const DEFAULT_CORPORATE_EVENT_MAX_PER_MINUTE_WAITS = 2;
 
-const positiveNumberOrNull = z
-  .number()
-  .positive()
-  .nullable()
-  .optional()
-  .transform((v) => (v !== undefined && v !== null && Number.isFinite(v) ? v : null));
+const positiveNumberOrNull = z.preprocess(
+  (value) => {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const parsed = trimmed !== '' ? Number(trimmed) : Number.NaN;
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return null;
+  },
+  z.number().positive().nullable(),
+);
+
+function boundedOptionalString(maxLength: number): z.ZodType<string> {
+  return z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim().slice(0, maxLength) : ''),
+    z.string(),
+  );
+}
+
+function boundedNullableString(maxLength: number): z.ZodType<string | null> {
+  return z.preprocess((value) => {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim().slice(0, maxLength);
+    return trimmed.length > 0 ? trimmed : null;
+  }, z.string().nullable());
+}
+
+function optionalBoolean(defaultValue: boolean): z.ZodType<boolean> {
+  return z.preprocess(
+    (value) => (typeof value === 'boolean' ? value : defaultValue),
+    z.boolean(),
+  );
+}
 
 const optionalTickerOrNull = z
   .string()
@@ -57,71 +86,90 @@ const optionalTickerOrNull = z
     return parsed.success ? parsed.data : null;
   });
 
+const optionalOrderTypeOrNull = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return null;
+    const upper = value.trim().toUpperCase();
+    return upper === 'SPLIT' || upper === 'BONUS' ? upper : null;
+  },
+  z.enum(['SPLIT', 'BONUS']).nullable(),
+);
+
 const aiSuggestedActionSchema = z.object({
-  applyOrder: z.boolean().optional().default(false),
-  orderType: z.enum(['SPLIT', 'BONUS']).nullable().optional().default(null),
+  applyOrder: optionalBoolean(false),
+  orderType: optionalOrderTypeOrNull,
   splitFactor: positiveNumberOrNull,
   bonusRatio: positiveNumberOrNull,
   bonusQuantity: positiveNumberOrNull,
   bonusUnitCost: positiveNumberOrNull,
   orderDate: nullableIsoDateTransform,
-  adjustTargets: z.boolean().optional().default(false),
+  adjustTargets: optionalBoolean(false),
   targetFactor: positiveNumberOrNull,
-  renameTicker: z.boolean().optional().default(false),
+  renameTicker: optionalBoolean(false),
   newTicker: optionalTickerOrNull,
-  suggestedComment: z.string().trim().max(10000).optional().default(''),
+  suggestedComment: boundedOptionalString(10000),
 });
 
-const optionalActionSeverityOrNull = z.preprocess(
-  (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.enum(CORPORATE_EVENT_ACTION_SEVERITIES).nullable().optional().default(null),
-);
+const optionalActionSeverityOrNull = z.preprocess((value) => {
+  if (typeof value !== 'string') return null;
+  const upper = value.trim().toUpperCase();
+  return (CORPORATE_EVENT_ACTION_SEVERITIES as readonly string[]).includes(upper) ? upper : null;
+}, z.enum(CORPORATE_EVENT_ACTION_SEVERITIES).nullable());
 
-const optionalActionSummary = z
-  .string()
-  .trim()
-  .max(500)
-  .nullable()
-  .optional()
-  .transform((value) => value ?? '');
+const normalizedConfidenceSchema = z.preprocess((value) => {
+  if (typeof value === 'string') {
+    const upper = value.trim().toUpperCase();
+    if (upper === 'HIGH' || upper === 'MEDIUM' || upper === 'LOW') return upper;
+  }
+  return 'MEDIUM';
+}, z.enum(['HIGH', 'MEDIUM', 'LOW']));
 
 const aiDecisionItemSchema = z.object({
-  fingerprint: z.string().min(1),
-  importanceReason: z.string().trim().max(500).optional().default(''),
+  fingerprint: z.string().trim().min(1),
+  importanceReason: boundedOptionalString(500),
   isImportant: z.boolean(),
   actionSeverity: optionalActionSeverityOrNull,
-  actionSummary: optionalActionSummary,
+  actionSummary: boundedOptionalString(500),
   type: z.enum(CORPORATE_EVENT_TYPES),
-  confidence: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('MEDIUM'),
-  title: z.string().trim().min(1).max(300),
-  summary: z.string().trim().max(2000).default(''),
+  confidence: normalizedConfidenceSchema,
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((value) => value.slice(0, 300)),
+  summary: boundedOptionalString(2000),
   eventDate: nullableIsoDateTransform,
-  themeKey: z.string().trim().max(100).nullable().optional().default(null),
-  mergeIntoEventId: z.string().trim().max(100).nullable().optional().default(null),
-  updateSummary: z.string().trim().max(600).optional().default(''),
-  hasNewUpdate: z.boolean().optional().default(true),
-  suggestedAction: aiSuggestedActionSchema.optional(),
+  themeKey: boundedNullableString(100),
+  mergeIntoEventId: boundedNullableString(100),
+  updateSummary: boundedOptionalString(600),
+  hasNewUpdate: optionalBoolean(true),
+  suggestedAction: aiSuggestedActionSchema
+    .nullable()
+    .optional()
+    .transform((value) => value ?? undefined),
 });
 
-const geminiCorporateEventEnvelopeSchema = z.object({
-  events: z.array(aiDecisionItemSchema),
-});
+const geminiCorporateEventEnvelopeSchema = createGeminiEnvelopeSchema(
+  'events',
+  aiDecisionItemSchema,
+);
 
 const pendingGroupingItemSchema = z.object({
-  eventId: z.string().min(1),
-  themeKey: z.string().trim().max(100).nullable().optional().default(null),
-  updateSummary: z.string().trim().max(600).optional().default(''),
-  hasNewUpdate: z.boolean().optional().default(true),
-  consolidatedTitle: z.string().trim().max(300).optional().default(''),
-  consolidatedSummary: z.string().trim().max(2000).optional().default(''),
-  importanceReason: z.string().trim().max(500).optional().default(''),
+  eventId: z.string().trim().min(1),
+  themeKey: boundedNullableString(100),
+  updateSummary: boundedOptionalString(600),
+  hasNewUpdate: optionalBoolean(true),
+  consolidatedTitle: boundedOptionalString(300),
+  consolidatedSummary: boundedOptionalString(2000),
+  importanceReason: boundedOptionalString(500),
   actionSeverity: optionalActionSeverityOrNull,
-  actionSummary: optionalActionSummary,
+  actionSummary: boundedOptionalString(500),
 });
 
-const geminiPendingGroupingEnvelopeSchema = z.object({
-  events: z.array(pendingGroupingItemSchema),
-});
+const geminiPendingGroupingEnvelopeSchema = createGeminiEnvelopeSchema(
+  'events',
+  pendingGroupingItemSchema,
+);
 
 export interface AnalyzedCorporateEvent {
   fingerprint: string;
@@ -625,6 +673,7 @@ function buildAnalysisUserContent(
   >,
 ): string {
   const batchInvestmentIds = new Set(batch.map((c) => c.investmentId));
+  const batchFingerprints = new Set(batch.map((c) => c.fingerprint));
   const existingPendingEvents: Array<{
     eventId: string;
     investmentId: string;
@@ -641,6 +690,9 @@ function buildAnalysisUserContent(
     for (const investmentId of batchInvestmentIds) {
       const pendingList = existingPendingByInvestment.get(investmentId) ?? [];
       for (const pending of pendingList) {
+        // Omit an event that is itself being re-analyzed in this batch (e.g. KEYWORD_ONLY retry)
+        // so Gemini writes a full analysis instead of treating it as a duplicate of itself.
+        if (batchFingerprints.has(pending.fingerprint)) continue;
         existingPendingEvents.push({
           eventId: pending.id,
           investmentId: pending.investmentId,

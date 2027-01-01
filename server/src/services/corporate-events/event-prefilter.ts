@@ -67,12 +67,30 @@ export function isMonitoredInvestmentEligible(input: MonitoringEligibilityInput)
   return input.monitorCorporateEvents;
 }
 
+const NEGATED_BONUS_PATTERN =
+  /\b(?:sem\s+(?:a\s+|qualquer\s+)?bonificacao|nao\s+(?:havera|ha|envolve)\s+(?:a\s+|qualquer\s+)?bonificacao)\b/;
+
+const FUND_OR_COMPANY_LIQUIDATION_PATTERN =
+  /\bliquidacao\s+(?:do\s+fundo|de\s+fundo|da\s+companhia|da\s+sociedade|extrajudicial|judicial|antecipada\s+do\s+fundo)\b|\bencerramento\s+do\s+fundo\b|\bdissolucao\s+(?:do\s+fundo|da\s+companhia)\b/;
+
+/** Returns true when normalized text refers to an actual share bonus (ignoring negated phrases like "sem bonificação"). */
+export function hasBonusShareKeyword(normalizedText: string): boolean {
+  return /\bbonificacao\b/.test(normalizedText) && !NEGATED_BONUS_PATTERN.test(normalizedText);
+}
+
+/**
+ * Returns true when normalized text refers to fund/company wind-down or liquidation
+ * (excluding routine financial settlement of debentures/CRI/CRA/offerings).
+ */
+export function hasFundOrCompanyLiquidationKeyword(normalizedText: string): boolean {
+  return FUND_OR_COMPANY_LIQUIDATION_PATTERN.test(normalizedText);
+}
+
 const HIGH_SIGNAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
   /\bdesdobramento\b/,
   /\bgrupamento\b/,
   /\binplit\b/,
   /\bsplit\b/,
-  /\bbonificacao\b/,
   /\bincorporacao\b/,
   /\bfusao\b/,
   /\bmerger\b/,
@@ -87,7 +105,7 @@ const HIGH_SIGNAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
   /\bfechamento de capital\b/,
   /\bcancelamento de registro\b/,
   /\bdeslistagem\b/,
-  /\bliquidacao\b/,
+  FUND_OR_COMPANY_LIQUIDATION_PATTERN,
   /\bmudanca de ticker\b/,
   /\balteracao de codigo de negociacao\b/,
   /\bcodigo de negociacao\b/,
@@ -121,7 +139,6 @@ const IMPORTANT_STRUCTURAL_EVENT_PATTERNS: readonly RegExp[] = [
   /\binplit\b/,
   /\bsplit\b/,
   /\breverse[\s-]?split\b/,
-  /\bbonificacao\b/,
   /\bincorporacao\b/,
   /\bfusao\b/,
   /\bmerger\b/,
@@ -140,8 +157,7 @@ const IMPORTANT_STRUCTURAL_EVENT_PATTERNS: readonly RegExp[] = [
   /\bfechamento de capital\b/,
   /\bcancelamento de registro\b/,
   /\bdeslistagem\b/,
-  /\bliquidacao\b/,
-  /\bencerramento do fundo\b/,
+  FUND_OR_COMPANY_LIQUIDATION_PATTERN,
   /\bmudanca de ticker\b/,
   /\balteracao de codigo de negociacao\b/,
   /\bcodigo de negociacao\b/,
@@ -231,7 +247,7 @@ export function isRoutineIncomeEvent(
 
   if (headerIsDividendOrJcpOnly) return true;
 
-  if (HIGH_SIGNAL_OVERRIDE_PATTERNS.some((pattern) => pattern.test(combined))) {
+  if (hasBonusShareKeyword(combined) || HIGH_SIGNAL_OVERRIDE_PATTERNS.some((pattern) => pattern.test(combined))) {
     return false;
   }
 
@@ -345,7 +361,7 @@ export function classifyEventTypeByKeywords(
   const text = normalizeText(`${category ?? ''} ${title} ${rawDetails ?? ''}`);
   if (/\bgrupamento\b|\binplit\b|\breverse[\s-]?split\b/.test(text)) return 'REVERSE_SPLIT';
   if (/\bdesdobramento\b|\bsplit\b/.test(text)) return 'SPLIT';
-  if (/\bbonificacao\b/.test(text)) return 'BONUS';
+  if (hasBonusShareKeyword(text)) return 'BONUS';
   if (/\bincorporacao\b|\bfusao\b|\bmerger\b|\bcombinacao de negocios\b|\breorganizacao societaria\b/.test(text)) {
     return 'INCORPORATION';
   }
@@ -402,7 +418,10 @@ export function isImportantUnstructuredEventByKeywords(
 
   const combined = normalizeText(`${category ?? ''} ${title} ${rawDetails ?? ''}`);
   if (!combined) return false;
-  return IMPORTANT_STRUCTURAL_EVENT_PATTERNS.some((pattern) => pattern.test(combined));
+  return (
+    hasBonusShareKeyword(combined) ||
+    IMPORTANT_STRUCTURAL_EVENT_PATTERNS.some((pattern) => pattern.test(combined))
+  );
 }
 
 export interface DeduplicatedCandidate extends RawCorporateEventCandidate {

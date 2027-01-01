@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import { sanitizeErrorMessage } from './http-safe.js';
 
 export const DEFAULT_GEMINI_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
@@ -6,7 +6,26 @@ export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 export const DEFAULT_GEMINI_PER_MINUTE_WAIT_MS = 65_000;
 export const DEFAULT_GEMINI_MAX_PER_MINUTE_WAITS = 2;
 export const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 45_000;
-const TRANSIENT_RETRY_DELAY_MS = 3_000;
+const TRANSIENT_RETRY_DELAYS_MS = [3_000, 8_000] as const;
+const FORMAT_RETRY_DELAY_MS = 2_000;
+
+/**
+ * Builds a Gemini JSON envelope schema that accepts both `{ [key]: [...] }` and a
+ * bare top-level `[...]` array (which Flash Lite occasionally returns despite envelope prompts).
+ */
+export function createGeminiEnvelopeSchema<TKey extends string, TItem extends z.ZodType>(
+  key: TKey,
+  itemSchema: TItem,
+): z.ZodType<{ [K in TKey]: Array<z.infer<TItem>> }> {
+  const objectSchema = z.object({
+    [key]: z.array(itemSchema),
+  }) as unknown as z.ZodType<{ [K in TKey]: Array<z.infer<TItem>> }>;
+
+  return z.preprocess(
+    (raw) => (Array.isArray(raw) ? { [key]: raw } : raw),
+    objectSchema,
+  );
+}
 
 export type GeminiRateLimitKind = 'PER_MINUTE' | 'DAILY';
 export type GeminiAiStatus = 'OK' | 'PARTIAL' | 'FAILED' | 'SKIPPED';
@@ -94,11 +113,12 @@ export function sanitizeGeminiError(error: unknown, apiKey: string | undefined):
 export function extractGeminiJsonText(payload: unknown): string {
   const candidates = (
     payload as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
     } | null
   )?.candidates;
   const text = candidates?.[0]?.content?.parts
-    ?.map((part) => part.text ?? '')
+    ?.filter((part) => part.thought !== true)
+    .map((part) => part.text ?? '')
     .join('')
     .trim();
   if (!text) {
@@ -151,8 +171,12 @@ export interface RunGeminiBatchesResult<TBatch, TParsed> {
  * Shared batched Gemini JSON runner:
  * - Separates trusted rules (`systemInstruction`) from untrusted external content (`contents`).
  * - Waits and retries on the SAME model for `PerMinute` 429 limits.
- * - Switches to `fallbackModel` once for `PerDay` quota exhaustion and stops early if fallback is also exhausted.
- * - Retries transient `5xx` and network errors once with a short backoff.
+ * - Switches to `fallbackModel` for the remainder of the run on `PerDay` quota exhaustion,
+ *   and stops early if fallback is also daily-exhausted.
+ * - Retries transient `5xx` and network errors with backoff, falling back to `fallbackModel`
+ *   for the affected batch when the primary model remains unavailable (5xx).
+ * - Retries malformed JSON / schema responses once on the current model and once on
+ *   `fallbackModel` (for that batch) before failing the batch.
  * - Redacts the API key from every error string.
  */
 export async function runGeminiBatches<TBatch, TParsed>(
@@ -167,6 +191,7 @@ export async function runGeminiBatches<TBatch, TParsed>(
       process.env['GEMINI_FALLBACK_MODEL'] ??
       DEFAULT_GEMINI_FALLBACK_MODEL
     ).trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
+  const hasDistinctFallback = Boolean(fallbackModel && fallbackModel !== primaryModel);
   const interBatchDelayMs = Math.max(0, config.interBatchDelayMs ?? 0);
   const maxPerMinuteWaitsPerBatch = Math.max(
     0,
@@ -180,7 +205,7 @@ export async function runGeminiBatches<TBatch, TParsed>(
   const limitations: string[] = [];
   const results: Array<GeminiBatchResult<TBatch, TParsed>> = [];
   let activeModel = primaryModel;
-  let switchedToFallback = false;
+  let usedFallback = false;
   let succeededBatches = 0;
   let failedBatches = 0;
   let lastError: string | null = null;
@@ -190,8 +215,11 @@ export async function runGeminiBatches<TBatch, TParsed>(
     const batch = config.batches[batchIndex];
     if (batch === undefined) continue;
     const userContent = config.buildUserContent(batch);
+    let batchModel = activeModel;
+    let usedFallbackForBatch = batchModel !== primaryModel;
     let minuteWaits = 0;
     let transientRetries = 0;
+    let formatRetries = 0;
     let parsed: TParsed | null = null;
 
     while (parsed === null) {
@@ -200,7 +228,7 @@ export async function runGeminiBatches<TBatch, TParsed>(
       }
       hasMadeRequest = true;
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(batchModel)}:generateContent`;
       let response: Response;
 
       try {
@@ -228,12 +256,13 @@ export async function runGeminiBatches<TBatch, TParsed>(
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error: unknown) {
-        if (transientRetries < 1) {
+        const retryDelay = TRANSIENT_RETRY_DELAYS_MS[transientRetries];
+        if (retryDelay !== undefined) {
           transientRetries += 1;
-          await sleepImpl(TRANSIENT_RETRY_DELAY_MS);
+          await sleepImpl(retryDelay);
           continue;
         }
-        lastError = `Gemini network error on ${activeModel}: ${sanitizeGeminiError(error, config.apiKey)}`;
+        lastError = `Gemini network error on ${batchModel}: ${sanitizeGeminiError(error, config.apiKey)}`;
         break;
       }
 
@@ -242,18 +271,21 @@ export async function runGeminiBatches<TBatch, TParsed>(
         const rateLimit = parseGeminiRateLimitError(bodyText);
 
         if (rateLimit.kind === 'DAILY') {
-          if (activeModel === primaryModel && fallbackModel && fallbackModel !== primaryModel) {
-            switchedToFallback = true;
+          if (batchModel === primaryModel && hasDistinctFallback) {
+            usedFallback = true;
             activeModel = fallbackModel;
+            batchModel = fallbackModel;
+            usedFallbackForBatch = true;
             minuteWaits = 0;
             transientRetries = 0;
+            formatRetries = 0;
             limitations.push(
               `Daily quota reached on ${primaryModel}; switched to fallback model ${fallbackModel}.`,
             );
             continue;
           }
 
-          lastError = `${rateLimit.reason} on ${activeModel}`;
+          lastError = `${rateLimit.reason} on ${batchModel}`;
           break;
         }
 
@@ -263,23 +295,34 @@ export async function runGeminiBatches<TBatch, TParsed>(
           continue;
         }
 
-        lastError = `${rateLimit.reason} on ${activeModel} after ${String(minuteWaits)} wait(s)`;
+        lastError = `${rateLimit.reason} on ${batchModel} after ${String(minuteWaits)} wait(s)`;
         break;
       }
 
       if (response.status >= 500) {
-        if (transientRetries < 1) {
+        await response.body?.cancel().catch(() => undefined);
+        const retryDelay = TRANSIENT_RETRY_DELAYS_MS[transientRetries];
+        if (retryDelay !== undefined) {
           transientRetries += 1;
-          await sleepImpl(TRANSIENT_RETRY_DELAY_MS);
+          await sleepImpl(retryDelay);
           continue;
         }
-        lastError = `Gemini returned HTTP ${String(response.status)} on ${activeModel}`;
+        if (batchModel === primaryModel && hasDistinctFallback && !usedFallbackForBatch) {
+          usedFallback = true;
+          usedFallbackForBatch = true;
+          batchModel = fallbackModel;
+          transientRetries = 0;
+          minuteWaits = 0;
+          formatRetries = 0;
+          continue;
+        }
+        lastError = `Gemini returned HTTP ${String(response.status)} on ${batchModel}`;
         break;
       }
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => '');
-        lastError = `Gemini returned HTTP ${String(response.status)} on ${activeModel}${errorText ? `: ${sanitizeGeminiError(errorText, config.apiKey).slice(0, 200)}` : ''}`;
+        lastError = `Gemini returned HTTP ${String(response.status)} on ${batchModel}${errorText ? `: ${sanitizeGeminiError(errorText, config.apiKey).slice(0, 200)}` : ''}`;
         break;
       }
 
@@ -289,7 +332,21 @@ export async function runGeminiBatches<TBatch, TParsed>(
         const parsedJson: unknown = JSON.parse(jsonText);
         parsed = config.responseSchema.parse(parsedJson);
       } catch (error: unknown) {
-        lastError = `Invalid Gemini response format on ${activeModel}: ${sanitizeGeminiError(error, config.apiKey)}`;
+        if (formatRetries < 1) {
+          formatRetries += 1;
+          await sleepImpl(FORMAT_RETRY_DELAY_MS);
+          continue;
+        }
+        if (batchModel === primaryModel && hasDistinctFallback && !usedFallbackForBatch) {
+          usedFallback = true;
+          usedFallbackForBatch = true;
+          batchModel = fallbackModel;
+          formatRetries = 0;
+          transientRetries = 0;
+          minuteWaits = 0;
+          continue;
+        }
+        lastError = `Invalid Gemini response format on ${batchModel}: ${sanitizeGeminiError(error, config.apiKey)}`;
         break;
       }
     }
@@ -299,8 +356,10 @@ export async function runGeminiBatches<TBatch, TParsed>(
       succeededBatches += 1;
     } else {
       failedBatches += 1;
-      // Stop hammering remaining batches if daily quota is exhausted even on the fallback model.
-      if (lastError && /daily quota|PerDay/i.test(lastError)) {
+      // Stop hammering remaining batches only when activeModel itself is daily-exhausted
+      // (a per-batch 5xx/format fallback hitting daily quota on fallbackModel should not abort
+      // later batches that still run on primaryModel).
+      if (activeModel === batchModel && lastError && /daily quota|PerDay/i.test(lastError)) {
         for (let remaining = batchIndex + 1; remaining < config.batches.length; remaining += 1) {
           const remainingBatch = config.batches[remaining];
           if (remainingBatch !== undefined) {
@@ -313,7 +372,7 @@ export async function runGeminiBatches<TBatch, TParsed>(
     }
   }
 
-  const modelUsed = switchedToFallback ? `${primaryModel} -> ${fallbackModel}` : activeModel;
+  const modelUsed = usedFallback ? `${primaryModel} -> ${fallbackModel}` : activeModel;
   const aiStatus: Exclude<GeminiAiStatus, 'SKIPPED'> =
     failedBatches === 0 ? 'OK' : succeededBatches > 0 ? 'PARTIAL' : 'FAILED';
 

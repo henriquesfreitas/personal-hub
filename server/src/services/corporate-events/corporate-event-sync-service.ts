@@ -42,6 +42,7 @@ import {
   loadMonitoredInvestmentTargets,
 } from './corporate-event-sources-runner.js';
 import {
+  buildPendingKeywordOnlyRetryCandidates,
   consolidateLegacyPendingEvents,
   loadExistingCorporateEventIndex,
   persistConsolidatedCorporateEvents,
@@ -207,10 +208,15 @@ export async function runCorporateEventCheck(
       targetsById,
     );
 
-    const candidatesToAnalyze = selectCandidatesToAnalyze(
+    const freshlySelected = selectCandidatesToAnalyze(
       deduplicated,
       existingIndex.existingByFingerprint,
     );
+    const staleKeywordRetries = buildPendingKeywordOnlyRetryCandidates(
+      existingIndex.pendingByInvestment,
+      new Set(freshlySelected.map((c) => c.fingerprint)),
+    );
+    const candidatesToAnalyze = [...freshlySelected, ...staleKeywordRetries];
     const analyzeFn = options.analyzeEventsImpl ?? analyzeCorporateEventsWithGemini;
 
     let analysis: CorporateEventAnalysisResult;

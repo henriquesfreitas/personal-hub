@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PromotionCouponDiscountType } from '../../generated/prisma/client.js';
 import { getTodaySaoPauloIso } from '../../lib/date.js';
 import {
+  createGeminiEnvelopeSchema,
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
   runGeminiBatches,
@@ -21,27 +22,26 @@ export const DEFAULT_COUPON_BATCH_SIZE = 25;
 export const DEFAULT_COUPON_INTER_BATCH_DELAY_MS = 2_000;
 export const DEFAULT_COUPON_MAX_PER_MINUTE_WAITS = 2;
 
-const positiveNumberOrNull = z
-  .number()
-  .positive()
-  .nullable()
-  .optional()
-  .transform((value) => (value !== undefined && value !== null && Number.isFinite(value) ? value : null));
+const positiveNumberOrNull = z.preprocess(
+  (value) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null),
+  z.number().positive().nullable(),
+);
 
 const aiCouponDecisionSchema = z.object({
   fingerprint: z.string().min(1),
   applicable: z.boolean(),
   confidence: z.enum(['HIGH', 'MEDIUM', 'LOW']).default('LOW'),
-  reason: z.string().trim().max(500).default(''),
-  discountType: z.enum(['PERCENTAGE', 'FIXED', 'UNKNOWN']).optional(),
+  reason: z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim().slice(0, 500) : ''),
+    z.string(),
+  ),
+  discountType: z.enum(['PERCENTAGE', 'FIXED', 'UNKNOWN']).nullable().optional(),
   discountValue: positiveNumberOrNull,
   minSpend: positiveNumberOrNull,
   maxDiscount: positiveNumberOrNull,
 });
 
-const geminiCouponEnvelopeSchema = z.object({
-  decisions: z.array(aiCouponDecisionSchema),
-});
+const geminiCouponEnvelopeSchema = createGeminiEnvelopeSchema('decisions', aiCouponDecisionSchema);
 
 export interface CouponMatchDecision {
   watchId: string;

@@ -1436,4 +1436,506 @@ describe('corporate event notifications & sync notifiedAt safety', () => {
     expect(tgFetch).not.toHaveBeenCalled();
     expect(updateManyEvents).not.toHaveBeenCalled();
   });
+
+  it('re-analyzes existing PENDING KEYWORD_ONLY events outside the 14-day fetch window (and grouped ones), upgrading valid events and auto-dismissing false positives', async () => {
+    const saprFp = 'corp:inv-sapr:cvm_ipe:sapr-old-1';
+    const axiaFp1 = 'corp:inv-axia:cvm_ipe:axia-deb-1';
+    const axiaFp2 = 'corp:inv-axia:cvm_ipe:axia-deb-2';
+
+    const existingPendingRows = [
+      {
+        id: 'evt-sapr',
+        investmentId: 'inv-sapr',
+        fingerprint: saprFp,
+        themeKey: 'bonificacao',
+        sourceFingerprints: [saprFp],
+        type: 'BONUS',
+        status: 'PENDING',
+        title: 'Assembleia — AGE — Aumento do Capital Social sem bonificação de ações',
+        summary:
+          'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo). Assunto: Capitalização sem bonificação.\nVerifique no link da fonte o que pode mudar (quantidade/ticker, diluição, valores, datas e direitos do investidor).',
+        eventDate: new Date('2026-12-16T12:00:00.000Z'),
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?numProtocolo=1601396',
+        aiConfidence: 'KEYWORD_ONLY',
+        updates: null,
+        suggestedAction: { applyOrder: false, orderType: 'BONUS' },
+        notifiedAt: new Date('2026-12-29T15:34:37.132Z'),
+        createdAt: new Date('2026-12-29T15:34:20.000Z'),
+      },
+      {
+        id: 'evt-axia',
+        investmentId: 'inv-axia',
+        fingerprint: axiaFp1,
+        themeKey: 'liquidacao-fundo',
+        sourceFingerprints: [axiaFp1, axiaFp2],
+        type: 'OTHER',
+        status: 'PENDING',
+        title: 'Comunicado ao Mercado — Liquidação da 16ª Emissão de Debêntures',
+        summary:
+          'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo). Liquidação de debêntures.',
+        eventDate: new Date('2026-12-21T12:00:00.000Z'),
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?numProtocolo=1603478',
+        aiConfidence: 'KEYWORD_ONLY',
+        updates: null,
+        suggestedAction: { applyOrder: false, orderType: null },
+        notifiedAt: new Date('2026-12-28T15:35:07.825Z'),
+        createdAt: new Date('2026-12-28T15:35:07.450Z'),
+      },
+    ];
+
+    const updateEventMock = vi.fn().mockResolvedValue({});
+    const analyzeMock = vi.fn().mockImplementation(async (candidates) => ({
+      provider: 'gemini',
+      modelUsed: 'gemini-3.5-flash-lite',
+      aiStatus: 'OK',
+      aiErrorMessage: null,
+      limitations: [],
+      events: candidates.map((c: { fingerprint: string; investmentId: string; sourceUrl: string | null }) =>
+        c.fingerprint === saprFp
+          ? {
+              fingerprint: saprFp,
+              investmentId: 'inv-sapr',
+              isImportant: true,
+              isStructured: false,
+              type: 'VOTING',
+              title: 'AGE: Capitalização de Reservas sem Bonificação',
+              summary: 'Capitalização interna sem emissão de novas ações ou diluição.',
+              eventDate: '2026-12-16',
+              announcedAt: null,
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: c.sourceUrl,
+              aiConfidence: 'HIGH',
+              themeKey: 'capitalizacao-reservas',
+              mergeIntoEventId: null,
+              updateSummary: 'Aprovada capitalização sem bonificação',
+              hasNewUpdate: true,
+              suggestedAction: {
+                applyOrder: false,
+                orderType: null,
+                splitFactor: null,
+                bonusRatio: null,
+                bonusQuantity: null,
+                bonusUnitCost: null,
+                orderDate: '2026-12-16',
+                adjustTargets: false,
+                targetFactor: null,
+                renameTicker: false,
+                newTicker: null,
+                suggestedComment: 'Capitalização sem bonificação.',
+                importanceReason: 'Capitalização de reservas sem emissão de ações',
+                actionSeverity: 'LOW',
+                actionSummary: 'Monitoramento: sem ação necessária.',
+                alreadyAppliedOrderId: null,
+                alreadyAppliedOrderSummary: null,
+              },
+            }
+          : {
+              fingerprint: axiaFp1,
+              investmentId: 'inv-axia',
+              isImportant: false,
+              isStructured: false,
+              type: 'OTHER',
+              title: 'Liquidação de Debêntures',
+              summary: 'Liquidação rotineira de emissão de debêntures.',
+              eventDate: '2026-12-21',
+              announcedAt: null,
+              sourceName: 'CVM Dados Abertos (IPE)',
+              sourceUrl: c.sourceUrl,
+              aiConfidence: 'HIGH',
+              themeKey: 'emissao-debentures',
+              mergeIntoEventId: null,
+              updateSummary: '',
+              hasNewUpdate: false,
+              suggestedAction: {
+                applyOrder: false,
+                orderType: null,
+                splitFactor: null,
+                bonusRatio: null,
+                bonusQuantity: null,
+                bonusUnitCost: null,
+                orderDate: '2026-12-21',
+                adjustTargets: false,
+                targetFactor: null,
+                renameTicker: false,
+                newTicker: null,
+                suggestedComment: '',
+                importanceReason: 'Emissão rotineira de debêntures',
+                actionSeverity: 'LOW',
+                actionSummary: 'Sem impacto societário.',
+                alreadyAppliedOrderId: null,
+                alreadyAppliedOrderSummary: null,
+              },
+            },
+      ),
+    }));
+
+    const fakeDb = {
+      corporateEventCheckRun: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        create: vi.fn().mockResolvedValue({ id: 'run-retry-kw', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'inv-sapr',
+            ticker: 'SAPR11',
+            type: 'STOCK',
+            sector: 'Saneamento',
+            cvmCode: '18627',
+            cnpj: null,
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [],
+          },
+          {
+            id: 'inv-axia',
+            ticker: 'AXIA7',
+            type: 'STOCK',
+            sector: 'Energia',
+            cvmCode: '2437',
+            cnpj: null,
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [],
+          },
+        ]),
+      },
+      corporateEvent: {
+        findMany: vi.fn().mockResolvedValue(existingPendingRows),
+        update: updateEventMock,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+
+    // Sources return ZERO candidates (simulating both events aged past 14-day CVM lookback)
+    const summary = await runCorporateEventCheck(fakeDb, {
+      trigger: 'MANUAL_UI',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 0,
+          eventsMatched: 0,
+          durationMs: 15,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [],
+        },
+      ]),
+      analyzeEventsImpl: analyzeMock,
+    });
+
+    expect(summary.status).toBe('SUCCESS');
+    expect(analyzeMock).toHaveBeenCalledTimes(1);
+    const analyzedCandidates = analyzeMock.mock.calls[0]?.[0] as Array<{
+      fingerprint: string;
+      rawDetails: string;
+      typeHint: string | null;
+    }>;
+    expect(analyzedCandidates.map((c) => c.fingerprint).sort()).toEqual([axiaFp1, saprFp].sort());
+    const saprCand = analyzedCandidates.find((c) => c.fingerprint === saprFp);
+    expect(saprCand?.typeHint).toBeNull();
+    expect(saprCand?.rawDetails).not.toContain('Classificado apenas por palavras-chave');
+
+    // AXIA7 false positive auto-dismissed despite notifiedAt !== null
+    expect(updateEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'evt-axia' },
+        data: expect.objectContaining({ status: 'DISMISSED' }),
+      }),
+    );
+
+    // SAPR11 upgraded in-place to VOTING + HIGH confidence
+    expect(updateEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'evt-sapr' },
+        data: expect.objectContaining({
+          type: 'VOTING',
+          aiConfidence: 'HIGH',
+          title: 'AGE: Capitalização de Reservas sem Bonificação',
+        }),
+      }),
+    );
+  });
+
+  it('deletes an absorbed PENDING KEYWORD_ONLY row atomically when Gemini merges it into another PENDING event, and skips redundant DB writes when a KEYWORD_ONLY retry fails again', async () => {
+    const primaryFp = 'corp:inv-azza:cvm_ipe:azza-main';
+    const retryFp = 'corp:inv-azza:cvm_ipe:azza-kw-1';
+    const retrySecondaryFp = 'corp:inv-azza:cvm_ipe:azza-kw-2';
+    const stillFailingFp = 'corp:inv-sapr:cvm_ipe:sapr-kw';
+
+    const existingRows = [
+      {
+        id: 'evt-azza-main',
+        investmentId: 'inv-azza',
+        fingerprint: primaryFp,
+        themeKey: 'cisao-soma-azzas',
+        sourceFingerprints: [primaryFp],
+        type: 'INCORPORATION',
+        status: 'PENDING',
+        title: 'Cisão parcial do Grupo Soma e incorporação pela Azzas',
+        summary: 'Proposta de incorporação de parcela cindida.',
+        eventDate: new Date('2026-12-20T12:00:00.000Z'),
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://www.rad.cvm.gov.br/doc/main',
+        aiConfidence: 'HIGH',
+        updates: [],
+        suggestedAction: { applyOrder: false, orderType: null, actionSeverity: 'MEDIUM' },
+        notifiedAt: null,
+        createdAt: new Date('2026-12-20T15:00:00.000Z'),
+      },
+      {
+        id: 'evt-azza-kw',
+        investmentId: 'inv-azza',
+        fingerprint: retryFp,
+        themeKey: 'reorganizacao-societaria',
+        sourceFingerprints: [retryFp, retrySecondaryFp],
+        type: 'INCORPORATION',
+        status: 'PENDING',
+        title: 'Assembleia — AGE — Ata da Cisão Parcial',
+        summary:
+          'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo). Assunto: Ata.\nTrecho do documento: texto antigo\nVerifique no link da fonte o que pode mudar (quantidade/ticker, diluição, valores, datas e direitos do investidor).',
+        eventDate: new Date('2026-12-23T12:00:00.000Z'),
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://www.rad.cvm.gov.br/doc/ata',
+        aiConfidence: 'KEYWORD_ONLY',
+        updates: null,
+        suggestedAction: { applyOrder: false, orderType: null },
+        notifiedAt: new Date('2026-12-29T15:34:37.132Z'),
+        createdAt: new Date('2026-12-29T15:34:20.000Z'),
+      },
+      {
+        id: 'evt-sapr-kw',
+        investmentId: 'inv-sapr',
+        fingerprint: stillFailingFp,
+        themeKey: 'subscricao-emissao',
+        sourceFingerprints: [stillFailingFp],
+        type: 'VOTING',
+        status: 'PENDING',
+        title: 'Assembleia — AGE — Aumento de Capital',
+        summary:
+          'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo). Aumento de capital.\nTrecho do documento: trecho repetido\nVerifique no link da fonte o que pode mudar (quantidade/ticker, diluição, valores, datas e direitos do investidor).',
+        eventDate: new Date('2026-12-16T12:00:00.000Z'),
+        announcedAt: null,
+        sourceName: 'CVM Dados Abertos (IPE)',
+        sourceUrl: 'https://www.rad.cvm.gov.br/doc/sapr',
+        aiConfidence: 'KEYWORD_ONLY',
+        updates: null,
+        suggestedAction: { applyOrder: false, orderType: null },
+        notifiedAt: new Date('2026-12-29T15:34:37.132Z'),
+        createdAt: new Date('2026-12-29T15:34:20.000Z'),
+      },
+    ];
+
+    const updateEventMock = vi.fn().mockResolvedValue({});
+    const deleteManyMock = vi.fn().mockResolvedValue({ count: 1 });
+    const analyzeMock = vi.fn().mockImplementation(async (candidates: Array<{ fingerprint: string; rawDetails: string }>) => {
+      // Verify old "Trecho do documento:" excerpt was stripped before retry
+      const azzaCand = candidates.find((c) => c.fingerprint === retryFp);
+      expect(azzaCand?.rawDetails).not.toContain('Trecho do documento:');
+
+      return {
+        provider: 'gemini',
+        modelUsed: 'gemini-3.5-flash-lite',
+        aiStatus: 'PARTIAL',
+        aiErrorMessage: 'Simulated partial failure',
+        limitations: [],
+        events: [
+          {
+            fingerprint: retryFp,
+            investmentId: 'inv-azza',
+            isImportant: true,
+            isStructured: false,
+            type: 'INCORPORATION',
+            title: 'Cisão parcial do Grupo Soma e incorporação pela Azzas',
+            summary: 'Ata da AGE aprovou a incorporação da parcela cindida.',
+            eventDate: '2026-12-23',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/ata',
+            aiConfidence: 'HIGH',
+            themeKey: 'cisao-soma-azzas',
+            mergeIntoEventId: 'evt-azza-main',
+            updateSummary: 'AGE aprovou a incorporação',
+            hasNewUpdate: true,
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-23',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: 'Aprovado em AGE.',
+              importanceReason: 'Incorporação aprovada',
+              actionSeverity: 'MEDIUM',
+              actionSummary: 'Atenção: acompanhe a conclusão.',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+          {
+            fingerprint: stillFailingFp,
+            investmentId: 'inv-sapr',
+            isImportant: true,
+            isStructured: false,
+            type: 'VOTING',
+            title: 'Assembleia — AGE — Aumento de Capital',
+            summary: 'Classificado apenas por palavras-chave (análise por IA indisponível neste ciclo).',
+            eventDate: '2026-12-16',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: 'https://www.rad.cvm.gov.br/doc/sapr',
+            aiConfidence: 'KEYWORD_ONLY',
+            themeKey: 'subscricao-emissao',
+            mergeIntoEventId: null,
+            updateSummary: 'Assembleia — AGE — Aumento de Capital',
+            hasNewUpdate: true,
+            suggestedAction: {
+              applyOrder: false,
+              orderType: null,
+              splitFactor: null,
+              bonusRatio: null,
+              bonusQuantity: null,
+              bonusUnitCost: null,
+              orderDate: '2026-12-16',
+              adjustTargets: false,
+              targetFactor: null,
+              renameTicker: false,
+              newTicker: null,
+              suggestedComment: 'Fallback',
+              importanceReason: null,
+              actionSeverity: 'MEDIUM',
+              actionSummary: 'Confira o documento.',
+              alreadyAppliedOrderId: null,
+              alreadyAppliedOrderSummary: null,
+            },
+          },
+        ],
+      };
+    });
+
+    const corporateEventDelegate = {
+      findMany: vi.fn().mockResolvedValue(existingRows),
+      update: updateEventMock,
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      deleteMany: deleteManyMock,
+    };
+
+    const fakeDb = {
+      $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ corporateEvent: corporateEventDelegate }),
+      ),
+      corporateEventCheckRun: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        create: vi.fn().mockResolvedValue({ id: 'run-merge-kw', startedAt: new Date() }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      corporateEventCheckSourceLog: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      investment: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'inv-azza',
+            ticker: 'AZZA3',
+            type: 'STOCK',
+            sector: 'Varejo',
+            cvmCode: '22349',
+            cnpj: null,
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [],
+          },
+          {
+            id: 'inv-sapr',
+            ticker: 'SAPR11',
+            type: 'STOCK',
+            sector: 'Saneamento',
+            cvmCode: '18627',
+            cnpj: null,
+            archivedAt: null,
+            monitorCorporateEvents: true,
+            targetBuyPrice: null,
+            targetSellPrice: null,
+            targetBuyQuantity: null,
+            targetSellQuantity: null,
+            orders: [],
+          },
+        ]),
+      },
+      corporateEvent: corporateEventDelegate,
+    } as unknown as PrismaClient;
+
+    await runCorporateEventCheck(fakeDb, {
+      trigger: 'MANUAL_UI',
+      notifyTelegram: false,
+      fetchSourcesImpl: vi.fn().mockResolvedValue([
+        {
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          status: 'OK',
+          httpStatus: 200,
+          itemsFetched: 0,
+          eventsMatched: 0,
+          durationMs: 10,
+          warningMessage: null,
+          errorMessage: null,
+          metadataUpdates: [],
+          candidates: [],
+        },
+      ]),
+      analyzeEventsImpl: analyzeMock,
+    });
+
+    // Merge target absorbed ALL fingerprints from evt-azza-kw and deleted evt-azza-kw atomically
+    expect(updateEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'evt-azza-main' },
+        data: expect.objectContaining({
+          sourceFingerprints: expect.arrayContaining([primaryFp, retryFp, retrySecondaryFp]),
+        }),
+      }),
+    );
+    expect(deleteManyMock).toHaveBeenCalledWith({
+      where: { id: { in: ['evt-azza-kw'] }, status: 'PENDING' },
+    });
+
+    // Still-failing KEYWORD_ONLY event (evt-sapr-kw) was NOT redundantly updated in the DB
+    expect(updateEventMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'evt-sapr-kw' } }),
+    );
+  });
 });

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type {
+  CorporateEventSourceKey,
   CorporateEventType,
   CorporateEventUpdateEntry,
   ExistingPendingCorporateEventContext,
@@ -31,7 +32,10 @@ import {
   hasSuggestedPortfolioMutation,
   isCriticalSeverityEventType,
 } from './action-guidance.js';
-import type { prefilterAndDeduplicateCandidates } from './event-prefilter.js';
+import type {
+  DeduplicatedCandidate,
+  prefilterAndDeduplicateCandidates,
+} from './event-prefilter.js';
 
 export interface ExistingCorporateEventRow {
   id: string;
@@ -180,15 +184,23 @@ export function selectCandidatesToAnalyze(
     if (!existing) return true;
     if (existing.status !== 'PENDING') return false;
 
+    const isSecondaryFingerprint = existing.fingerprint !== candidate.fingerprint;
+    if (isSecondaryFingerprint) return false;
+
+    // Always retry primary KEYWORD_ONLY pending events (including grouped ones) so a later
+    // healthy Gemini cycle upgrades them to full AI analysis or dismisses keyword false positives.
+    if (existing.aiConfidence === 'KEYWORD_ONLY') {
+      return true;
+    }
+
     const absorbedCount = mergeFingerprints(
       existing.fingerprint,
       existing.sourceFingerprints,
     ).length;
     const parsedUpdates = parseCorporateEventUpdates(existing.updates);
-    const isSecondaryFingerprint = existing.fingerprint !== candidate.fingerprint;
     const isAlreadyGrouped = absorbedCount > 1 || parsedUpdates.length > 1;
-    if (isSecondaryFingerprint || isAlreadyGrouped) return false;
-    if (existing.aiConfidence && existing.aiConfidence !== 'KEYWORD_ONLY') {
+    if (isAlreadyGrouped) return false;
+    if (existing.aiConfidence) {
       if (existing.notifiedAt !== null) {
         return false;
       }
@@ -201,6 +213,83 @@ export function selectCandidatesToAnalyze(
     }
     return true;
   });
+}
+
+function inferSourceKeyFromPendingEvent(
+  event: ExistingPendingCorporateEventContext,
+): CorporateEventSourceKey {
+  if (event.fingerprint.includes(':b3_fnet:')) return 'b3_fnet';
+  if (event.fingerprint.includes(':cvm_ipe:')) return 'cvm_ipe';
+  if (event.fingerprint.includes(':b3_supplement:')) return 'b3_supplement';
+  if (event.fingerprint.includes(':yahoo_splits:')) return 'yahoo_splits';
+  const lower = event.sourceName.toLowerCase();
+  if (lower.includes('fnet')) return 'b3_fnet';
+  if (lower.includes('yahoo')) return 'yahoo_splits';
+  if (lower.includes('supplement')) return 'b3_supplement';
+  return 'cvm_ipe';
+}
+
+function stripKeywordFallbackBoilerplate(summary: string): string {
+  return summary
+    .replace(
+      /^Classificado apenas por palavras-chave \(análise por IA indisponível neste ciclo\)\.\s*/i,
+      '',
+    )
+    .replace(
+      /\n?Verifique no link da fonte o que pode mudar \(quantidade\/ticker, diluição, valores, datas e direitos do investidor\)\.\s*$/i,
+      '',
+    )
+    .replace(/\nTrecho do documento:[\s\S]*$/i, '')
+    .trim();
+}
+
+/**
+ * Synthesizes retry candidates for existing PENDING `KEYWORD_ONLY` events that are no longer
+ * returned by the 14-day source fetch window (or were grouped while AI failed), so a subsequent
+ * healthy run can fetch their official filing document and upgrade them via Gemini.
+ */
+export function buildPendingKeywordOnlyRetryCandidates(
+  pendingByInvestment: ReadonlyMap<string, readonly ExistingPendingCorporateEventContext[]>,
+  alreadySelectedFingerprints: ReadonlySet<string>,
+): DeduplicatedCandidate[] {
+  const retries: DeduplicatedCandidate[] = [];
+
+  for (const pendingList of pendingByInvestment.values()) {
+    for (const pending of pendingList) {
+      if (pending.aiConfidence !== 'KEYWORD_ONLY') continue;
+      if (alreadySelectedFingerprints.has(pending.fingerprint)) continue;
+
+      const mergedSources = pending.sourceName
+        .split('+')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const sourceName = mergedSources[0] ?? 'CVM Dados Abertos (IPE)';
+
+      retries.push({
+        fingerprint: pending.fingerprint,
+        investmentId: pending.investmentId,
+        ticker: pending.ticker,
+        sourceKey: inferSourceKeyFromPendingEvent(pending),
+        sourceName,
+        sourceUrl: pending.sourceUrl,
+        typeHint: null,
+        isStructured: false,
+        category: null,
+        title: pending.title,
+        rawDetails: stripKeywordFallbackBoilerplate(pending.summary) || pending.title,
+        eventDate: pending.eventDate,
+        announcedAt: pending.announcedAt,
+        splitFactorHint: null,
+        bonusRatioHint: null,
+        bonusUnitCostHint: null,
+        newTickerHint: null,
+        externalProtocolId: null,
+        mergedSources: mergedSources.length > 0 ? mergedSources : [sourceName],
+      });
+    }
+  }
+
+  return retries;
 }
 
 /**
@@ -220,7 +309,7 @@ export async function persistConsolidatedCorporateEvents(
     if (
       existing &&
       existing.status === 'PENDING' &&
-      existing.notifiedAt === null &&
+      (existing.notifiedAt === null || existing.aiConfidence === 'KEYWORD_ONLY') &&
       ignored.aiConfidence !== 'KEYWORD_ONLY'
     ) {
       await db.corporateEvent.update({
@@ -252,25 +341,78 @@ export async function persistConsolidatedCorporateEvents(
       mergeTarget.status === 'PENDING' &&
       mergeTarget.fingerprint !== grouped.fingerprint
     ) {
+      // If any incoming fingerprint already belongs to a separate PENDING row (e.g. a retried
+      // KEYWORD_ONLY event that Gemini now merges into mergeTarget), absorb its fingerprints and
+      // delete the redundant PENDING row atomically so it does not remain orphaned.
+      const absorbedRowsById = new Map<string, ExistingCorporateEventRow>();
+      for (const fp of grouped.sourceFingerprints) {
+        const matched = index.existingByFingerprint.get(fp);
+        if (matched && matched.status === 'PENDING' && matched.id !== mergeTarget.id) {
+          absorbedRowsById.set(matched.id, matched);
+        }
+      }
+      const absorbedRows = [...absorbedRowsById.values()];
+      const absorbedIds = absorbedRows.map((row) => row.id);
+      const canDeleteAbsorbed =
+        absorbedIds.length > 0 &&
+        typeof (db.corporateEvent as { deleteMany?: unknown }).deleteMany === 'function';
+
       const mergedFingerprints = mergeFingerprints(
         mergeTarget.fingerprint,
         mergeTarget.sourceFingerprints,
         grouped.sourceFingerprints,
+        ...absorbedRows.map((row) => [row.fingerprint, ...(row.sourceFingerprints ?? [])]),
       );
       const nextThemeKey = grouped.themeKey ?? mergeTarget.themeKey ?? null;
+
+      const applyMergeUpdate = async (
+        updateData: Prisma.CorporateEventUpdateInput,
+      ): Promise<void> => {
+        if (canDeleteAbsorbed && typeof db.$transaction === 'function') {
+          await db.$transaction(async (tx) => {
+            await tx.corporateEvent.update({
+              where: { id: mergeTarget.id },
+              data: updateData,
+            });
+            await tx.corporateEvent.deleteMany({
+              where: { id: { in: absorbedIds }, status: 'PENDING' },
+            });
+          });
+        } else {
+          await db.corporateEvent.update({
+            where: { id: mergeTarget.id },
+            data: updateData,
+          });
+          if (canDeleteAbsorbed) {
+            await db.corporateEvent.deleteMany({
+              where: { id: { in: absorbedIds }, status: 'PENDING' },
+            });
+          }
+        }
+
+        for (const absorbed of absorbedRows) {
+          index.existingById.delete(absorbed.id);
+          if (absorbed.investmentId) {
+            const list = index.pendingByInvestment.get(absorbed.investmentId);
+            if (list) {
+              index.pendingByInvestment.set(
+                absorbed.investmentId,
+                list.filter((item) => item.id !== absorbed.id),
+              );
+            }
+          }
+        }
+      };
 
       if (!grouped.hasNewUpdate) {
         // Pure companion/duplicate filing with no materially new development:
         // absorb fingerprints without resetting notifiedAt or duplicating updates.
-        await db.corporateEvent.update({
-          where: { id: mergeTarget.id },
-          data: {
-            sourceFingerprints: mergedFingerprints,
-            ...(nextThemeKey && !mergeTarget.themeKey ? { themeKey: nextThemeKey } : {}),
-            ...(!mergeTarget.sourceUrl && grouped.sourceUrl
-              ? { sourceUrl: grouped.sourceUrl }
-              : {}),
-          },
+        await applyMergeUpdate({
+          sourceFingerprints: mergedFingerprints,
+          ...(nextThemeKey && !mergeTarget.themeKey ? { themeKey: nextThemeKey } : {}),
+          ...(!mergeTarget.sourceUrl && grouped.sourceUrl
+            ? { sourceUrl: grouped.sourceUrl }
+            : {}),
         });
         mergeTarget.sourceFingerprints = mergedFingerprints;
         mergeTarget.themeKey = nextThemeKey;
@@ -332,23 +474,20 @@ export async function persistConsolidatedCorporateEvents(
       );
 
       const wasAlreadyNotified = mergeTarget.notifiedAt !== null;
-      await db.corporateEvent.update({
-        where: { id: mergeTarget.id },
-        data: {
-          themeKey: nextThemeKey,
-          sourceFingerprints: mergedFingerprints,
-          type: mergedType,
-          title: grouped.title,
-          summary: grouped.summary,
-          eventDate: isoDateToUtcNoonOrNull(latestEventDateIso),
-          announcedAt: latestAnnouncedIso ? new Date(latestAnnouncedIso) : null,
-          sourceName: mergedSources,
-          sourceUrl: latestSourceUrl,
-          aiConfidence: grouped.aiConfidence,
-          updates: mergedUpdates as unknown as Prisma.InputJsonValue,
-          suggestedAction: mergedSuggestedAction as unknown as Prisma.InputJsonValue,
-          ...(wasAlreadyNotified ? { notifiedAt: null } : {}),
-        },
+      await applyMergeUpdate({
+        themeKey: nextThemeKey,
+        sourceFingerprints: mergedFingerprints,
+        type: mergedType,
+        title: grouped.title,
+        summary: grouped.summary,
+        eventDate: isoDateToUtcNoonOrNull(latestEventDateIso),
+        announcedAt: latestAnnouncedIso ? new Date(latestAnnouncedIso) : null,
+        sourceName: mergedSources,
+        sourceUrl: latestSourceUrl,
+        aiConfidence: grouped.aiConfidence,
+        updates: mergedUpdates as unknown as Prisma.InputJsonValue,
+        suggestedAction: mergedSuggestedAction as unknown as Prisma.InputJsonValue,
+        ...(wasAlreadyNotified ? { notifiedAt: null } : {}),
       });
 
       if (wasAlreadyNotified) {
@@ -428,11 +567,24 @@ export async function persistConsolidatedCorporateEvents(
       });
     } else {
       // Refresh pending event details without clobbering notifiedAt or status.
-      const mergedFingerprints = mergeFingerprints(
+      const priorFingerprints = mergeFingerprints(
         existing.fingerprint,
         existing.sourceFingerprints,
+      );
+      const mergedFingerprints = mergeFingerprints(
+        priorFingerprints,
         grouped.sourceFingerprints,
       );
+      // Skip redundant DB writes when a retried KEYWORD_ONLY event falls back to KEYWORD_ONLY
+      // again with no newly absorbed fingerprints.
+      if (
+        existing.aiConfidence === 'KEYWORD_ONLY' &&
+        grouped.aiConfidence === 'KEYWORD_ONLY' &&
+        mergedFingerprints.length === priorFingerprints.length
+      ) {
+        continue;
+      }
+
       const existingUpdates = parseCorporateEventUpdates(existing.updates);
       const mergedUpdates =
         grouped.updates.length > 0
@@ -461,7 +613,16 @@ export async function persistConsolidatedCorporateEvents(
       });
       existing.themeKey = nextThemeKey;
       existing.sourceFingerprints = mergedFingerprints;
+      existing.type = grouped.type;
+      existing.title = grouped.title;
+      existing.summary = grouped.summary;
+      existing.eventDate = eventDateValue;
+      existing.announcedAt = announcedAtValue;
+      existing.sourceName = grouped.sourceName;
+      existing.sourceUrl = grouped.sourceUrl;
+      existing.aiConfidence = grouped.aiConfidence;
       existing.updates = mergedUpdates;
+      existing.suggestedAction = grouped.suggestedAction;
       index.registerExistingRow(existing);
     }
   }
