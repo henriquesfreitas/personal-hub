@@ -223,7 +223,7 @@ function inferSourceKeyFromPendingEvent(
   if (event.fingerprint.includes(':b3_supplement:')) return 'b3_supplement';
   if (event.fingerprint.includes(':yahoo_splits:')) return 'yahoo_splits';
   const lower = event.sourceName.toLowerCase();
-  if (lower.includes('fnet') || lower.includes('fundos.net')) return 'b3_fnet';
+  if (lower.includes('fnet')) return 'b3_fnet';
   if (lower.includes('yahoo')) return 'yahoo_splits';
   if (lower.includes('supplement')) return 'b3_supplement';
   return 'cvm_ipe';
