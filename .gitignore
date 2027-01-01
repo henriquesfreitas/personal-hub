@@ -48,3 +48,4 @@ backups/
 certbot/
 nginx/ssl/
 .env.prod
+.docker-update.lock

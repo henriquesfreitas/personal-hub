@@ -255,16 +255,38 @@ echo "[os-security-update] /var/run/reboot-required detected; preparing schedule
 wait_for_lock() {
   local path="$1"
   local label="$2"
-  if [[ -e "$path" ]] && command -v flock >/dev/null 2>&1; then
-    if ! flock -s -w 300 "$path" true 2>/dev/null; then
-      notify_error "Scheduled reboot deferred ($label still running)" \
-        "Timed out waiting 5 minutes for $label ($path) to finish. Will retry on the next 02:00 BRT window."
-      exit 1
-    fi
+  local wait_secs="${OS_UPDATE_LOCK_WAIT_SECONDS:-300}"
+  if [[ ! -f "$path" || -L "$path" ]] || ! command -v flock >/dev/null 2>&1; then
+    return 0
   fi
+
+  local lock_err=""
+  local lock_rc=0
+  # Open the existing lock file read-only (O_RDONLY, no O_CREAT) on fd 8 so
+  # Linux fs.protected_regular=2 never rejects root inspecting a non-root lock
+  # file in a sticky directory like /tmp (unlike `flock "$path"`, which passes
+  # O_CREAT). Use -E 75 to distinguish genuine lock contention from I/O errors.
+  lock_err="$({ flock -s -w "$wait_secs" -E 75 8; } 2>&1 8<"$path")" || lock_rc=$?
+
+  if [[ "$lock_rc" -eq 0 ]]; then
+    return 0
+  fi
+  if [[ ! -e "$path" ]]; then
+    return 0
+  fi
+  if [[ "$lock_rc" -eq 75 ]]; then
+    notify_error "Scheduled reboot deferred ($label still running)" \
+      "Timed out waiting ${wait_secs}s for $label ($path) to finish. Will retry on the next 02:00 BRT window."
+    exit 1
+  fi
+
+  notify_error "Scheduled reboot deferred ($label lock check error)" \
+    "Unexpected error (exit $lock_rc) checking $label lock ($path): ${lock_err:-no stderr output}. Will retry on the next 02:00 BRT window."
+  exit 1
 }
 
 wait_for_lock "$PROJECT_DIR/backups/.backup.lock" "database backup"
+wait_for_lock "$PROJECT_DIR/.docker-update.lock" "Docker image update"
 wait_for_lock "/tmp/finance-manager-docker-update.lock" "Docker image update"
 
 if command -v pgrep >/dev/null 2>&1; then
