@@ -25,6 +25,7 @@ Applies to modules using Gemini for candidate/event/coupon verification (Concurs
 - **Primary model**: `gemini-3.5-flash-lite`, with batched and paced requests.
 - **Per-minute (`PerMinute`) 429 limits**: wait (`RetryInfo.retryDelay` or fallback backoff, e.g. 65 s) and retry on the primary model without switching models.
 - **Daily (`PerDay`) quota exhaustion**: switch to `gemini-3.1-flash-lite` for the remainder of the run.
+- **Transient 5xx and response-format recovery**: retry `5xx`/network errors with short backoff (3 s, 8 s) and retry malformed JSON/schema responses once (accepting both wrapped envelope objects and bare top-level arrays); if `gemini-3.5-flash-lite` still returns `5xx` or invalid format on a batch, retry that batch once on `gemini-3.1-flash-lite` without permanently switching away from the primary model.
 - **Fallback on unavailability**: if `GEMINI_API_KEY` is unset or Gemini fails, affected unstructured items fall back to deterministic `KEYWORD_ONLY` filtering, and the run records `PARTIAL` or `FAILED` with explicit limitations.
 
 ## Shared outbound fetch, SSRF & anti-bot policy

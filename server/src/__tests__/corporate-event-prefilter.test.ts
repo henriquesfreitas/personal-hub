@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { inferDeterministicThemeKey } from '../services/corporate-events/corporate-event-grouping.js';
 import {
+  classifyEventTypeByKeywords,
   findAlreadyAppliedOrder,
   isImportantUnstructuredEventByKeywords,
   isMonitoredInvestmentEligible,
@@ -174,6 +176,52 @@ describe('isProceduralVotingDocument & isImportantUnstructuredEventByKeywords', 
         'Comunicado ao Mercado',
       ),
     ).toBe(false);
+
+    // Negated bonus phrase ("sem bonificação") must NOT be classified as BONUS or bonificacao theme
+    expect(
+      classifyEventTypeByKeywords(
+        'Assembleia — AGE — Aumento do Capital Social mediante Capitalização de Reservas de Lucros sem bonificação de ações.||Reforma Estatutária',
+        'Assembleia',
+      ),
+    ).toBe('VOTING');
+    expect(
+      inferDeterministicThemeKey(
+        'VOTING',
+        'Aumento do Capital Social mediante Capitalização de Reservas de Lucros sem bonificação de ações',
+        'Assembleia',
+      ),
+    ).not.toBe('bonificacao');
+
+    // Routine debenture financial settlement ("Liquidação da 16ª Emissão de Debêntures") must NOT
+    // trigger fund-liquidation importance or theme key, while real fund liquidation still does.
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'OTHER',
+        'Comunicado ao Mercado — Liquidação da 16ª Emissão de Debêntures - AXIA Energia',
+        'Comunicado ao Mercado',
+      ),
+    ).toBe(false);
+    expect(
+      inferDeterministicThemeKey(
+        'OTHER',
+        'Comunicado ao Mercado — Liquidação da 16ª Emissão de Debêntures - AXIA Energia',
+        'Comunicado ao Mercado',
+      ),
+    ).toBeNull();
+    expect(
+      isImportantUnstructuredEventByKeywords(
+        'VOTING',
+        'Assembleia — AGE — Liquidação do fundo imobiliário',
+        'Assembleia',
+      ),
+    ).toBe(true);
+    expect(
+      inferDeterministicThemeKey(
+        'VOTING',
+        'Assembleia — AGE — Liquidação do fundo imobiliário',
+        'Assembleia',
+      ),
+    ).toBe('liquidacao-fundo');
   });
 });
 

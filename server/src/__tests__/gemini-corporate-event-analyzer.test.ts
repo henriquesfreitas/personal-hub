@@ -895,4 +895,349 @@ describe('analyzeCorporateEventsWithGemini', () => {
     expect(grouped.decisions.find((d) => d.eventId === 'evt-1')?.actionSeverity).toBeNull();
     expect(grouped.decisions.find((d) => d.eventId === 'evt-2')?.actionSeverity).toBe('MEDIUM');
   });
+
+  it('accepts bare top-level JSON arrays and coerces null/zero/overlong LLM fields without failing the batch', async () => {
+    const target = makeTarget();
+    const candidate = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:bare-array-1',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: null,
+      isStructured: false,
+      splitFactorHint: null,
+      title: 'Assembleia — AGE — Capitalização de reservas sem bonificação de ações',
+      rawDetails: 'Capitalização sem emissão de novas ações.',
+    });
+
+    // Gemini returns a bare array [...] instead of {"events": [...]} with null/0/overlong fields
+    const bareArrayResponse = new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify([
+                    {
+                      fingerprint: candidate.fingerprint,
+                      importanceReason: null,
+                      isImportant: true,
+                      actionSeverity: 'low',
+                      actionSummary: null,
+                      type: 'VOTING',
+                      confidence: 'high',
+                      title: 'AGE: Capitalização de reservas sem bonificação',
+                      summary: 'S'.repeat(2400),
+                      eventDate: '2026-12-16',
+                      themeKey: 'capitalizacao-reservas',
+                      mergeIntoEventId: null,
+                      updateSummary: null,
+                      hasNewUpdate: null,
+                      suggestedAction: {
+                        applyOrder: null,
+                        orderType: 'NONE',
+                        splitFactor: '1:10',
+                        bonusRatio: '10%',
+                        bonusQuantity: 0,
+                        bonusUnitCost: 0,
+                        adjustTargets: null,
+                        targetFactor: '0',
+                        renameTicker: null,
+                        newTicker: null,
+                        suggestedComment: null,
+                      },
+                    },
+                  ]),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(bareArrayResponse);
+    const result = await analyzeCorporateEventsWithGemini(
+      [candidate],
+      new Map([['inv-1', target]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(result.aiStatus).toBe('OK');
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]?.aiConfidence).toBe('HIGH');
+    expect(result.events[0]?.type).toBe('VOTING');
+    expect(result.events[0]?.summary.length).toBe(2000);
+    expect(result.events[0]?.suggestedAction.actionSeverity).toBe('LOW');
+    expect(result.events[0]?.suggestedAction.applyOrder).toBe(false);
+    expect(result.events[0]?.suggestedAction.orderType).toBeNull();
+    expect(result.events[0]?.suggestedAction.splitFactor).toBeNull();
+    expect(result.events[0]?.suggestedAction.bonusRatio).toBeNull();
+  });
+
+  it('retries malformed JSON once and falls back per-batch to fallbackModel on sustained 503 without abandoning primary for later batches', async () => {
+    const target1 = makeTarget({ id: 'inv-1', ticker: 'SAPR11' });
+    const target2 = makeTarget({ id: 'inv-2', ticker: 'AZZA3' });
+    const cand1 = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:p1',
+      investmentId: 'inv-1',
+      ticker: 'SAPR11',
+      isStructured: false,
+      typeHint: null,
+      splitFactorHint: null,
+      title: 'AGE Sanepar',
+    });
+    const cand2 = makeCandidate({
+      fingerprint: 'corp:inv-2:cvm_ipe:p2',
+      investmentId: 'inv-2',
+      ticker: 'AZZA3',
+      isStructured: false,
+      typeHint: null,
+      splitFactorHint: null,
+      title: 'AGE Azzas',
+    });
+
+    const urlsCalled: string[] = [];
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      urlsCalled.push(url);
+      // Batch 1: primary fails 503 x3 (initial + 2 backoff retries), then fallback succeeds
+      if (urlsCalled.length <= 3) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      if (urlsCalled.length === 4) {
+        return makeGeminiOkResponse([
+          {
+            fingerprint: cand1.fingerprint,
+            isImportant: true,
+            type: 'VOTING',
+            confidence: 'HIGH',
+            title: 'AGE Sanepar',
+            summary: 'Capitalização sem bonificação.',
+            eventDate: '2026-12-16',
+          },
+        ]);
+      }
+      // Batch 2: starts back on primary model, returns broken JSON once, then succeeds on retry
+      if (urlsCalled.length === 5) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"events":[{"fingerprint":"broken' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return makeGeminiOkResponse([
+        {
+          fingerprint: cand2.fingerprint,
+          isImportant: true,
+          type: 'INCORPORATION',
+          confidence: 'HIGH',
+          title: 'Cisão parcial Azzas',
+          summary: 'Incorporação de parcela cindida.',
+          eventDate: '2026-12-23',
+        },
+      ]);
+    });
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [cand1, cand2],
+      new Map([
+        ['inv-1', target1],
+        ['inv-2', target2],
+      ]),
+      {
+        apiKey: 'secret-key-123',
+        batchSize: 1,
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(result.aiStatus).toBe('OK');
+    expect(result.modelUsed).toBe(`${DEFAULT_GEMINI_PRIMARY_MODEL} -> ${DEFAULT_GEMINI_FALLBACK_MODEL}`);
+    expect(result.limitations).toHaveLength(0);
+    expect(urlsCalled[0]).toContain(DEFAULT_GEMINI_PRIMARY_MODEL);
+    expect(urlsCalled[3]).toContain(DEFAULT_GEMINI_FALLBACK_MODEL);
+    // Batch 2 returned to primary model (503 fallback was per-batch, not permanent)
+    expect(urlsCalled[4]).toContain(DEFAULT_GEMINI_PRIMARY_MODEL);
+    expect(urlsCalled[5]).toContain(DEFAULT_GEMINI_PRIMARY_MODEL);
+    expect(result.events).toHaveLength(2);
+    expect(result.events.every((e) => e.aiConfidence === 'HIGH')).toBe(true);
+  });
+
+  it('omits a re-analyzed event fingerprint from existingPendingEvents sent to Gemini', async () => {
+    const target = makeTarget();
+    const retryCand = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:retry-fp',
+      isStructured: false,
+      typeHint: null,
+      splitFactorHint: null,
+    });
+
+    let sentUserPayload = '';
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        contents: Array<{ parts: Array<{ text: string }> }>;
+      };
+      sentUserPayload = body.contents[0]?.parts[0]?.text ?? '';
+      return makeGeminiOkResponse([
+        {
+          fingerprint: retryCand.fingerprint,
+          isImportant: true,
+          type: 'VOTING',
+          confidence: 'HIGH',
+          title: 'AGE Reanalisada',
+          summary: 'Análise completa.',
+          eventDate: '2026-12-16',
+        },
+      ]);
+    });
+
+    const existingPending = new Map<string, ExistingPendingCorporateEventContext[]>([
+      [
+        'inv-1',
+        [
+          {
+            id: 'evt-self',
+            investmentId: 'inv-1',
+            ticker: 'ITUB3',
+            fingerprint: retryCand.fingerprint,
+            themeKey: 'bonificacao',
+            sourceFingerprints: [retryCand.fingerprint],
+            type: 'BONUS',
+            title: 'Old keyword fallback title',
+            summary: 'Classificado apenas por palavras-chave',
+            eventDate: '2026-12-16',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: null,
+            aiConfidence: 'KEYWORD_ONLY',
+            updates: [],
+            suggestedAction: null,
+            notifiedAt: '2026-12-29T15:34:37.132Z',
+          },
+          {
+            id: 'evt-other',
+            investmentId: 'inv-1',
+            ticker: 'ITUB3',
+            fingerprint: 'corp:inv-1:cvm_ipe:other-fp',
+            themeKey: 'oferta-publica',
+            sourceFingerprints: ['corp:inv-1:cvm_ipe:other-fp'],
+            type: 'MATERIAL_FACT',
+            title: 'Other pending event',
+            summary: 'Another theme.',
+            eventDate: '2026-12-20',
+            announcedAt: null,
+            sourceName: 'CVM Dados Abertos (IPE)',
+            sourceUrl: null,
+            aiConfidence: 'HIGH',
+            updates: [],
+            suggestedAction: null,
+            notifiedAt: null,
+          },
+        ],
+      ],
+    ]);
+
+    await analyzeCorporateEventsWithGemini([retryCand], new Map([['inv-1', target]]), {
+      apiKey: 'secret-key-123',
+      interBatchDelayMs: 0,
+      existingPendingEventsByInvestment: existingPending,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepImpl: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const parsedPayload = JSON.parse(sentUserPayload) as {
+      existingPendingEvents?: Array<{ eventId: string }>;
+    };
+    expect(parsedPayload.existingPendingEvents?.map((e) => e.eventId)).toEqual(['evt-other']);
+  });
+
+  it('does not abort remaining batches on primaryModel when a per-batch 503 fallback hits PerDay 429 on fallbackModel', async () => {
+    const target1 = makeTarget({ id: 'inv-1', ticker: 'SAPR11' });
+    const target2 = makeTarget({ id: 'inv-2', ticker: 'AZZA3' });
+    const cand1 = makeCandidate({
+      fingerprint: 'corp:inv-1:cvm_ipe:b1',
+      investmentId: 'inv-1',
+      ticker: 'SAPR11',
+      isStructured: false,
+      typeHint: null,
+      splitFactorHint: null,
+      title: 'AGE Batch 1',
+    });
+    const cand2 = makeCandidate({
+      fingerprint: 'corp:inv-2:cvm_ipe:b2',
+      investmentId: 'inv-2',
+      ticker: 'AZZA3',
+      isStructured: false,
+      typeHint: null,
+      splitFactorHint: null,
+      title: 'AGE Batch 2',
+    });
+
+    const urlsCalled: string[] = [];
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      urlsCalled.push(url);
+      // Batch 1: primary 503 x3 -> falls back to 3.1 which returns PerDay 429
+      if (urlsCalled.length <= 3) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      if (urlsCalled.length === 4) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'Daily quota reached',
+              details: [
+                {
+                  '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+                  violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel' }],
+                },
+              ],
+            },
+          }),
+          { status: 429 },
+        );
+      }
+      // Batch 2: still runs on primaryModel and succeeds
+      return makeGeminiOkResponse([
+        {
+          fingerprint: cand2.fingerprint,
+          isImportant: true,
+          type: 'VOTING',
+          confidence: 'HIGH',
+          title: 'AGE Batch 2',
+          summary: 'Analisado com sucesso no modelo primário.',
+          eventDate: '2026-12-23',
+        },
+      ]);
+    });
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [cand1, cand2],
+      new Map([
+        ['inv-1', target1],
+        ['inv-2', target2],
+      ]),
+      {
+        apiKey: 'secret-key-123',
+        batchSize: 1,
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(result.aiStatus).toBe('PARTIAL');
+    expect(urlsCalled).toHaveLength(5);
+    expect(urlsCalled[3]).toContain(DEFAULT_GEMINI_FALLBACK_MODEL);
+    expect(urlsCalled[4]).toContain(DEFAULT_GEMINI_PRIMARY_MODEL);
+    expect(result.events.find((e) => e.fingerprint === cand2.fingerprint)?.aiConfidence).toBe('HIGH');
+  });
 });
