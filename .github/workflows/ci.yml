@@ -236,6 +236,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Send Telegram CI status (if secrets configured)
+        # Never let a transient Telegram API outage fail the CI workflow or block image publishing.
+        continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -256,6 +258,8 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import time
+          import urllib.error
           import urllib.request
 
           token = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -287,14 +291,25 @@ jobs:
               )
           lines.append(f"Run: {os.environ['RUN_URL']}")
 
-          req = urllib.request.Request(
-              f"https://api.telegram.org/bot{token}/sendMessage",
-              data=json.dumps({"chat_id": chat_id, "text": "\n".join(lines)}).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
-              method="POST",
-          )
-          with urllib.request.urlopen(req, timeout=15) as resp:
-              data = json.loads(resp.read().decode("utf-8"))
-          if not data.get("ok"):
-              raise SystemExit("Telegram rejected CI status notification")
+          payload = json.dumps({"chat_id": chat_id, "text": "\n".join(lines)}).encode("utf-8")
+          retry_delays = (2, 5)
+          for attempt in range(len(retry_delays) + 1):
+              req = urllib.request.Request(
+                  f"https://api.telegram.org/bot{token}/sendMessage",
+                  data=payload,
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  if not data.get("ok"):
+                      raise SystemExit("Telegram rejected CI status notification")
+                  break
+              except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                  if attempt < len(retry_delays):
+                      print(f"Telegram request failed (attempt {attempt + 1}): {exc}; retrying...")
+                      time.sleep(retry_delays[attempt])
+                      continue
+                  raise
           PY

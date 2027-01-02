@@ -861,12 +861,22 @@ class TelegramUpdateBotTests(unittest.TestCase):
 
         state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
         self.assertEqual(state["last_deployed_sha"], SHA_A)
-        self.assertEqual(state["last_attempted_sha"], SHA_B)
+        self.assertEqual(state["last_attempted_sha"], SHA_A)
+        self.assertEqual(state["last_ci_failed_sha"], SHA_B)
 
-        # Repeated poll does not spam the failure alert
+        # Repeated poll does not spam the failure alert while CI remains failed
         self.api.messages.clear()
         self.assertFalse(self.bot.poll_git_once())
         self.assertEqual(self.message_snapshot(), [])
+
+        # If the failed CI run is later rerun and succeeds, auto-deploy proceeds automatically
+        self.git_monitor.ci_state = ("success", "https://github.com/example/repo/actions/runs/99")
+        self.assertTrue(self.bot.poll_git_once())
+        self.wait_for_idle()
+        state = json.loads(self.config.deploy_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["last_deployed_sha"], SHA_B)
+        self.assertEqual(state["last_attempted_sha"], SHA_B)
+        self.assertIsNone(state["last_ci_failed_sha"])
 
     def test_auto_deploy_bypasses_ci_gate_when_disabled(self) -> None:
         self.config = BotConfig(
