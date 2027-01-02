@@ -923,20 +923,27 @@ class TelegramUpdateBot:
 
     def _load_deploy_state(self) -> dict[str, str | None]:
         path = self.config.deploy_state_path
+        empty_state: dict[str, str | None] = {
+            "last_deployed_sha": None,
+            "last_attempted_sha": None,
+            "last_ci_failed_sha": None,
+        }
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {"last_deployed_sha": None, "last_attempted_sha": None}
+            return empty_state
         except (OSError, ValueError):
             LOG.warning("Auto-deploy state file is unreadable; reinitializing from HEAD")
-            return {"last_deployed_sha": None, "last_attempted_sha": None}
+            return empty_state
         if not isinstance(raw, dict):
-            return {"last_deployed_sha": None, "last_attempted_sha": None}
+            return empty_state
         last_deployed = raw.get("last_deployed_sha")
         last_attempted = raw.get("last_attempted_sha")
+        last_ci_failed = raw.get("last_ci_failed_sha")
         return {
             "last_deployed_sha": last_deployed if _is_git_sha(last_deployed) else None,
             "last_attempted_sha": last_attempted if _is_git_sha(last_attempted) else None,
+            "last_ci_failed_sha": last_ci_failed if _is_git_sha(last_ci_failed) else None,
         }
 
     def _save_deploy_state(self, state: dict[str, str | None]) -> None:
@@ -963,12 +970,19 @@ class TelegramUpdateBot:
         *,
         last_deployed_sha: str | None = None,
         last_attempted_sha: str | None = None,
+        last_ci_failed_sha: str | None = None,
+        clear_ci_failed: bool = False,
     ) -> None:
         state = self._load_deploy_state()
         if last_deployed_sha and _is_git_sha(last_deployed_sha):
             state["last_deployed_sha"] = last_deployed_sha
+            state["last_ci_failed_sha"] = None
         if last_attempted_sha and _is_git_sha(last_attempted_sha):
             state["last_attempted_sha"] = last_attempted_sha
+        if clear_ci_failed:
+            state["last_ci_failed_sha"] = None
+        elif last_ci_failed_sha and _is_git_sha(last_ci_failed_sha):
+            state["last_ci_failed_sha"] = last_ci_failed_sha
         self._save_deploy_state(state)
 
     def initialize_deploy_state(self) -> dict[str, str | None]:
@@ -977,7 +991,11 @@ class TelegramUpdateBot:
             return state
         head = self.git_monitor.current_head()
         if head:
-            state = {"last_deployed_sha": head, "last_attempted_sha": head}
+            state = {
+                "last_deployed_sha": head,
+                "last_attempted_sha": head,
+                "last_ci_failed_sha": None,
+            }
             self._save_deploy_state(state)
         return state
 
@@ -1224,12 +1242,15 @@ class TelegramUpdateBot:
             ci_state, ci_url = self.git_monitor.ci_status(remote_sha)
             if ci_state in {"failed", "cancelled"}:
                 self._waiting_ci_sha = None
-                self._record_deploy_state(last_attempted_sha=remote_sha)
-                url_suffix = f"\nRun: {ci_url}" if ci_url else ""
-                self.notify(
-                    f"⛔ Auto-deploy skipped ({remote_sha[:7]}): GitHub Actions CI {ci_state}. "
-                    f"Production was not updated.{url_suffix}"
-                )
+                # Track CI failure notifications separately from last_attempted_sha so a
+                # subsequent CI rerun turning green still auto-deploys this commit.
+                if state.get("last_ci_failed_sha") != remote_sha:
+                    self._record_deploy_state(last_ci_failed_sha=remote_sha)
+                    url_suffix = f"\nRun: {ci_url}" if ci_url else ""
+                    self.notify(
+                        f"⛔ Auto-deploy skipped ({remote_sha[:7]}): GitHub Actions CI {ci_state}. "
+                        f"Production was not updated.{url_suffix}"
+                    )
                 return False
             if ci_state not in {"success", "not_github"}:
                 if self._waiting_ci_sha != remote_sha:
@@ -1241,6 +1262,8 @@ class TelegramUpdateBot:
                     self._waiting_ci_sha = remote_sha
                 return False
             self._waiting_ci_sha = None
+            if state.get("last_ci_failed_sha") == remote_sha:
+                self._record_deploy_state(clear_ci_failed=True)
         return self.start_auto_deploy(
             manual=False,
             base_sha=state["last_deployed_sha"],
