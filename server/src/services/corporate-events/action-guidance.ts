@@ -1,6 +1,7 @@
 import { normalizeText } from '../../lib/text.js';
 import type {
   CorporateEventActionSeverity,
+  CorporateEventStockChangeLikelihood,
   CorporateEventSuggestedAction,
   CorporateEventType,
 } from '../../types/corporate-event.js';
@@ -10,6 +11,28 @@ const SEVERITY_RANK: Readonly<Record<CorporateEventActionSeverity, number>> = {
   MEDIUM: 2,
   HIGH: 3,
 };
+
+const STOCK_CHANGE_RANK: Readonly<Record<CorporateEventStockChangeLikelihood, number>> = {
+  UNLIKELY: 1,
+  POSSIBLE: 2,
+  LIKELY: 3,
+};
+
+const DIRECT_STOCK_CHANGE_TYPES: ReadonlySet<CorporateEventType> = new Set([
+  'SPLIT',
+  'REVERSE_SPLIT',
+  'BONUS',
+  'TICKER_CHANGE',
+  'OPA_DELISTING',
+  'SPIN_OFF',
+  'AMORTIZATION',
+]);
+
+const NO_STOCK_CHANGE_PATTERN =
+  /\bsem\s+(?:a\s+|qualquer\s+)?bonificacao\b|\bsem\s+emissao\s+de\s+(?:novas\s+)?(?:acoes|cotas)\b|\bsem\s+diluicao\b|\bsubsidiaria\s+integral\b|\breorganizacao\s+interna\b/;
+
+const POSSIBLE_STOCK_CHANGE_PATTERN =
+  /\bincorporacao\b|\bfusao\b|\bmerger\b|\bcombinacao\s+de\s+negocios\b|\breorganizacao\s+societaria\b|\breestruturacao\s+societaria\b|\bcisao\b|\bspin[\s-]?off\b|\bsubscricao\b|\baumento\s+de\s+capital\b|\breducao\s+de\s+capital\b|\bconversao\s+de\s+acoes\b|\bmigracao\s+de\s+segmento\b|\boferta\s+publica\b|\bdireito\s+de\s+recesso\b|\bdesdobramento\b|\bgrupamento\b|\bbonificacao\b/;
 
 const HIGH_RISK_PATTERN =
   /\brecuperacao judicial\b|\bfalencia\b|\bliquidacao\s+(?:do fundo|extrajudicial|judicial|voluntaria|antecipada)\b|\bencerramento do fundo\b|\bfechamento de capital\b|\bcancelamento de registro\b|\bdeslistagem\b|\boferta publica de aquisicao\b|\bopa\b|(?<!\bsem\s)\bdireito de recesso\b|\binadimplencia\b|\bcalote\b/;
@@ -41,6 +64,104 @@ export function getHigherSeverity(
     return SEVERITY_RANK[a] >= SEVERITY_RANK[b] ? a : b;
   }
   return a ?? b ?? null;
+}
+
+export function getHigherStockChangeLikelihood(
+  a: CorporateEventStockChangeLikelihood | null | undefined,
+  b: CorporateEventStockChangeLikelihood | null | undefined,
+): CorporateEventStockChangeLikelihood | null {
+  if (a && b) {
+    return STOCK_CHANGE_RANK[a] >= STOCK_CHANGE_RANK[b] ? a : b;
+  }
+  return a ?? b ?? null;
+}
+
+export function isDirectStockChangeEventType(type: CorporateEventType): boolean {
+  return DIRECT_STOCK_CHANGE_TYPES.has(type);
+}
+
+export interface DeterministicStockChangeInput {
+  type: CorporateEventType;
+  title?: string;
+  summary?: string;
+  rawDetails?: string;
+  hasPortfolioMutation: boolean;
+}
+
+export function inferDeterministicStockChangeLikelihood(
+  input: DeterministicStockChangeInput,
+): CorporateEventStockChangeLikelihood {
+  if (input.hasPortfolioMutation || DIRECT_STOCK_CHANGE_TYPES.has(input.type)) {
+    return 'LIKELY';
+  }
+
+  const normalized = normalizeText(`${input.title ?? ''} ${input.summary ?? ''} ${input.rawDetails ?? ''}`);
+  if (NO_STOCK_CHANGE_PATTERN.test(normalized)) {
+    return 'UNLIKELY';
+  }
+
+  if (
+    input.type === 'INCORPORATION' ||
+    input.type === 'SUBSCRIPTION' ||
+    POSSIBLE_STOCK_CHANGE_PATTERN.test(normalized)
+  ) {
+    return 'POSSIBLE';
+  }
+
+  return 'UNLIKELY';
+}
+
+export interface DeterministicStockChangeSummaryInput {
+  type: CorporateEventType;
+  likelihood: CorporateEventStockChangeLikelihood;
+  orderType: 'SPLIT' | 'BONUS' | null;
+  renameTicker: boolean;
+  newTicker: string | null;
+}
+
+export function buildDeterministicStockChangeSummary(
+  input: DeterministicStockChangeSummaryInput,
+): string {
+  if (input.renameTicker && input.newTicker) {
+    return `Mudança provável na ação: alteração de ticker para ${input.newTicker} (confira eventual relação de troca no documento).`;
+  }
+
+  if (input.type === 'SPLIT' || input.type === 'REVERSE_SPLIT' || input.orderType === 'SPLIT') {
+    return 'Mudança provável na ação: alteração direta na quantidade de ações e no preço médio.';
+  }
+
+  if (input.type === 'BONUS' || input.orderType === 'BONUS') {
+    return 'Mudança provável na ação: acréscimo na quantidade de ações com ajuste de preço médio (custo atribuído IRPF).';
+  }
+
+  if (input.type === 'TICKER_CHANGE') {
+    return 'Mudança provável na ação: alteração do código de negociação (ticker) ou classe de ações.';
+  }
+
+  if (input.type === 'OPA_DELISTING') {
+    return 'Mudança provável na ação: possível deslistagem, resgate ou encerramento de negociação do ativo.';
+  }
+
+  if (input.type === 'SPIN_OFF') {
+    return 'Mudança provável na ação: cisão pode gerar novas ações/ativos na carteira e ajuste de custo médio.';
+  }
+
+  if (input.type === 'AMORTIZATION') {
+    return 'Mudança provável na posição: amortização reduz o valor patrimonial/custo médio das cotas ou ações.';
+  }
+
+  if (input.likelihood === 'LIKELY') {
+    return 'Mudança provável na ação: este evento tende a alterar quantidade, preço médio, ticker ou estrutura acionária.';
+  }
+
+  if (input.likelihood === 'POSSIBLE') {
+    if (input.type === 'SUBSCRIPTION') {
+      return 'Mudança possível na posição: nova emissão pode gerar direito de preferência e diluição caso o investidor não subscreva.';
+    }
+    return 'Mudança possível na ação: depende de aprovação e dos termos finais (confira na fonte se haverá relação de troca, novo ticker, diluição ou apenas reorganização interna sem impacto nas suas ações).';
+  }
+
+  return 'Mudança na ação improvável: não há indicação de alteração de ticker, quantidade ou preço médio das suas ações.';
 }
 
 export function hasHighRiskKeywords(text: string): boolean {

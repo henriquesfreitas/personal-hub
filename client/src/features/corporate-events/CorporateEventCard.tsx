@@ -24,6 +24,7 @@ import type {
 import { computeApprovalPreview, parsePositiveInput } from './approval-preview';
 import { ApprovalPreviewTable } from './ApprovalPreviewTable';
 import { CorporateEventActionCallout } from './CorporateEventActionCallout';
+import { CorporateEventStockChangeTopic } from './CorporateEventStockChangeTopic';
 
 export function CorporateEventCard({
   event,
@@ -241,6 +242,8 @@ export function CorporateEventCard({
       <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
         {event.summary}
       </p>
+
+      <CorporateEventStockChangeTopic event={event} language={language} />
 
       <CorporateEventActionCallout event={event} language={language} />
 

@@ -7,8 +7,10 @@ import type {
 } from '../../types/corporate-event.js';
 import {
   getHigherSeverity,
+  getHigherStockChangeLikelihood,
   hasSuggestedPortfolioMutation,
   isCriticalSeverityEventType,
+  isDirectStockChangeEventType,
 } from './action-guidance.js';
 import {
   calendarDaysDiff,
@@ -402,6 +404,8 @@ export function mergeSuggestedActions(
     importanceReason: incoming.importanceReason ?? existing.importanceReason ?? null,
     actionSeverity: null,
     actionSummary: null,
+    stockChangeLikelihood: null,
+    stockChangeSummary: null,
     alreadyAppliedOrderId: incoming.alreadyAppliedOrderId ?? existing.alreadyAppliedOrderId,
     alreadyAppliedOrderSummary:
       incoming.alreadyAppliedOrderSummary ?? existing.alreadyAppliedOrderSummary,
@@ -437,6 +441,37 @@ export function mergeSuggestedActions(
   merged.actionSummary = preferExistingSummary
     ? existingSummary
     : incomingSummary || existingSummary || null;
+
+  const isDirectStockChange = options.mergedType
+    ? isDirectStockChangeEventType(options.mergedType)
+    : false;
+  let resolvedStockChange =
+    mergedHasMutation || isDirectStockChange
+      ? ('LIKELY' as const)
+      : (incoming.stockChangeLikelihood ?? existing.stockChangeLikelihood ?? null);
+  if (
+    !mergedHasMutation &&
+    !isDirectStockChange &&
+    (preferExistingOrder || preferExistingTargets || preferExistingRename)
+  ) {
+    resolvedStockChange = getHigherStockChangeLikelihood(
+      existing.stockChangeLikelihood,
+      incoming.stockChangeLikelihood,
+    );
+  }
+  const incomingStockSummary = incoming.stockChangeSummary?.trim() ?? '';
+  const existingStockSummary = existing.stockChangeSummary?.trim() ?? '';
+  const preferExistingStockSummary =
+    existingStockSummary.length > 0 &&
+    ((mergedHasMutation && !hasSuggestedPortfolioMutation(incoming)) ||
+      (resolvedStockChange === 'LIKELY' &&
+        existing.stockChangeLikelihood === 'LIKELY' &&
+        incoming.stockChangeLikelihood !== 'LIKELY'));
+
+  merged.stockChangeLikelihood = resolvedStockChange;
+  merged.stockChangeSummary = preferExistingStockSummary
+    ? existingStockSummary
+    : incomingStockSummary || existingStockSummary || null;
 
   return merged;
 }
@@ -725,11 +760,18 @@ export function consolidateAnalyzedEvents(
       isCriticalSeverityEventType(mergedType, Boolean(mergedAction.alreadyAppliedOrderId))
         ? 'HIGH'
         : (mergedAction.actionSeverity ?? headline.suggestedAction.actionSeverity ?? null);
+    const enforcedStockChange =
+      hasSuggestedPortfolioMutation(mergedAction) || isDirectStockChangeEventType(mergedType)
+        ? 'LIKELY'
+        : (mergedAction.stockChangeLikelihood ??
+          headline.suggestedAction.stockChangeLikelihood ??
+          null);
 
     mergedAction = {
       ...mergedAction,
       importanceReason: headline.suggestedAction.importanceReason ?? mergedAction.importanceReason ?? null,
       actionSeverity: enforcedSeverity,
+      stockChangeLikelihood: enforcedStockChange,
       suggestedComment: updatedComment,
     };
 

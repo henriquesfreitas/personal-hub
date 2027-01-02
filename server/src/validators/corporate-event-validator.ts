@@ -27,6 +27,12 @@ export const CORPORATE_EVENT_STATUSES = ['PENDING', 'APPROVED', 'DISMISSED'] as 
 
 export const CORPORATE_EVENT_ACTION_SEVERITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
 
+export const CORPORATE_EVENT_STOCK_CHANGE_LIKELIHOODS = [
+  'LIKELY',
+  'POSSIBLE',
+  'UNLIKELY',
+] as const;
+
 const isoDateString = isoDateSchema;
 
 export const corporateEventSuggestedActionSchema = z.object({
@@ -45,6 +51,12 @@ export const corporateEventSuggestedActionSchema = z.object({
   importanceReason: z.string().trim().max(500).nullable().default(null),
   actionSeverity: z.enum(CORPORATE_EVENT_ACTION_SEVERITIES).nullable().optional().default(null),
   actionSummary: z.string().trim().max(500).nullable().optional().default(null),
+  stockChangeLikelihood: z
+    .enum(CORPORATE_EVENT_STOCK_CHANGE_LIKELIHOODS)
+    .nullable()
+    .optional()
+    .default(null),
+  stockChangeSummary: z.string().trim().max(400).nullable().optional().default(null),
   alreadyAppliedOrderId: z.string().nullable().default(null),
   alreadyAppliedOrderSummary: z.string().max(300).nullable().default(null),
 });

@@ -27,6 +27,8 @@ export type CorporateEventSourceStatus = 'OK' | 'WARNING' | 'ERROR';
 
 export type CorporateEventActionSeverity = 'HIGH' | 'MEDIUM' | 'LOW';
 
+export type CorporateEventStockChangeLikelihood = 'LIKELY' | 'POSSIBLE' | 'UNLIKELY';
+
 export interface CorporateEventSuggestedAction {
   applyOrder: boolean;
   orderType: 'SPLIT' | 'BONUS' | null;
@@ -43,6 +45,8 @@ export interface CorporateEventSuggestedAction {
   importanceReason?: string | null;
   actionSeverity?: CorporateEventActionSeverity | null;
   actionSummary?: string | null;
+  stockChangeLikelihood?: CorporateEventStockChangeLikelihood | null;
+  stockChangeSummary?: string | null;
   alreadyAppliedOrderId: string | null;
   alreadyAppliedOrderSummary: string | null;
 }

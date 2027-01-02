@@ -1240,4 +1240,151 @@ describe('analyzeCorporateEventsWithGemini', () => {
     expect(urlsCalled[4]).toContain(DEFAULT_GEMINI_PRIMARY_MODEL);
     expect(result.events.find((e) => e.fingerprint === cand2.fingerprint)?.aiConfidence).toBe('HIGH');
   });
+
+  it('populates stockChangeLikelihood and stockChangeSummary from Gemini and enforces deterministic invariants for mutations and fallback items', async () => {
+    const instruction = buildCorporateEventSystemInstruction('2027-01-02');
+    expect(instruction).toContain('stockChangeLikelihood');
+    expect(instruction).toContain('stockChangeSummary');
+
+    const target = makeTarget({ id: 'inv-slce', ticker: 'SLCE3' });
+    const votingCand = makeCandidate({
+      fingerprint: 'corp:inv-slce:cvm_ipe:age-inc',
+      investmentId: 'inv-slce',
+      ticker: 'SLCE3',
+      sourceKey: 'cvm_ipe',
+      sourceName: 'CVM Dados Abertos (IPE)',
+      typeHint: 'VOTING',
+      isStructured: false,
+      splitFactorHint: null,
+      title: 'Assembleia — AGE — Proposta da Administração para Incorporação em 04/01/2027',
+      rawDetails: 'Incorporação de subsidiária integral sem emissão de novas ações.',
+    });
+    const splitCand = makeCandidate({
+      fingerprint: 'corp:inv-slce:SPLIT:2027-01-10:2.0000',
+      investmentId: 'inv-slce',
+      ticker: 'SLCE3',
+      typeHint: 'SPLIT',
+      isStructured: true,
+      splitFactorHint: 2,
+      title: 'Desdobramento 2:1 — SLCE3',
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      makeGeminiOkResponse([
+        {
+          fingerprint: votingCand.fingerprint,
+          isImportant: true,
+          type: 'VOTING',
+          confidence: 'HIGH',
+          title: 'AGE: Incorporação de subsidiária integral',
+          summary: 'Incorporação interna de subsidiária integral sem emissão de novas ações.',
+          eventDate: '2027-01-04',
+          actionSeverity: 'LOW',
+          actionSummary: 'Monitoramento apenas.',
+          stockChangeLikelihood: 'unlikely',
+          stockChangeSummary:
+            'Improvável: incorporação de subsidiária integral sem emissão de novas ações nem alteração de ticker.',
+        },
+        {
+          fingerprint: splitCand.fingerprint,
+          isImportant: true,
+          type: 'SPLIT',
+          confidence: 'HIGH',
+          title: 'Desdobramento 2:1',
+          summary: 'Ações dobram em quantidade.',
+          eventDate: '2027-01-10',
+          // Even if LLM erroneously says UNLIKELY on a SPLIT, deterministic invariant forces LIKELY
+          stockChangeLikelihood: 'UNLIKELY',
+          stockChangeSummary: 'Quantidade de ações será multiplicada por 2.',
+          suggestedAction: {
+            applyOrder: true,
+            orderType: 'SPLIT',
+            splitFactor: 2,
+            adjustTargets: true,
+            targetFactor: 2,
+          },
+        },
+      ]),
+    );
+
+    const result = await analyzeCorporateEventsWithGemini(
+      [votingCand, splitCand],
+      new Map([['inv-slce', target]]),
+      {
+        apiKey: 'secret-key-123',
+        interBatchDelayMs: 0,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepImpl: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    const votingEvt = result.events.find((e) => e.fingerprint === votingCand.fingerprint);
+    expect(votingEvt?.suggestedAction.stockChangeLikelihood).toBe('UNLIKELY');
+    expect(votingEvt?.suggestedAction.stockChangeSummary).toContain('subsidiária integral');
+
+    const splitEvt = result.events.find((e) => e.fingerprint === splitCand.fingerprint);
+    expect(splitEvt?.suggestedAction.stockChangeLikelihood).toBe('LIKELY');
+    expect(splitEvt?.suggestedAction.stockChangeSummary).toContain('multiplicada por 2');
+
+    // KEYWORD_ONLY fallback without API key infers POSSIBLE for generic incorporation AGE,
+    // POSSIBLE for subscriptions even when ticker does not change, and UNLIKELY for sem bonificação
+    const fallbackResult = await analyzeCorporateEventsWithGemini(
+      [
+        makeCandidate({
+          fingerprint: 'corp:inv-slce:cvm_ipe:age-generic',
+          investmentId: 'inv-slce',
+          ticker: 'SLCE3',
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          typeHint: 'VOTING',
+          isStructured: false,
+          splitFactorHint: null,
+          title: 'Assembleia — AGE — Proposta da Administração para Incorporação em 04/01/2027',
+          rawDetails: 'Proposta para AGE de incorporação societária.',
+        }),
+        makeCandidate({
+          fingerprint: 'corp:inv-slce:cvm_ipe:sub-same-ticker',
+          investmentId: 'inv-slce',
+          ticker: 'SLCE3',
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          typeHint: 'SUBSCRIPTION',
+          isStructured: false,
+          splitFactorHint: null,
+          title: 'Subscrição de novas ações sem alteração de ticker',
+          rawDetails: 'Aumento de capital com direito de preferência sem alteração de ticker.',
+        }),
+        makeCandidate({
+          fingerprint: 'corp:inv-slce:cvm_ipe:cap-no-bonus',
+          investmentId: 'inv-slce',
+          ticker: 'SLCE3',
+          sourceKey: 'cvm_ipe',
+          sourceName: 'CVM Dados Abertos (IPE)',
+          typeHint: null,
+          isStructured: false,
+          category: 'Assembleia',
+          splitFactorHint: null,
+          title: 'Assembleia — AGE — Aumento do Capital Social sem bonificação de ações',
+          rawDetails: 'Capitalização de reservas sem bonificação de ações.',
+        }),
+      ],
+      new Map([['inv-slce', target]]),
+      { apiKey: '' },
+    );
+    const genericInc = fallbackResult.events.find(
+      (e) => e.fingerprint === 'corp:inv-slce:cvm_ipe:age-generic',
+    );
+    expect(genericInc?.suggestedAction.stockChangeLikelihood).toBe('POSSIBLE');
+    expect(genericInc?.suggestedAction.stockChangeSummary).toContain('Mudança possível na ação');
+
+    const subSameTicker = fallbackResult.events.find(
+      (e) => e.fingerprint === 'corp:inv-slce:cvm_ipe:sub-same-ticker',
+    );
+    expect(subSameTicker?.suggestedAction.stockChangeLikelihood).toBe('POSSIBLE');
+
+    const capNoBonus = fallbackResult.events.find(
+      (e) => e.fingerprint === 'corp:inv-slce:cvm_ipe:cap-no-bonus',
+    );
+    expect(capNoBonus?.suggestedAction.stockChangeLikelihood).toBe('UNLIKELY');
+  });
 });

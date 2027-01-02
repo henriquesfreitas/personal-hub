@@ -8,12 +8,14 @@ import {
 import { nullableIsoDateTransform } from '../../lib/validation.js';
 import {
   CORPORATE_EVENT_ACTION_SEVERITIES,
+  CORPORATE_EVENT_STOCK_CHANGE_LIKELIHOODS,
   CORPORATE_EVENT_TYPES,
 } from '../../validators/corporate-event-validator.js';
 import { stockTickerSchema } from '../../validators/investment-validator.js';
 import type {
   CorporateEventActionSeverity,
   CorporateEventAiStatus,
+  CorporateEventStockChangeLikelihood,
   CorporateEventSuggestedAction,
   CorporateEventType,
   ExistingPendingCorporateEventContext,
@@ -21,8 +23,11 @@ import type {
 } from '../../types/corporate-event.js';
 import {
   buildDeterministicActionSummary,
+  buildDeterministicStockChangeSummary,
   inferDeterministicActionSeverity,
+  inferDeterministicStockChangeLikelihood,
   isCriticalSeverityEventType,
+  isDirectStockChangeEventType,
 } from './action-guidance.js';
 import {
   inferDeterministicThemeKey,
@@ -116,6 +121,14 @@ const optionalActionSeverityOrNull = z.preprocess((value) => {
   return (CORPORATE_EVENT_ACTION_SEVERITIES as readonly string[]).includes(upper) ? upper : null;
 }, z.enum(CORPORATE_EVENT_ACTION_SEVERITIES).nullable());
 
+const optionalStockChangeLikelihoodOrNull = z.preprocess((value) => {
+  if (typeof value !== 'string') return null;
+  const upper = value.trim().toUpperCase();
+  return (CORPORATE_EVENT_STOCK_CHANGE_LIKELIHOODS as readonly string[]).includes(upper)
+    ? upper
+    : null;
+}, z.enum(CORPORATE_EVENT_STOCK_CHANGE_LIKELIHOODS).nullable());
+
 const normalizedConfidenceSchema = z.preprocess((value) => {
   if (typeof value === 'string') {
     const upper = value.trim().toUpperCase();
@@ -130,6 +143,8 @@ const aiDecisionItemSchema = z.object({
   isImportant: z.boolean(),
   actionSeverity: optionalActionSeverityOrNull,
   actionSummary: boundedOptionalString(500),
+  stockChangeLikelihood: optionalStockChangeLikelihoodOrNull,
+  stockChangeSummary: boundedOptionalString(400),
   type: z.enum(CORPORATE_EVENT_TYPES),
   confidence: normalizedConfidenceSchema,
   title: z
@@ -164,6 +179,8 @@ const pendingGroupingItemSchema = z.object({
   importanceReason: boundedOptionalString(500),
   actionSeverity: optionalActionSeverityOrNull,
   actionSummary: boundedOptionalString(500),
+  stockChangeLikelihood: optionalStockChangeLikelihoodOrNull,
+  stockChangeSummary: boundedOptionalString(400),
 });
 
 const geminiPendingGroupingEnvelopeSchema = createGeminiEnvelopeSchema(
@@ -226,6 +243,8 @@ export interface PendingEventGroupingDecision {
   importanceReason: string;
   actionSeverity: CorporateEventActionSeverity | null;
   actionSummary: string;
+  stockChangeLikelihood: CorporateEventStockChangeLikelihood | null;
+  stockChangeSummary: string;
 }
 
 export interface PendingEventsGroupingResult {
@@ -396,6 +415,28 @@ export function finalizeSuggestedAction(
           alreadyApplied: alreadyApplied !== null,
         });
 
+  const inferredStockChange = inferDeterministicStockChangeLikelihood({
+    type,
+    title: meta.title,
+    summary: meta.summary,
+    hasPortfolioMutation,
+  });
+  const stockChangeLikelihood: CorporateEventStockChangeLikelihood =
+    hasPortfolioMutation || isDirectStockChangeEventType(type)
+      ? 'LIKELY'
+      : (rawAction.stockChangeLikelihood ?? inferredStockChange);
+  const rawStockChangeSummary = rawAction.stockChangeSummary?.trim() ?? '';
+  const stockChangeSummary =
+    rawStockChangeSummary.length > 0
+      ? rawStockChangeSummary.slice(0, 400)
+      : buildDeterministicStockChangeSummary({
+          type,
+          likelihood: stockChangeLikelihood,
+          orderType,
+          renameTicker: shouldRename,
+          newTicker,
+        });
+
   return {
     applyOrder: shouldSuggestOrder,
     orderType,
@@ -412,6 +453,8 @@ export function finalizeSuggestedAction(
     importanceReason,
     actionSeverity,
     actionSummary,
+    stockChangeLikelihood,
+    stockChangeSummary,
     alreadyAppliedOrderId: alreadyApplied?.orderId ?? null,
     alreadyAppliedOrderSummary: alreadyApplied?.summary ?? null,
   };
@@ -598,6 +641,11 @@ export function buildCorporateEventSystemInstruction(todayIso: string): string {
     '     • "HIGH" (alerta vermelho — também dispara notificação no Telegram): exige ajuste na carteira (ordem de desdobramento/grupamento/bonificação, ajuste de alvos ou mudança de ticker), OU exige decisão/prazo urgente do investidor (OPA/fechamento de capital/deslistagem, liquidação de fundo, subscrição com prazo/diluição relevante, direito de recesso, votação crítica de fusão/cisão), OU representa risco grave para a tese (recuperação judicial/falência, inadimplência relevante, perda grave de ativos/concessão, mudança desfavorável crítica na gestão/taxas de FII).',
     '     • "MEDIUM" (atenção — amarelo, sem alerta automático no Telegram): merece atenção ou conferência do investidor sem urgência crítica (assembleia/votação para avaliar pauta, oferta/reorganização em etapa preliminar sem prazo imediato, ou documento fonte incompleto que exige conferência manual).',
     '     • "LOW" (monitoramento — neutro, sem alerta automático no Telegram): informativo ou positivo de longo prazo, sem nenhuma ação necessária e sem risco grave (ex: renovação positiva de concessão, reorganização interna de subsidiária integral sem diluição nem troca de ticker).',
+    '4b. Probabilidade de mudança na ação / posição do investidor (stockChangeLikelihood e stockChangeSummary):',
+    '   - Sempre preencha "stockChangeLikelihood" ("LIKELY", "POSSIBLE" ou "UNLIKELY") e "stockChangeSummary" (uma frase curta e direta em português do Brasil, máx. ~240 chars) respondendo explicitamente se a ação do investidor (ticker, quantidade de ações/cotas, preço médio, diluição ou deslistagem) tende a mudar:',
+    '     • "LIKELY": mudança provável/direta na ação ou posição (desdobramento, grupamento, bonificação, mudança de ticker/classe, OPA/deslistagem, cisão com entrega de ações, amortização, fusão/incorporação com relação de troca ou emissão/subscrição com diluição confirmada).',
+    '     • "POSSIBLE": mudança possível ou ainda não confirmada (ex: proposta/AGE de incorporação, reorganização societária ou aumento de capital cujos termos no trecho disponível não confirmam se haverá troca de ações, novo ticker ou diluição, ou depende de aprovação/adesão). Diga claramente o que falta confirmar.',
+    '     • "UNLIKELY": mudança na ação improvável (ex: incorporação interna de subsidiária integral/SPE sem emissão de novas ações e sem diluição, aumento de capital por capitalização de reservas sem bonificação de ações, renovação de concessão ou mudança puramente operacional/governança sem afetar ticker, quantidade ou preço médio).',
     '5. Escreva "title" e "summary" em português do Brasil com detalhes concretos e úteis para decisão do investidor (use até ~1.600 caracteres quando houver informação no documento; evite respostas vagas de 1 frase que apenas parafraseiam o título):',
     '   - Sempre use as informações concretas de "documentExcerpt" (quando disponível) e "rawDetails" — NUNCA invente números, nomes, datas ou condições que não constem nos dados fornecidos.',
     '   - Estruture "summary" de forma clara e escaneável em 2 a 3 linhas/tópicos curtos (separados por quebra de linha):',
@@ -607,7 +655,7 @@ export function buildCorporateEventSystemInstruction(todayIso: string): string {
     '6. Escreva "suggestedComment" em português do Brasil pronto para ser salvo no histórico de comentários do ativo, contendo data, fatos principais, o que muda / impactos para o investidor e a fonte.',
     '',
     'Responda ESTRITAMENTE com JSON válido no formato:',
-    '{"events":[{"fingerprint":"...","importanceReason":"...","isImportant":true,"actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"frase direta dizendo se exige ação ou preocupação","type":"SPLIT|REVERSE_SPLIT|BONUS|INCORPORATION|TICKER_CHANGE|VOTING|MATERIAL_FACT|SUBSCRIPTION|SPIN_OFF|OPA_DELISTING|AMORTIZATION|OTHER","confidence":"HIGH|MEDIUM|LOW","title":"...","summary":"...","eventDate":"YYYY-MM-DD ou null","themeKey":"slug-do-tema ou null","mergeIntoEventId":"eventId existente ou null","updateSummary":"apenas o que mudou neste documento","hasNewUpdate":true,"suggestedAction":{"applyOrder":true,"orderType":"SPLIT|BONUS|null","splitFactor":null,"bonusRatio":null,"bonusQuantity":null,"bonusUnitCost":null,"orderDate":null,"adjustTargets":false,"targetFactor":null,"renameTicker":false,"newTicker":null,"suggestedComment":"..."}}]}',
+    '{"events":[{"fingerprint":"...","importanceReason":"...","isImportant":true,"actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"frase direta dizendo se exige ação ou preocupação","stockChangeLikelihood":"LIKELY|POSSIBLE|UNLIKELY","stockChangeSummary":"frase direta dizendo se a ação (ticker, quantidade, preço médio ou diluição) tende a mudar","type":"SPLIT|REVERSE_SPLIT|BONUS|INCORPORATION|TICKER_CHANGE|VOTING|MATERIAL_FACT|SUBSCRIPTION|SPIN_OFF|OPA_DELISTING|AMORTIZATION|OTHER","confidence":"HIGH|MEDIUM|LOW","title":"...","summary":"...","eventDate":"YYYY-MM-DD ou null","themeKey":"slug-do-tema ou null","mergeIntoEventId":"eventId existente ou null","updateSummary":"apenas o que mudou neste documento","hasNewUpdate":true,"suggestedAction":{"applyOrder":true,"orderType":"SPLIT|BONUS|null","splitFactor":null,"bonusRatio":null,"bonusQuantity":null,"bonusUnitCost":null,"orderDate":null,"adjustTargets":false,"targetFactor":null,"renameTicker":false,"newTicker":null,"suggestedComment":"..."}}]}',
   ].join('\n');
 }
 
@@ -869,6 +917,8 @@ export async function analyzeCorporateEventsWithGemini(
         importanceReason: decision.importanceReason || null,
         actionSeverity: decision.actionSeverity ?? null,
         actionSummary: decision.actionSummary || null,
+        stockChangeLikelihood: decision.stockChangeLikelihood ?? null,
+        stockChangeSummary: decision.stockChangeSummary || null,
         orderDate: original.isStructured
           ? (resolvedEventDate ?? decision.suggestedAction?.orderDate ?? null)
           : (decision.suggestedAction?.orderDate ?? resolvedEventDate),
@@ -962,9 +1012,9 @@ function buildPendingGroupingSystemInstruction(todayIso: string): string {
     '- Atribua a CADA evento um "themeKey" curto em kebab-case ASCII (ex: "oferta-publica-acoes", "incorporacao-empresa-x", "desdobramento-2026").',
     '- Eventos sobre o MESMO tema do mesmo ativo DEVEM receber EXATAMENTE o mesmo "themeKey". Eventos sobre temas distintos DEVEM receber "themeKey" diferentes.',
     '- Para cada evento, escreva "updateSummary" em português do Brasil (máx. ~200 chars) descrevendo APENAS o que aconteceu/mudou naquela etapa específica. Se o evento for apenas uma duplicata/aviso complementar sem novidade relevante em relação a outro do mesmo tema, marque "hasNewUpdate": false e deixe "updateSummary": "".',
-    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo claro preservando fatos concretos, valores/datas, o que pode mudar e os impactos para o acionista/cotista, focado no estado mais recente), "importanceReason" (frase curta <= 120 chars para Telegram), "actionSeverity" ("HIGH", "MEDIUM" ou "LOW") e "actionSummary" (frase curta <= 220 chars dizendo se exige ação ou preocupação do investidor).',
+    '- Para o evento mais recente de cada grupo, preencha "consolidatedTitle" (título limpo do tema), "consolidatedSummary" (resumo claro preservando fatos concretos, valores/datas, o que pode mudar e os impactos para o acionista/cotista, focado no estado mais recente), "importanceReason" (frase curta <= 120 chars para Telegram), "actionSeverity" ("HIGH", "MEDIUM" ou "LOW"), "actionSummary" (frase curta <= 220 chars dizendo se exige ação ou preocupação do investidor), "stockChangeLikelihood" ("LIKELY", "POSSIBLE" ou "UNLIKELY") e "stockChangeSummary" (frase curta <= 240 chars dizendo se a ação tende a mudar).',
     'Responda ESTRITAMENTE com JSON válido no formato:',
-    '{"events":[{"eventId":"...","themeKey":"slug-do-tema","updateSummary":"apenas o que mudou nesta etapa","hasNewUpdate":true,"consolidatedTitle":"...","consolidatedSummary":"...","importanceReason":"...","actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"..."}]}',
+    '{"events":[{"eventId":"...","themeKey":"slug-do-tema","updateSummary":"apenas o que mudou nesta etapa","hasNewUpdate":true,"consolidatedTitle":"...","consolidatedSummary":"...","importanceReason":"...","actionSeverity":"HIGH|MEDIUM|LOW","actionSummary":"...","stockChangeLikelihood":"LIKELY|POSSIBLE|UNLIKELY","stockChangeSummary":"..."}]}',
   ].join('\n');
 }
 
@@ -985,6 +1035,8 @@ function buildDeterministicPendingGroupingDecisions(
       importanceReason: event.suggestedAction?.importanceReason ?? '',
       actionSeverity: event.suggestedAction?.actionSeverity ?? null,
       actionSummary: event.suggestedAction?.actionSummary ?? '',
+      stockChangeLikelihood: event.suggestedAction?.stockChangeLikelihood ?? null,
+      stockChangeSummary: event.suggestedAction?.stockChangeSummary ?? '',
     };
   });
 }
@@ -1081,6 +1133,11 @@ export async function consolidatePendingEventsWithGemini(
         actionSummary:
           item.actionSummary.trim().slice(0, 500) ||
           (original.suggestedAction?.actionSummary ?? ''),
+        stockChangeLikelihood:
+          item.stockChangeLikelihood ?? original.suggestedAction?.stockChangeLikelihood ?? null,
+        stockChangeSummary:
+          item.stockChangeSummary.trim().slice(0, 400) ||
+          (original.suggestedAction?.stockChangeSummary ?? ''),
       });
     }
   }

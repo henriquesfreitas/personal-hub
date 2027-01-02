@@ -61,6 +61,27 @@ export interface CorporateEventsCopy {
       lowMonitoring: string;
     };
   };
+  stockChange: {
+    topicTitle: string;
+    labels: {
+      LIKELY: string;
+      POSSIBLE: string;
+      UNLIKELY: string;
+    };
+    fallbacks: {
+      renameTicker: (newTicker: string) => string;
+      split: string;
+      bonus: string;
+      tickerChange: string;
+      opaDelisting: string;
+      spinOff: string;
+      amortization: string;
+      likelyGeneric: string;
+      possibleSubscription: string;
+      possibleGeneric: string;
+      unlikelyGeneric: string;
+    };
+  };
   controls: {
     applyOrder: string;
     orderType: string;
@@ -228,6 +249,32 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
           'Review the source document details to evaluate potential impacts on your thesis.',
         lowMonitoring:
           'No action required right now — monitoring only (save the comment if desired).',
+      },
+    },
+    stockChange: {
+      topicTitle: 'Stock change',
+      labels: {
+        LIKELY: 'Likely',
+        POSSIBLE: 'Possible',
+        UNLIKELY: 'Unlikely',
+      },
+      fallbacks: {
+        renameTicker: (newTicker) =>
+          `Ticker expected to change to ${newTicker} (confirm any share exchange ratio in the source document).`,
+        split: 'Direct change to your share quantity and average price.',
+        bonus: 'Additional shares credited with an average-price adjustment (IRPF attributed unit cost).',
+        tickerChange: 'Trading ticker or share class is expected to change.',
+        opaDelisting: 'Possible delisting, redemption, or end of trading for this stock/fund.',
+        spinOff: 'Spin-off may distribute new shares/assets and adjust your average price.',
+        amortization: 'Amortization returns capital and reduces the average cost of your position.',
+        likelyGeneric:
+          'This event is expected to change share quantity, average price, ticker, or share structure.',
+        possibleSubscription:
+          'New share/unit issuance may grant preference rights and cause dilution if you do not subscribe.',
+        possibleGeneric:
+          'Depends on approval and final terms — check the source document to confirm whether there will be a share exchange ratio, new ticker, or dilution, or only an internal reorganization with no impact on your shares.',
+        unlikelyGeneric:
+          'No indication of changes to your ticker, share quantity, or average price.',
       },
     },
     controls: {
@@ -400,6 +447,32 @@ export const corporateEventsCopy: Record<AppLanguage, CorporateEventsCopy> = {
           'Verifique os detalhes no documento fonte para avaliar possíveis impactos na sua tese.',
         lowMonitoring:
           'Nenhuma ação necessária no momento — apenas acompanhamento (salve o comentário se desejar).',
+      },
+    },
+    stockChange: {
+      topicTitle: 'Mudança na ação',
+      labels: {
+        LIKELY: 'Provável',
+        POSSIBLE: 'Possível',
+        UNLIKELY: 'Improvável',
+      },
+      fallbacks: {
+        renameTicker: (newTicker) =>
+          `Alteração prevista do ticker para ${newTicker} (confira eventual relação de troca no documento fonte).`,
+        split: 'Alteração direta na quantidade de ações e no preço médio.',
+        bonus: 'Acréscimo na quantidade de ações com ajuste no preço médio (custo atribuído IRPF).',
+        tickerChange: 'Alteração prevista do código de negociação (ticker) ou classe de ações.',
+        opaDelisting: 'Possível deslistagem, resgate ou encerramento de negociação do ativo.',
+        spinOff: 'Cisão pode distribuir novas ações/ativos na carteira e ajustar o custo médio.',
+        amortization: 'Amortização restitui capital e reduz o preço médio da posição.',
+        likelyGeneric:
+          'Este evento tende a alterar quantidade de ações, preço médio, ticker ou estrutura acionária.',
+        possibleSubscription:
+          'Nova emissão pode gerar direito de preferência e diluição caso o investidor não subscreva.',
+        possibleGeneric:
+          'Depende de aprovação e dos termos finais — confira na fonte se haverá relação de troca, novo ticker ou diluição, ou apenas reorganização interna sem impacto nas suas ações.',
+        unlikelyGeneric:
+          'Não há indicação de alteração de ticker, quantidade ou preço médio das suas ações.',
       },
     },
     controls: {
