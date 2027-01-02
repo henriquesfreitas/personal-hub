@@ -564,6 +564,84 @@ describe('CorporateEventReviewDialog', () => {
     expect(lowCallout).toHaveTextContent('Monitoring only:');
     expect(lowCallout).toHaveTextContent('No action required right now');
   });
+
+  it('renders the Stock change topic with LIKELY, POSSIBLE (legacy incorporation fallback), and UNLIKELY badges', () => {
+    mockEventsItems = [
+      makeEvent({
+        id: 'evt-sc-likely',
+        type: 'SPLIT',
+        title: 'Desdobramento 2:1 — WEGE3',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          stockChangeLikelihood: 'LIKELY',
+          stockChangeSummary: 'Quantidade de ações dobra e preço médio cai pela metade.',
+        },
+      }),
+      makeEvent({
+        id: 'evt-sc-possible-legacy',
+        type: 'VOTING',
+        title: 'Assembleia — AGE — Proposta da Administração para Incorporação em 04/01/2027',
+        summary: 'A companhia divulgou proposta para AGE tratando de incorporação societária.',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          applyOrder: false,
+          orderType: null,
+          adjustTargets: false,
+          targetFactor: null,
+          renameTicker: false,
+          stockChangeLikelihood: null,
+          stockChangeSummary: null,
+        },
+      }),
+      makeEvent({
+        id: 'evt-sc-unlikely',
+        type: 'VOTING',
+        title: 'AGE — Incorporação de subsidiária integral',
+        summary: 'Reorganização interna sem emissão de novas ações.',
+        suggestedAction: {
+          ...makeEvent().suggestedAction!,
+          applyOrder: false,
+          orderType: null,
+          adjustTargets: false,
+          targetFactor: null,
+          renameTicker: false,
+          stockChangeLikelihood: 'UNLIKELY',
+          stockChangeSummary: 'Sem emissão de novas ações nem alteração de ticker.',
+        },
+      }),
+    ];
+
+    render(
+      <CorporateEventReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        language="en"
+        filterInvestmentId={null}
+        onClearFilter={vi.fn()}
+        isChecking={false}
+        onCheckNow={vi.fn()}
+        onOpenRunHistory={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const likelyTopic = dialog.querySelector('[data-stock-change="LIKELY"]');
+    const possibleTopic = dialog.querySelector('[data-stock-change="POSSIBLE"]');
+    const unlikelyTopic = dialog.querySelector('[data-stock-change="UNLIKELY"]');
+
+    expect(likelyTopic).toBeInTheDocument();
+    expect(likelyTopic).toHaveTextContent('Stock change:');
+    expect(likelyTopic).toHaveTextContent('Likely');
+    expect(likelyTopic).toHaveTextContent('Quantidade de ações dobra e preço médio cai pela metade.');
+
+    expect(possibleTopic).toBeInTheDocument();
+    expect(possibleTopic).toHaveTextContent('Possible');
+    expect(possibleTopic).toHaveTextContent('Depends on approval and final terms');
+
+    expect(unlikelyTopic).toBeInTheDocument();
+    expect(unlikelyTopic).toHaveTextContent('Unlikely');
+    expect(unlikelyTopic).toHaveTextContent('Sem emissão de novas ações nem alteração de ticker.');
+  });
 });
 
 describe('CorporateEventRunLogsDialog', () => {

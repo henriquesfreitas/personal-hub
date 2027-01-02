@@ -31,6 +31,7 @@ import {
 import {
   hasSuggestedPortfolioMutation,
   isCriticalSeverityEventType,
+  isDirectStockChangeEventType,
 } from './action-guidance.js';
 import type {
   DeduplicatedCandidate,
@@ -797,15 +798,24 @@ export async function consolidateLegacyPendingEvents(
         const existingReason = mergedAction.importanceReason?.trim() ?? '';
         const decActionSummary = latestDecision?.actionSummary.trim() ?? '';
         const existingActionSummary = mergedAction.actionSummary?.trim() ?? '';
+        const decStockSummary = latestDecision?.stockChangeSummary.trim() ?? '';
+        const existingStockSummary = mergedAction.stockChangeSummary?.trim() ?? '';
         const hasMutation = hasSuggestedPortfolioMutation(mergedAction);
         const isCritical = isCriticalSeverityEventType(
           mergedLegacyType,
           Boolean(mergedAction.alreadyAppliedOrderId),
         );
+        const isDirectStockChange = isDirectStockChangeEventType(mergedLegacyType);
         const mergedSeverity =
           hasMutation || isCritical
             ? 'HIGH'
             : (latestDecision?.actionSeverity ?? mergedAction.actionSeverity ?? null);
+        const mergedStockChange =
+          hasMutation || isDirectStockChange
+            ? 'LIKELY'
+            : (latestDecision?.stockChangeLikelihood ??
+              mergedAction.stockChangeLikelihood ??
+              null);
         // Gemini pending-consolidation input omits suggestedAction, so preserve any
         // existing mutation/HIGH actionSummary instead of replacing it with an uninformed one.
         const preserveExistingSummary =
@@ -814,6 +824,12 @@ export async function consolidateLegacyPendingEvents(
             (mergedSeverity === 'HIGH' &&
               mergedAction.actionSeverity === 'HIGH' &&
               latestDecision?.actionSeverity !== 'HIGH'));
+        const preserveExistingStockSummary =
+          existingStockSummary.length > 0 &&
+          (hasMutation ||
+            (mergedStockChange === 'LIKELY' &&
+              mergedAction.stockChangeLikelihood === 'LIKELY' &&
+              latestDecision?.stockChangeLikelihood !== 'LIKELY'));
         mergedAction = {
           ...mergedAction,
           suggestedComment: updatedComment,
@@ -830,6 +846,14 @@ export async function consolidateLegacyPendingEvents(
               ? decActionSummary
               : existingActionSummary.length > 0
                 ? existingActionSummary
+                : null,
+          stockChangeLikelihood: mergedStockChange,
+          stockChangeSummary: preserveExistingStockSummary
+            ? existingStockSummary
+            : decStockSummary.length > 0
+              ? decStockSummary
+              : existingStockSummary.length > 0
+                ? existingStockSummary
                 : null,
         };
       }
